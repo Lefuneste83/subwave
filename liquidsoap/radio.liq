@@ -1309,17 +1309,31 @@ def dj_transition(a, b) =
       # to two combs buys ~15%. A host that still cannot afford the dissolve
       # turns it off (`transitions.effects.dissolve`) rather than thinning it.
       # scripts/fx-render-test.sh mirrors this shape; keep them in lockstep.
-      washed = add(normalize=false,
-        [comb(delay=0.089, feedback=diss_fb, a_source),
-         comb(delay=0.113, feedback=diss_fb, a_source),
-         comb(delay=0.151, feedback=diss_fb, a_source),
-         comb(delay=0.181, feedback=diss_fb, a_source),
-         amplify(override=null, -4., a_source)])
-      washed = amplify(override=null, 0.7, washed)
+      #
+      # BUILT ON TRACKS, not sources (same DSP, bit-identical render). Every
+      # source asks its own `remaining` once per frame, and that call walks
+      # its whole subgraph, uncached. A source-level `amplify`/`comb` is a
+      # muxer over the effect AND its input (for the metadata), so each one
+      # walks its input twice: the source-level wash reached the fading
+      # track 82 times per walk, and every operator above the cross walks it
+      # again. On 2.5.0-rc2's live mixer that cost 71% of a core (38% on
+      # 2.4.6, whose per-node cost is lower). As tracks, with one muxer
+      # (no metadata, no track marks) for filter.rc, it is 12. The wash
+      # carries no metadata now; it only ever duplicated the dry side's.
+      a_audio = source.tracks(a_source).audio
+      taps = track.audio.add(normalize=false,
+        [track.audio.comb(delay=0.089, feedback=diss_fb, a_audio),
+         track.audio.comb(delay=0.113, feedback=diss_fb, a_audio),
+         track.audio.comb(delay=0.151, feedback=diss_fb, a_audio),
+         track.audio.comb(delay=0.181, feedback=diss_fb, a_audio),
+         track.audio.amplify(override=null, -4., a_audio)])
+      taps = track.audio.amplify(override=null, 0.7, taps)
+      washed = source({audio = taps})
       washed = filter.rc(frequency=diss_cut, mode="low", wetness=diss_wet,
                  filter.rc(frequency=diss_cut, mode="low", wetness=diss_wet, washed))
+      wash = track.audio.amplify(override=null, diss_gain, source.tracks(washed).audio)
       # Dry (faded) + wash: the track walks out through its own ambience.
-      add(normalize=false, [a_source, amplify(override=null, diss_gain, washed)])
+      add(normalize=false, [a_source, source({audio = wash})])
     else
       a_source
     end
