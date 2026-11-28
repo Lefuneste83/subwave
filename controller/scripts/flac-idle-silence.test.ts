@@ -76,8 +76,12 @@ function idleSource(source: string): string {
   assert.ok(list, 'idle_gate must take a list of cases');
   const idleCase = splitTopLevel(list.slice(1, -1)).find((c) => /^\(\s*\{\s*idle_mode\s*\(\s*\)\s*\}/.test(c));
   assert.ok(idleCase, 'idle_gate must have an idle_mode() case');
-  const [, target] = splitTopLevel(idleCase.slice(1, -1));
+  let [, target] = splitTopLevel(idleCase.slice(1, -1));
   assert.ok(target, 'the idle_mode() case must select a source');
+  // Liquidsoap 2.5: every switch child carries its own settings through
+  // legacy_switching(track_sensitive=…, source); the source is its last argument.
+  const wrapper = target.match(/^legacy_switching\s*\(/);
+  if (wrapper) target = splitTopLevel(target.slice(wrapper[0].length, -1)).at(-1) ?? '';
 
   if (!/^[A-Za-z_][\w.]*$/.test(target)) return target;
   const bindings = [...code.slice(0, switchStart).matchAll(new RegExp(`(?:^|\\n)\\s*${target}\\s*=\\s*`, 'g'))];
@@ -117,8 +121,8 @@ test('idle_gate uses low-level dither instead of blank() so Ogg-FLAC stays conne
 
 test('accepts an equivalent rewrite: inline source, named arguments reordered', () => {
   const inline = RADIO.replace(
-    /\(\{\s*idle_mode\s*\(\s*\)\s*\}\s*,\s*idle_silence\s*\)/,
-    '({idle_mode()}, amplify(0.00003, override=null, id="x", noise()))',
+    /(?<=\(\{\s*idle_mode\s*\(\s*\)\s*\}\s*,\s*legacy_switching\(track_sensitive=false,\s*)idle_silence(?=\)\s*\))/,
+    'amplify(0.00003, override=null, id="x", noise())',
   );
   assert.notEqual(inline, RADIO, 'fixture must rewrite the idle case');
   assertIdleGateUsesDither(inline);
@@ -130,8 +134,8 @@ test('rejects blank() in idle_gate on the blank check itself', () => {
   assert.throws(() => assertIdleGateUsesDither(bound), /must not feed blank\(\)/);
 
   const inline = RADIO.replace(
-    /\(\{\s*idle_mode\s*\(\s*\)\s*\}\s*,\s*idle_silence\s*\)/,
-    '({idle_mode()}, blank(id="idle_silence"))',
+    /(?<=\(\{\s*idle_mode\s*\(\s*\)\s*\}\s*,\s*legacy_switching\(track_sensitive=false,\s*)idle_silence(?=\)\s*\))/,
+    'blank(id="idle_silence")',
   );
   assert.notEqual(inline, RADIO, 'fixture must rewrite the idle case');
   assert.throws(() => assertIdleGateUsesDither(inline), /must not feed blank\(\)/);
