@@ -38,6 +38,12 @@ What travels with the image:
 - **More memory.** In the smoke test the broadcast container (Icecast and four
   encoders included) settles at ~190-210 MiB on 2.5 against ~100-115 MiB on
   2.4.6 (OCaml 5 runtime, more threads); CPU is within a few points.
+- **Higher per-operator cost.** Liquidsoap's per-frame bookkeeping (each
+  source walks its subgraph for `remaining`, uncached, plus readiness checks)
+  costs about 1.7x more per operator on 2.5.0-rc2, so a wide graph pays it
+  most. The dissolve was the outlier (42.6% vs 22.3% of a core on an
+  all-dissolve mixer) until radio.liq built its wash on tracks: now 13.9% on
+  2.5 against 8% for a plain seam, render bit-identical.
 
 Known differences on 2.5.0-rc2, all measured against 2.4.6:
 
