@@ -2342,7 +2342,8 @@ intro = mic_chain(amplify(override="liq_amplify", 1., edge_fade(amplify(override
 #   * the stdlib builds smooth_add as
 #       add(normalize=false, [normal, fallback(track_sensitive=false, [special, blank()])])
 #     whose inner fallback falls through to `blank()`, so the special leg is
-#     always ready regardless of `normal`.
+#     always ready regardless of `normal`. smooth_add_track (DUCKING below)
+#     builds the same add on tracks.
 # Measured: -91.0 dB with the fallback below the ducking, -3.0 dB with it here.
 # Do not add a second guard further down "for safety".
 #
@@ -2440,18 +2441,80 @@ music_bus =
 #
 # Both depths come from liquidsoap_duck_*.txt, read once at startup above, so a
 # change needs a mixer restart.
-ducked = smooth_add(
+#
+# BUILT ON TRACKS (savonet/liquidsoap#5733). `smooth_add_track` is the stdlib
+# `smooth_add`, line for line, except that `normal` is an audio track: its
+# gain is a `track.audio.amplify` and its sum a `track.audio.add`, where the
+# stdlib's are a source-level `fade.scale` (a muxer over the gain and its
+# input) and `add`. One muxer after the third layer puts back music_bus's
+# metadata and track marks. Every source asks its own `remaining` each frame
+# and that walks its whole subgraph, uncached: through the three source-level
+# layers and the limiter's muxer, the top of the chain walked `cross` 16 times
+# a frame, now 4, and the cost of every transition below was paid that many
+# times over (live mixer, plain seams: 8.2% of a core on 2.5.0-rc2, 7.6% on
+# 2.4.6; now 5.8% on both. Every seam a sweep, with the sweep on tracks too:
+# 13.0% -> 7.8% on 2.5.0-rc2). The ducks render bit-identical on both
+# versions. The mkfade ramps read `source.time`, which is the clock's time
+# whatever source it is given, so `clock` is music_bus.
+# Behaviour change, metadata only: the voice, intro and sfx clips' metadata
+# and track marks no longer reach the bus (the stdlib `add` relayed them).
+# Nothing reads them there: the output strips all metadata (METADATA below).
+# Recheck against the stdlib `smooth_add` on every Liquidsoap release.
+def smooth_add_track(~duration, ~p, ~clock, ~normal, ~special) =
+  p = getter.function(p)
+  last_p = ref(p())
+  def c(fn) =
+    fun () -> begin
+      fn = fn()
+      fn()
+    end
+  end
+  special_volume = ref(fun () -> 0.)
+  special = fade.scale(c(special_volume), special)
+  normal_volume = ref(fun () -> 1.)
+  normal = track.audio.amplify(override=null, c(normal_volume), normal)
+  def to_special({starting}) =
+    last_p := p()
+    q = 1. - last_p()
+    normal_volume := mkfade(start=1., stop=last_p(), duration=duration, clock)
+    special_volume := mkfade(stop=q, duration=duration, starting)
+    starting
+  end
+  def to_blank(x) =
+    b = x.starting
+    normal_volume := mkfade(start=last_p(), duration=duration, clock)
+    if null.defined(x?.ending) then
+      special_volume := mkfade(start=1. - last_p(), duration=duration, null.get(x?.ending))
+      sequence([null.get(x?.ending), b])
+    else
+      b
+    end
+  end
+  special =
+    fallback(
+      [
+        special.{track_sensitive = false, on_select = to_special},
+        blank().{on_select = to_blank}
+      ]
+    )
+  track.audio.add(normalize=false, [normal, source.tracks(special).audio])
+end
+
+bus_tracks = source.tracks(music_bus)
+ducked = smooth_add_track(
   duration=0.8,
   # heavy duck: 0.22 (the default) drops the music to ~-13 dB under solo voice
   p={duck_voice()},
-  normal=music_bus,
+  clock=music_bus,
+  normal=bus_tracks.audio,
   special=voice
 )
 
 # Light duck on top for talk-over links — leaves the song audible underneath.
-radio = smooth_add(
+radio = smooth_add_track(
   duration=0.8,
   p={duck_intro()},   # 0.30 default, ~-10 dB
+  clock=music_bus,
   normal=ducked,
   special=intro
 )
@@ -2461,12 +2524,14 @@ radio = smooth_add(
 # buried stingers under the mic_chain-boosted DJ (#1689); the bus limiter below
 # catches the sum's peaks.
 sfx_bed = amplify(1.0, sfx_queue)
-radio = smooth_add(
+radio = smooth_add_track(
   duration=0.3,     # snappier than voice — stingers are short, no lead-in clip
   p={0.7},          # ~-3 dB
+  clock=music_bus,
   normal=radio,
   special=sfx_bed
 )
+radio = source(bus_tracks.{audio = radio})
 
 # Neither the jingle rotate nor the emergency dead-air fallback can sit here —
 # see the JINGLES and SAFETY blocks above (#1300 bug 7).
