@@ -56,6 +56,7 @@ Each one records a measured failure.
 - A show-boundary cut (`liq_show_fade`) is a plain crossfade. Every arming line carries `not boundary_fading`, and `controller/scripts/show-boundary-drain.test.ts` checks it.
 - Loop: apply `loop_gain` after the comb cascade and never add global makeup; snap `bar` to the frame and hold the dry gate one extra frame.
 - Dissolve: sum the four combs and subtract the dry once, never per tap. Everything runs on one streaming thread (#1565). A host that still can't afford it switches off `transitions.effects.dissolve` rather than thinning the wash.
+- Build effects on tracks (`track.audio.comb` / `add` / `amplify`, one metadata-free `source({audio = …})` where an operator needs a source, e.g. `filter.rc`), never by nesting source-level `comb` / `amplify`. Every source walks its whole subgraph for `remaining` once per frame, uncached, and each source-level wrapper is a muxer over the effect and its input, so it doubles the walk below it: cost grows as 2^depth (savonet/liquidsoap#5733). The dissolve went from 42.6% to 13.9% of a core on 2.5.0-rc2 with a bit-identical render; `dissolve-wash-shape.test.ts` pins its shape.
 - A track shorter than the crossfade is eaten by the buffer and never airs, and the resolve probe cannot see it. The controller logs a `crossfade` booth line for a request (`swallowedByCrossfade`) and never declines it, and this is why `settings.minTrackSeconds` is `max(30, 2 × crossfade)`.
 
 **Dead air and robustness**
