@@ -326,10 +326,12 @@ def t(a, b) =
         x = if e >= t_on then 1.0 else e / t_on end
         3.0 * x * x - 2.0 * x * x * x
       end
-      washed = comb(delay=0.30, feedback=wash_fb, a_src)   # radio.liq's default tap
+      # Built on tracks, as radio.liq (the per-frame `remaining` walk).
+      wash_in = source.tracks(a_src)
+      washed = source({audio = track.audio.comb(delay=0.30, feedback=wash_fb, wash_in.audio)})   # radio.liq's default tap
       washed = filter.rc(frequency=tail_cut, mode="low", wetness=tail_wet,
                  filter.rc(frequency=tail_cut, mode="low", wetness=tail_wet, washed))
-      amplify(override=null, wash_gain, washed)
+      source(wash_in.{audio = track.audio.amplify(override=null, wash_gain, source.tracks(washed).audio)})
     else a_src end
   # DISSOLVE — keep in lockstep with radio.liq's dissolve block: 4 parallel
   # combs at mutually prime delays, shared swell/hold/release feedback, ONE

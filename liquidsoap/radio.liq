@@ -1222,10 +1222,17 @@ def dj_transition(a, b) =
         x = if e >= t_on then 1.0 else e / t_on end
         3.0 * x * x - 2.0 * x * x * x
       end
-      washed = comb(delay=wd, feedback=wash_fb, a_source)
+      # Built on tracks (see the dissolve block): one metadata-free source for
+      # filter.rc, one muxer at the end for a_source's metadata and track marks.
+      # The source-level comb and makeup walked the faded track 4 times a
+      # frame, now 2 (live mixer, every seam a washout: 11.3% of a core on
+      # 2.5.0-rc2, 9.5% on 2.4.6; now 9.4% / 8.6%). Same operators,
+      # bit-identical render, same metadata (one copy of a_source's).
+      wash_in = source.tracks(a_source)
+      washed = source({audio = track.audio.comb(delay=wd, feedback=wash_fb, wash_in.audio)})
       washed = filter.rc(frequency=tail_cut, mode="low", wetness=tail_wet,
                  filter.rc(frequency=tail_cut, mode="low", wetness=tail_wet, washed))
-      amplify(override=null, wash_gain, washed)
+      source(wash_in.{audio = track.audio.amplify(override=null, wash_gain, source.tracks(washed).audio)})
     else
       a_source
     end
