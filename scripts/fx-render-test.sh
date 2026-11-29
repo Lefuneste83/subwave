@@ -257,9 +257,12 @@ def t(a, b) =
       # track in the mix however deep the cutoff dives.
       swept = filter.rc(frequency=sweep_cut, mode="low", wetness=1.,
                 filter.rc(frequency=sweep_cut, mode="low", wetness=1., a_src))
-      amplify(override=null, sweep_gain, add(normalize=false,
-        [amplify(override=null, fun () -> 1.0 - 0.70 * sweep_engage(), a_src),
-         amplify(override=null, fun () -> 0.75 * sweep_engage(), swept)]))
+      # Built on tracks, as radio.liq (the per-frame `remaining` walk).
+      sweep_in = source.tracks(a_src)
+      sweep_mix = track.audio.add(normalize=false,
+        [track.audio.amplify(override=null, fun () -> 1.0 - 0.70 * sweep_engage(), sweep_in.audio),
+         track.audio.amplify(override=null, fun () -> 0.75 * sweep_engage(), source.tracks(swept).audio)])
+      source(sweep_in.{audio = track.audio.amplify(override=null, sweep_gain, sweep_mix)})
     else a_src end
   a_src =
     if blend_on then

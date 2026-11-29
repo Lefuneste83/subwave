@@ -1108,9 +1108,18 @@ def dj_transition(a, b) =
       # early makeup (x1.12) and ~-11.6 dB under the late one (x0.88).
       swept = filter.rc(frequency=sweep_cut, mode="low", wetness=1.,
                 filter.rc(frequency=sweep_cut, mode="low", wetness=1., a_source))
-      amplify(override=null, sweep_gain, add(normalize=false,
-        [amplify(override=null, fun () -> 1.0 - 0.70 * sweep_engage(), a_source),
-         amplify(override=null, fun () -> 0.75 * sweep_engage(), swept)]))
+      # Built on tracks (see the dissolve block): one muxer, for a_source's
+      # metadata and track marks, instead of three source-level amplify
+      # muxers around the add, which walked the faded track 8 times a frame
+      # (live mixer, every seam a sweep: 17.7% of a core on 2.5.0-rc2, 12.8%
+      # on 2.4.6; now 13.0% / 10.7%). Same operators and summation order,
+      # bit-identical render. The old add relayed a_source's metadata twice
+      # (once per branch); this relays it once.
+      sweep_in = source.tracks(a_source)
+      sweep_mix = track.audio.add(normalize=false,
+        [track.audio.amplify(override=null, fun () -> 1.0 - 0.70 * sweep_engage(), sweep_in.audio),
+         track.audio.amplify(override=null, fun () -> 0.75 * sweep_engage(), source.tracks(swept).audio)])
+      source(sweep_in.{audio = track.audio.amplify(override=null, sweep_gain, sweep_mix)})
     else
       a_source
     end
