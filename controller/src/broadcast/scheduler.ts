@@ -779,6 +779,7 @@ export async function runHourlyCheck({ showWelcome = false, automatic = false }:
       recap: queue.getDjRecap(),
       context: ctx,
       recentOpeners: queue.getRecentOpeners(),
+      recentKindOpeners: queue.getRecentKindOpeners('hourly-check'),
       persona: speaker,
       showWelcome,
     });
@@ -1052,6 +1053,7 @@ export function createStationIdRunner(deps: () => StationIdDeps = stationIdDeps)
         recap: d.queue.getDjRecap(),
         context: ctx,
         recentOpeners: d.queue.getRecentOpeners(),
+        recentKindOpeners: d.queue.getRecentKindOpeners('station-id'),
         persona: speaker,
       });
       const opts = { persona: speaker, daypart, hostSpeech: speechOwner.hostSpeech, meta: { personaId: speaker?.id, personaName: speaker?.name } };

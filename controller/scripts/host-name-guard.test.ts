@@ -367,3 +367,108 @@ test('A -> B -> A keeps A\'s first lines and withholds B\'s; a legacy change tur
   const none = [seg(1, 'b guest', 'p_b'), seg(2, 'a own', 'p_a')];
   assert.deepEqual(promptMemoryEntries(none, 'p_a').map(e => e.message), ['a own', 'another host: b guest']);
 });
+
+
+// ── the next presenter is on the air exactly when the line's prompt offered him
+
+// Seen on air on 28 Nov 2026 (station clock UTC+2): at 11:38:23 a link by the
+// outgoing host said "coming up next with" the host of the 12:00 show, was
+// regenerated, and dropped; at 17:34:33 the 12:00 host's own link named the
+// host of the 18:00 show, same fate. A pick link is written from the context of
+// the moment its track airs (`showAt`), and that context already carried the
+// final-quarter-hour nod; the guard judged it against the live clock, 22 and 26
+// minutes out. Now the prompt's own nod is what the guard accepts.
+const { mock } = await import('node:test');
+const { previewedShowHandover } = await import('../src/context.js');
+const { generateLink } = await import('../src/llm/internal/prompts/scripts.js');
+
+const NOON = 's_noon';
+const EVENING = 's_evening';
+
+async function nodGrid() {
+  const week: Record<number, string[]> = {};
+  // Every day: the drive show until 12:00, Tom 12:00–18:00, Manolo after.
+  for (let day = 0; day < 7; day++) week[day] = Array.from({ length: 24 }, (_, h) => (h < 12 ? SHOW : h < 18 ? NOON : EVENING));
+  await settings.update({
+    timezone: 'Europe/Athens',
+    shows: [
+      show(ESTEBAN.id),
+      { id: NOON, name: 'Noon Tide', topic: 'midday music', personaId: TOM.id, energies: ['medium'], guestPersonaIds: [] },
+      { id: EVENING, name: 'Evening Swell', topic: 'evening music', personaId: MANOLO.id, energies: ['medium'], guestPersonaIds: [] },
+    ],
+    schedule: week,
+    djBehaviour: { previewNextShow: true },
+  } as never);
+}
+
+async function atStationTime(iso: string, speaker: { id: string; name: string }, run: () => Promise<void>) {
+  await nodGrid();
+  mock.timers.enable({ apis: ['Date'], now: Date.parse(iso) });
+  const live = session.getSession();
+  const was = live?.persona;
+  if (live) live.persona = { id: speaker.id, name: speaker.name };
+  try {
+    await run();
+  } finally {
+    if (live) live.persona = was as never;
+    mock.timers.reset();
+    await settings.update({ timezone: '', shows: [show(ESTEBAN.id)], schedule: weekFor(SHOW) } as never);
+  }
+}
+
+const SONG = { id: 'nod', title: 'Porcelain', artist: 'Moby', album: 'Play' };
+const PREVIOUS = { id: 'prev', title: 'Teardrop', artist: 'Massive Attack' };
+
+async function offeredNodCase(iso: string, showAtIso: string, speaker: { id: string; name: string }, next: { id: string; name: string }, line: string) {
+  await atStationTime(iso, speaker, async () => {
+    const showAt = new Date(showAtIso);
+    const handover = previewedShowHandover(showAt);
+    assert.equal(handover?.nextShow?.presenter, next.name, 'the look-ahead context offers the next presenter');
+    assert.equal(previewedShowHandover(), null, 'while the live clock is still outside the final quarter hour');
+
+    // The writer: the prompt named him, so the reply costs one call.
+    replies = [line];
+    prompts = [];
+    const written = await generateLink({ persona: speaker, previous: PREVIOUS, current: SONG, context: { activeShow: { name: 'Current' }, showHandover: handover } });
+    assert.equal(written, line);
+    assert.equal(prompts.length, 1, 'no regeneration for a presenter the prompt offered');
+    assert.match(prompts[0], new RegExp(`Following show: ${next.name} presents`));
+
+    // The pick-link trim, push() and the render's clean, for the same moment.
+    assert.equal(trimLinkToIntro(line, SONG, speaker as never, queue as never, handover), line);
+    await queue.push({ track: { ...SONG } as never, introScript: line, introPersona: speaker as never, introKind: 'link', aiPicked: true, selectionShowAt: showAt });
+    const item = queue.upcoming.find(i => i.track.id === SONG.id)!;
+    assert.equal(item.introScript, line, 'push() keeps the link');
+    queue.cleanUnrenderedIntro(item);
+    assert.equal(item.introScript, line, 'and so does the render');
+    assert.equal(dropLogged().length, 0);
+
+    // A presenter the prompt did NOT offer is still caught, at the same moment.
+    const offAir = `Το ${SONG.title} του ${SONG.artist}, εδώ με τη Nova.`;
+    assert.equal(trimLinkToIntro(offAir, SONG, speaker as never, queue as never, handover), null);
+    // And a prompt that offered nobody (live clock, or the preview off) does not
+    // get the next presenter either.
+    assert.equal(trimLinkToIntro(line, SONG, speaker as never, queue as never, null), null);
+    assert.equal(trimLinkToIntro(line, SONG, speaker as never, queue as never), null, 'the live nod is empty 22+ minutes out');
+  });
+}
+
+test('a link written from the look-ahead nod naming the next host airs: 11:38:23, 22 minutes before the 12:00 show', async () => {
+  await offeredNodCase('2026-11-28T09:38:23.000Z', '2026-11-28T09:47:30.000Z', ESTEBAN, TOM,
+    'Το Porcelain του Moby, και σε λίγο έρχεται ο Τομ Άβρο με το Noon Tide.');
+});
+
+test('the 12:00 host naming the 18:00 host from his link\'s nod airs: 17:34:33, 26 minutes out', async () => {
+  await offeredNodCase('2026-11-28T15:34:33.000Z', '2026-11-28T15:46:10.000Z', TOM, MANOLO,
+    'Το Porcelain του Moby. Μετά, ο Μανόλο σας κρατά συντροφιά στο Evening Swell.');
+});
+
+test('the operator\'s preview switch is the same source: off, the next host is judged even inside the window', async () => {
+  await atStationTime('2026-11-28T09:50:00.000Z', ESTEBAN, async () => {
+    const line = 'Το Porcelain του Moby, και σε λίγο ο Τομ Άβρο.';
+    assert.equal(trimLinkToIntro(line, SONG, ESTEBAN as never, queue as never), line, 'live nod inside the final quarter hour');
+    await settings.update({ djBehaviour: { previewNextShow: false } } as never);
+    assert.equal(previewedShowHandover(), null);
+    assert.equal(trimLinkToIntro(line, SONG, ESTEBAN as never, queue as never), null);
+  });
+});

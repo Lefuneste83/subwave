@@ -299,9 +299,15 @@ export function buildContextLines(
 }
 
 // Append rotating angle + recap + opener blocklist to the user prompt.
+// `kindOpeners` is the same-kind list (queue.getRecentKindOpeners): the
+// short frames the last few lines of THIS segment opened on, kept however much
+// other speech aired since. `label` names the segment ("station IDs"), `note`
+// is the segment's own reminder (an ident must still carry the station name).
+export interface KindOpeners { label: string; openers?: string[] | null; note?: string }
+
 export function decoratePrompt(
   prompt: string,
-  { kind, recap, recentOpeners }: { kind: string; recap?: string | null; recentOpeners?: string[] | null },
+  { kind, recap, recentOpeners, kindOpeners = null }: { kind: string; recap?: string | null; recentOpeners?: string[] | null; kindOpeners?: KindOpeners | null },
 ) {
   const out: string[] = [prompt];
   const angle = pickAngle(kind);
@@ -310,6 +316,11 @@ export function decoratePrompt(
   if (recentOpeners && recentOpeners.length) {
     const list = recentOpeners.slice(0, 6).map((o: string) => `"${o}…"`).join(', ');
     out.push(`\nDo not start your line with any of these openers (vary the first words): ${list}`);
+  }
+  const frames = kindOpeners?.openers?.filter((o) => typeof o === 'string' && o.trim()) ?? [];
+  if (kindOpeners && frames.length) {
+    const list = frames.slice(0, 6).map((o: string) => `"${o.trim()}…"`).join(', ');
+    out.push(`\nRecent ${kindOpeners.label} opened like this — start differently and don't reuse their frame: ${list}${kindOpeners.note ? ` ${kindOpeners.note}` : ''}`);
   }
   return out.join('\n');
 }
