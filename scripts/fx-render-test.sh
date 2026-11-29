@@ -507,14 +507,17 @@ def t(a, b) =
         e = if e < 0. then 0. else e end
         if e >= d then 0.0 else 1.0 - e / d end
       end
-      gated  = amplify(override=null, loop_dry, a_src)
-      looped = comb(delay=bar, feedback=0.0, gated)
-      looped = comb(delay=2.0 * bar, feedback=0.0, looped)
-      looped = if 4.0 * bar < d then comb(delay=4.0 * bar, feedback=0.0, looped) else looped end
-      looped = if 8.0 * bar < d then comb(delay=8.0 * bar, feedback=0.0, looped) else looped end
+      # Built on tracks, as radio.liq (the per-frame `remaining` walk).
+      loop_in = source.tracks(a_src)
+      gated  = track.audio.amplify(override=null, loop_dry, loop_in.audio)
+      looped = track.audio.comb(delay=bar, feedback=0.0, gated)
+      looped = track.audio.comb(delay=2.0 * bar, feedback=0.0, looped)
+      looped = if 4.0 * bar < d then track.audio.comb(delay=4.0 * bar, feedback=0.0, looped) else looped end
+      looped = if 8.0 * bar < d then track.audio.comb(delay=8.0 * bar, feedback=0.0, looped) else looped end
+      looped = source({audio = looped})
       looped = filter.rc(frequency=loop_cut, mode="low", wetness=loop_wet,
                  filter.rc(frequency=loop_cut, mode="low", wetness=loop_wet, looped))
-      amplify(override=null, loop_gain, looped)
+      source(loop_in.{audio = track.audio.amplify(override=null, loop_gain, source.tracks(looped).audio)})
     else a_src end
   b_fade = if chop_on then chop_dd else d end
   b_src = fade.in(duration=b_fade, b.source)

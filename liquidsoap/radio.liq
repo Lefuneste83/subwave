@@ -1507,19 +1507,29 @@ def dj_transition(a, b) =
         e = if e < 0. then 0. else e end
         if e >= d then 0.0 else 1.0 - e / d end
       end
-      gated  = amplify(override=null, loop_dry, a_source)
-      looped = comb(delay=bar, feedback=0.0, gated)
-      looped = comb(delay=2.0 * bar, feedback=0.0, looped)
-      looped = if 4.0 * bar < d then comb(delay=4.0 * bar, feedback=0.0, looped) else looped end
-      looped = if 8.0 * bar < d then comb(delay=8.0 * bar, feedback=0.0, looped) else looped end
+      # Built on tracks (see the dissolve block): the gate and the cascade as
+      # track operators, one metadata-free source for filter.rc and one muxer
+      # at the end for a_source's metadata and track marks. As nested
+      # source-level operators each stage doubled the per-frame walk: the
+      # outgoing track was walked 32 times at bar 2.0, d 10 (live mixer, every
+      # seam a loop: 18.2% of a core on 2.5.0-rc2, 12.8% on 2.4.6; now 2
+      # walks, 8.2% / 7.9%, a plain seam's cost). Same operators, bit-identical
+      # render, same metadata (one copy of a_source's, as before).
+      loop_in = source.tracks(a_source)
+      gated  = track.audio.amplify(override=null, loop_dry, loop_in.audio)
+      looped = track.audio.comb(delay=bar, feedback=0.0, gated)
+      looped = track.audio.comb(delay=2.0 * bar, feedback=0.0, looped)
+      looped = if 4.0 * bar < d then track.audio.comb(delay=4.0 * bar, feedback=0.0, looped) else looped end
+      looped = if 8.0 * bar < d then track.audio.comb(delay=8.0 * bar, feedback=0.0, looped) else looped end
       # feedback=0.0 emits each delayed copy at 0 dB, and because the dry gate
       # keeps exactly one bar and the delays double, the copies occupy
       # non-overlapping bar slots at unity. NEVER apply global makeup to the
       # cascade: it doubles the direct capture pass before any delayed copy
       # exists, recreating the ~+6 dB transition-entry jump.
+      looped = source({audio = looped})
       looped = filter.rc(frequency=loop_cut, mode="low", wetness=loop_wet,
                  filter.rc(frequency=loop_cut, mode="low", wetness=loop_wet, looped))
-      amplify(override=null, loop_gain, looped)
+      source(loop_in.{audio = track.audio.amplify(override=null, loop_gain, source.tracks(looped).audio)})
     else
       a_source
     end
