@@ -5,6 +5,7 @@
 
 import * as settings from '../../../settings.js';
 import { djText } from '../strategy/text.js';
+import { promptHandover } from '../../../broadcast/host-name-guard.js';
 import { djSystem, lengthPhrase } from './system.js';
 import { onAirLocationGrounding } from './grounding.js';
 import { quotedSteer } from '../../../schemas/steer.js';
@@ -275,6 +276,7 @@ export async function generateStationId({ recap = null, context = null, recentOp
     temperature: 1.0, topP: 0.9, repeatPenalty: 1.25, seed: randomSeed(),
     kind: 'generateStationId',
     speaker,
+    handover: promptHandover(context),
   });
 }
 
@@ -539,6 +541,8 @@ export async function generateLink(args: any) {
     seed: randomSeed(),
     kind: 'generateLink',
     speaker,
+    // The nod this prompt offered (followingShow reads the same field).
+    handover: promptHandover(args.context),
   });
   return clockCheckedLink(link, args, speaker);
 }

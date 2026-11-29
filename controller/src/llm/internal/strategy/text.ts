@@ -58,7 +58,9 @@ export async function djText(args: any): Promise<string> {
     logEvent('speech.scriptLeak', { kind, stage: 'retry', language: languages.primary, runs: leak.runs, scripts: leak.scripts });
     note += scriptLeakRetryNote(languages.primary, leak);
   }
-  const host = judgeHostNames(text, { speaker: args.speaker, kind, retry: true });
+  // `handover` is the next-show nod the writer's prompt carried (undefined:
+  // the live one), so a presenter the prompt offered is never judged off air.
+  const host = judgeHostNames(text, { speaker: args.speaker, kind, retry: true, handover: args.handover });
   if (host.action === 'regenerate') {
     logEvent('speech.wrongHost', { kind, stage: 'retry', personaId: args.speaker?.id ?? null, named: host.named.map(n => n.personaId), said: host.named.map(n => n.said) });
     note += wrongHostRetryNote(args.speaker, host.named);
