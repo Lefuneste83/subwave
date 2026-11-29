@@ -97,15 +97,14 @@ test('liquidsoap/radio.liq: the three ducks run on the bus track, under one muxe
   assert.ok(def.includes('normal = track.audio.amplify(override=null, c(normal_volume), normal)'), 'the duck gain is on the track');
   assert.ok(def.includes('track.audio.add(normalize=false, [normal, source.tracks(special).audio])'), 'and so is the sum');
   // The special side stays the stdlib's: a source-level gain under a fallback
-  // that falls through to blank(), whose transitions run the ramps. This is
-  // the Liquidsoap 2.4.6 stdlib form (the image the broadcast Dockerfile
-  // pins). The 2.5 stdlib's `on_select`/`to_special({starting})` form passes
-  // 2.4.6's --check but is not what 2.4.6 runs, so it must not creep in
-  // until the image moves to 2.5.
+  // that falls through to blank(), whose on_select hooks run the ramps. This
+  // is the Liquidsoap 2.5 stdlib form (the image the broadcast Dockerfile
+  // pins). The 2.4.6 `transitions=[to_special, to_blank]` form is not what
+  // 2.5 runs, so it must not come back while the image is on 2.5.
   assert.ok(def.includes('special = fade.scale(c(special_volume), special)'), 'the special gain is the stdlib fade.scale');
-  assert.ok(def.includes('transitions=[to_special, to_blank],'), 'the ramps run as the fallback transitions');
-  assert.ok(def.includes('[special, blank()]'), 'the blank() fallthrough keeps the special leg ready');
-  assert.ok(!def.includes('on_select'), 'not the 2.5 stdlib on_select form');
+  assert.ok(def.includes('special.{track_sensitive = false, on_select = to_special}'), 'the ramps run as the fallback on_select hooks');
+  assert.ok(def.includes('blank().{on_select = to_blank}'), 'the blank() fallthrough keeps the special leg ready');
+  assert.ok(!def.includes('transitions=[to_special, to_blank]'), 'not the 2.4.6 stdlib transitions form');
   assert.equal((radio.match(/= smooth_add_track\(/g) ?? []).length, 3, 'three duck layers');
   assert.ok(!/(^|[^.\w])smooth_add\(/m.test(radio), 'no source-level stdlib smooth_add left on the bus');
   assert.ok(radio.includes('radio = source(bus_tracks.{audio = radio})'), 'one muxer puts back the bus metadata');
