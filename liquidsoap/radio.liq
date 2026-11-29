@@ -2443,38 +2443,20 @@ music_bus =
 # Both depths come from liquidsoap_duck_*.txt, read once at startup above, so a
 # change needs a mixer restart.
 #
-# BUILT ON TRACKS (savonet/liquidsoap#5733). `smooth_add_track` is the
-# Liquidsoap 2.4.6 stdlib `smooth_add` (libs/extra/audio.liq, the version the
-# broadcast image pins) with `normal` as an audio track. Against the stdlib,
-# line by line:
-#   * signature: `duration` and `p` lose their defaults (every call passes
-#     them) and `~clock` is added (below);
-#   * `c(fn, s)` = `fade.scale(v, s)` becomes `c(fn)` = `v`, applied by the
-#     caller: the special side keeps `fade.scale(c(special_volume), special)`,
-#     the normal side is `track.audio.amplify(override=null, c(normal_volume),
-#     normal)`, the track form of the same `amplify(override=null, ...)`
-#     that `fade.scale` is;
-#   * `mkfade(..., normal)` becomes `mkfade(..., clock)`: mkfade reads only
-#     `source.time`, the clock's time whatever source it is given;
-#   * the final `add(normalize=false, [normal, special])` becomes
-#     `track.audio.add(normalize=false, [normal, source.tracks(special).audio])`;
-#   * everything else (last_p, the ramps, to_special/to_blank, the
-#     track-insensitive fallback with its two transitions falling through to
-#     blank()) is unchanged.
-# The 2.5 stdlib rewrote the fallback (`on_select`, `to_special({starting})`,
-# `x?.ending`); 2.4.6 accepts that form at --check but does not run it as
-# 2.5 does, so this follows 2.4.6. Recheck against the stdlib `smooth_add` on
-# every Liquidsoap upgrade.
-# Why: the stdlib's `fade.scale` and `add` are source-level operators, each a
-# muxer over the gain and its input. Every source asks its own `remaining`
-# each frame and that walks its whole subgraph, uncached: through the three
-# source-level layers and the limiter's muxer the top of the chain walked
-# `cross` 16 times a frame, now 4, and the cost of every transition below was
-# paid that many times over (live 2.4.6 mixer: plain seams 7.7% of a core,
-# now 6.3%; no seam at all 5.7%, now 4.2%; with every gesture on tracks too,
-# every seam a sweep 12.7% -> 7.9%, a dissolve 23.9% -> 8.1%). One muxer after
-# the third layer puts back music_bus's metadata and track marks. The ducks
-# and the dead-air guard render bit-identical.
+# BUILT ON TRACKS (savonet/liquidsoap#5733). `smooth_add_track` is the stdlib
+# `smooth_add`, line for line, except that `normal` is an audio track: its
+# gain is a `track.audio.amplify` and its sum a `track.audio.add`, where the
+# stdlib's are a source-level `fade.scale` (a muxer over the gain and its
+# input) and `add`. One muxer after the third layer puts back music_bus's
+# metadata and track marks. Every source asks its own `remaining` each frame
+# and that walks its whole subgraph, uncached: through the three source-level
+# layers and the limiter's muxer, the top of the chain walked `cross` 16 times
+# a frame, now 4, and the cost of every transition below was paid that many
+# times over (live mixer, plain seams: 8.2% of a core on 2.5.0-rc2, 7.6% on
+# 2.4.6; now 5.8% on both. Every seam a sweep, with the sweep on tracks too:
+# 13.0% -> 7.8% on 2.5.0-rc2). The ducks render bit-identical on both
+# versions. The mkfade ramps read `source.time`, which is the clock's time
+# whatever source it is given, so `clock` is music_bus.
 # Behaviour change, metadata only: the voice, intro and sfx clips' metadata
 # and track marks no longer reach the bus (the stdlib `add` relayed them).
 # Nothing reads them there: the output strips all metadata (METADATA below).
@@ -2485,45 +2467,44 @@ music_bus =
 # scripts/liquidsoap-jingle-swap.py, which timed its swaps from that marker,
 # misfired (2 of 12 cases, none with the stdlib's); it now times from the
 # stinger. Nothing on air reads that order.
+# Recheck against the stdlib `smooth_add` on every Liquidsoap release.
 def smooth_add_track(~duration, ~p, ~clock, ~normal, ~special) =
   p = getter.function(p)
   last_p = ref(p())
-
   def c(fn) =
-    def v() =
+    fun () -> begin
       fn = fn()
       fn()
     end
-
-    v
   end
-
   special_volume = ref(fun () -> 0.)
   special = fade.scale(c(special_volume), special)
   normal_volume = ref(fun () -> 1.)
   normal = track.audio.amplify(override=null, c(normal_volume), normal)
-
-  def to_special(_, special) =
+  def to_special({starting}) =
     last_p := p()
     q = 1. - last_p()
     normal_volume := mkfade(start=1., stop=last_p(), duration=duration, clock)
-    special_volume := mkfade(stop=q, duration=duration, special)
-    special
+    special_volume := mkfade(stop=q, duration=duration, starting)
+    starting
   end
-
-  def to_blank(special, b) =
+  def to_blank(x) =
+    b = x.starting
     normal_volume := mkfade(start=last_p(), duration=duration, clock)
-    special_volume := mkfade(start=1. - last_p(), duration=duration, special)
-    sequence([special, b])
+    if null.defined(x?.ending) then
+      special_volume := mkfade(start=1. - last_p(), duration=duration, null.get(x?.ending))
+      sequence([null.get(x?.ending), b])
+    else
+      b
+    end
   end
-
   special =
     fallback(
-      track_sensitive=false,
-      transitions=[to_special, to_blank],
-      [special, blank()]
+      [
+        special.{track_sensitive = false, on_select = to_special},
+        blank().{on_select = to_blank}
+      ]
     )
-
   track.audio.add(normalize=false, [normal, source.tracks(special).audio])
 end
 
