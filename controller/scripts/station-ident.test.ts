@@ -94,6 +94,7 @@ function fixture(speaker = persona, owner = speaker, delivery: Promise<void> | (
   const contextFetches = { count: 0 };
   const recap = 'Fixture recap';
   const openers = ['Recent opener'];
+  const identOpeners = ['Recent ident'];
   const hostSpeech = { session: 'fixture' };
   const pickStationId = createStationIdPicker(() => 0);
   const run = createStationIdRunner(() => ({
@@ -109,6 +110,7 @@ function fixture(speaker = persona, owner = speaker, delivery: Promise<void> | (
     queue: {
       getDjRecap: () => recap,
       getRecentOpeners: () => openers,
+      getRecentKindOpeners: () => identOpeners,
       announce: async (script, kind, opts) => {
         calls.push({ kind: 'immediate', script, segment: kind, opts });
         await (typeof delivery === 'function' ? delivery() : delivery);
@@ -121,7 +123,7 @@ function fixture(speaker = persona, owner = speaker, delivery: Promise<void> | (
       },
     },
   }) as any);
-  return { run, calls, contextFetches, context, recap, openers, hostSpeech, accept: value => { accepted = value; }, setSpeaker: value => { speaker = value; } };
+  return { run, calls, contextFetches, context, recap, openers, identOpeners, hostSpeech, accept: value => { accepted = value; }, setSpeaker: value => { speaker = value; } };
 }
 
 test('manual verbatim ident never calls generateStationId and keeps its voice and queue kind', async () => {
@@ -166,9 +168,9 @@ for (const identLines of [[], [' ', '\t'], ['[music]', '**']]) {
 
 test('a legacy persona keeps the original generator arguments and daypart guard', async () => {
   const legacy = { id: 'p_legacy', name: 'Legacy' } as typeof persona;
-  const { run, calls, context, recap, openers } = fixture(legacy);
+  const { run, calls, context, recap, openers, identOpeners } = fixture(legacy);
   assert.equal(await run({ atNextTrack: true }), 'Improvised fixture.');
-  assert.deepEqual(calls[0], { kind: 'model', args: { recap, context, recentOpeners: openers, persona: legacy } });
+  assert.deepEqual(calls[0], { kind: 'model', args: { recap, context, recentOpeners: openers, recentKindOpeners: identOpeners, persona: legacy } });
   assert.equal(calls[1].opts.daypart, 'in the afternoon');
 });
 

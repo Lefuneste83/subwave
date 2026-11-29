@@ -486,6 +486,19 @@ function introNames(track: any, requestedBy: unknown, linkPrev: any): unknown[] 
   return [track?.title, track?.artist, track?.album, track?.albumArtist, requestedBy, linkPrev?.title, linkPrev?.artist];
 }
 
+
+// The opening words of an aired line, as the openers lists quote them. Same
+// reason as the recap (prompt-memory): an opener that names the time hands the
+// next prompt a stale clock to copy, so clock phrases go first.
+function openerWords(message: string | null | undefined, words: number): string {
+  const msg = stripClockPhrases((message || '').replace(/^["'\s]+/, '').replace(/\s+/g, ' ').trim());
+  return msg ? msg.split(/\s+/).slice(0, words).join(' ') : '';
+}
+
+// Case, accents and punctuation off: two openers with the same words are one.
+function openerKey(opener: string): string {
+  return opener.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim();
+}
 class Queue {
   upcoming: QueueItem[] = [];  // request items pushed by listeners, not yet playing
   current: QueueItem | null = null;    // what's broadcasting right now (request or auto)
@@ -999,13 +1012,36 @@ class Queue {
     const out: string[] = [];
     for (const entry of prior ? session.priorPromptMemory() : session.promptMemory()) {
       if (!VOICE_KINDS.has(entry.kind)) continue;
-      // Same reason as the recap (prompt-memory): an opener that names the
-      // time hands the next prompt a stale clock to copy.
-      const msg = stripClockPhrases((entry.message || '').replace(/^["'\s]+/, '').replace(/\s+/g, ' ').trim());
-      if (!msg) continue;
-      const opener = msg.split(/\s+/).slice(0, 5).join(' ');
+      const opener = openerWords(entry.message, 5);
+      if (!opener) continue;
       if (seen.has(opener.toLowerCase())) continue;
       seen.add(opener.toLowerCase());
+      out.push(opener);
+      if (out.length >= n) break;
+    }
+    return out;
+  }
+
+  // The first `words` words of the last `n` distinct lines of ONE kind in the
+  // session's prompt memory, however much other speech aired in between.
+  // Idents come every ~20 minutes with links between them, so the six-line
+  // mixed list above had already pushed the previous ident out by the time the
+  // next one was written, and its five-word openers never caught a repeated
+  // two- or three-word frame: one Greek station aired 9 of 48 idents opening on
+  // its own name and 5 more on one phrase. Same source and rules as above:
+  // `session.promptMemory()` (verbatim and pre-host-change lines already
+  // withheld), clock phrases stripped; a guest's line counts by its words, not
+  // its attribution label. Compared on a short frame, accents and punctuation
+  // folded, so "Ένα δωμάτιο, μια" and "Ένα δωμάτιο μία" are one opener.
+  getRecentKindOpeners(kind: string, { n = 6, words = 3, prior = false }: { n?: number; words?: number; prior?: boolean } = {}): string[] {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const entry of prior ? session.priorPromptMemory() : session.promptMemory()) {
+      if (entry.kind !== kind) continue;
+      const opener = openerWords(entry.line ?? entry.message, words);
+      const key = openerKey(opener);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
       out.push(opener);
       if (out.length >= n) break;
     }
