@@ -116,7 +116,26 @@ export function introRenderBudgetSec(remaining: number | null): number | null {
 }
 
 // The cue-landing probe's own ceiling (#2003): one ffprobe read of Y around its cue.
-export const CUE_PROBE_TIMEOUT_MS = 2000;
+// Most reads take 0.7-1 s over HTTP, but one FLAC took 1.95-2.01 s at every try
+// (30 Nov, Rendezvous at 77.4 s): the old 2 s ceiling timed it out and two Hot
+// Mix seams aired ~95 ms off. The drain still caps it by the commit reserve.
+export const CUE_PROBE_TIMEOUT_MS = 8000;
+
+// What a seam does when its cue-in landing stays unknown (no answer from the
+// probe, a codec without a validated rule). A beat-matched Hot Mix seam aligned
+// on the stamped cue is off by the whole landing, up to a FLAC frame (93 ms,
+// a sixteenth note at 124 BPM), so it stands down to the safe transition the
+// outgoing track already carries: the seam INTO the track for its own cue-in,
+// the seam OUT of it for a track that only leaves by one (its cut counts from
+// where the cue-in was asked). A stem seam keeps its cue, as before.
+export type LandingSeam = 'stem seam' | 'Hot Mix' | 'Hot Mix exit';
+export type UnknownLandingAction = 'keep' | 'drop-seam-in' | 'drop-seam-out';
+
+export function unknownLandingAction(seam: LandingSeam): UnknownLandingAction {
+  if (seam === 'Hot Mix') return 'drop-seam-in';
+  if (seam === 'Hot Mix exit') return 'drop-seam-out';
+  return 'keep';
+}
 
 // The mount check's own ceiling (#2222): one `path_readable` round trip about the
 // pick's file. radio.liq bounds its own test at 1 s on a hung mount, so this is a

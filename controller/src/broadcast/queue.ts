@@ -110,6 +110,8 @@ import {
   seamOverlapSec,
   seamWindowSec,
   shouldDeadlinePick,
+  unknownLandingAction,
+  type LandingSeam,
   DEADLINE_PICK_COOLDOWN_SEC,
 } from './drain-policy.js';
 import {
@@ -2158,6 +2160,47 @@ class Queue {
     return prev?.safeOut?.id === item.safeIn.id ? item.safeIn : null;
   }
 
+  // A seam aligned on a cue-in whose landing nobody measured airs off by that
+  // landing (J28: a FLAC probe timed out and two seams aired ~95 ms apart).
+  // drain-policy.unknownLandingAction decides; this applies it on the queue.
+  // INTO the item: its mix-in stamps go, so the mixer plays the outgoing
+  // track's armed safe fallback ("planned partner missing"), and the item's
+  // own exit, planned from the dropped cue-in and stretch, is planned again
+  // from its plain start. Answers true when it did, so the drain probes the
+  // new cue-in. OUT of it: the successor's mix-in goes, unless the outgoing
+  // track carries no fallback for the mixer to play instead.
+  async settleUnknownLanding(item: QueueItem, seam: LandingSeam, reason: string, ctx: {
+    trim: { cueInSec: number | null; cueOutSec: number | null };
+    endSecs: Array<number | null | undefined>;
+    boundaryCueSec: number | null;
+  }): Promise<boolean> {
+    const action = unknownLandingAction(seam);
+    const idx = this.upcoming.indexOf(item);
+    const next = idx >= 0 ? this.upcoming[idx + 1] ?? null : null;
+    if (action === 'drop-seam-in' && this.liveMixIn(item)) {
+      delete item.mixIn;
+      this.log('mix', `Hot Mix: the seam into "${item.track.title}" stands down (cue-in landing unknown: ${reason}): the outgoing track's safe transition plays it`);
+      if (next && !next.sent && (item.mixOut || item.safeOut)) {
+        // From the plain seam the first plan started from: its overlap must
+        // not linger as the crossfade if the new plan comes out plain.
+        if (item.crossSecBeforeSeam != null) item.track.crossSec = item.crossSecBeforeSeam;
+        else delete item.track.crossSec;
+        await this.planHotMixSeam(item, next, ctx);
+        return true;
+      }
+      return false;
+    }
+    if (action === 'drop-seam-out' && item.mixOut && next && !next.sent && next.mixIn?.id === item.mixOut.id) {
+      if (!item.mixOut.safeFallback) {
+        this.log('mix', `Hot Mix: "${item.track.title}" → "${next.track.title}" keeps its seam with an unknown exit landing (${reason}): no safe transition to fall back on`);
+        return false;
+      }
+      delete next.mixIn;
+      this.log('mix', `Hot Mix: the seam "${item.track.title}" → "${next.track.title}" stands down (the outgoing cue-in landing is unknown: ${reason}): the safe transition plays it`);
+    }
+    return false;
+  }
+
   // DJ Hot Mix seam (music/hot-mix-seam.ts decides; this gathers and stamps).
   // Runs at the outgoing item's pair drain, after applyPairStamps, and before
   // the stem blend, which it replaces: the plan cuts this item on a bar line
@@ -2174,6 +2217,7 @@ class Queue {
     endSecs: Array<number | null | undefined>;
     boundaryCueSec: number | null;
   }): Promise<void> {
+    if (item.crossSecBeforeSeam === undefined) item.crossSecBeforeSeam = item.track.crossSec ?? null;
     delete item.mixOut;
     delete item.safeOut;
     if (successor.sent) return;
@@ -2838,19 +2882,22 @@ class Queue {
         // failure is fail-open (no stamp = the seam aligns on the cue as before).
         // Budgeted against the same clock as the intro render: the probe is a
         // garnish on the seam and must never eat the commit reserve.
-        let clipCueLate: { cueSec: number; lateSec: number; seam: 'stem seam' | 'Hot Mix' | 'Hot Mix exit' } | null = null;
+        let clipCueLate: { cueSec: number; lateSec: number; seam: LandingSeam } | null = null;
         // A Hot Mix seam's incoming downbeat needs the same probe: its cue-in
         // landing a codec frame off is a flam against the outgoing beat (an
         // MP3 measured 24 ms early, a FLAC 48 ms late, both corrected by it).
         // So does a track leaving by a Hot Mix seam, whatever set its cue-in:
         // its cue_out counts from where the cue-in was asked, so a landing
         // moves its end, and the incoming downbeat with it (13 ms early on
-        // air, 15 Nov).
-        const seamCue = item.stemSeam && item.stemCueInSec && item.cueInSec === item.stemCueInSec
-          ? 'stem seam'
-          : hotMixSeam.incomingStamps(mixInLive, item.cueInSec, null).mixIn ? 'Hot Mix'
-            : item.mixOut ? 'Hot Mix exit' : null;
-        if (seamCue && item.cueInSec != null) {
+        // air, 15 Nov). A Hot Mix seam whose landing stays unknown stands down
+        // to the safe transition (settleUnknownLanding, J28); dropping the seam
+        // into this item moves its cue-in, so the new one is probed once more.
+        for (let round = 0; round < 2; round++) {
+          const seamCue: LandingSeam | null = item.stemSeam && item.stemCueInSec && item.cueInSec === item.stemCueInSec
+            ? 'stem seam'
+            : hotMixSeam.incomingStamps(this.liveMixIn(item), item.cueInSec, null).mixIn ? 'Hot Mix'
+              : item.mixOut ? 'Hot Mix exit' : null;
+          if (!seamCue || item.cueInSec == null) break;
           const cueSec = item.cueInSec;
           let source: string | null = null;
           try {
@@ -2872,9 +2919,20 @@ class Queue {
               : landing.lateSec < 0
                 ? `${seamCue} cue-in lands ${ms}ms early (${landing.codec}) — the incoming side starts that much sooner`
                 : `${seamCue} cue-in lands +${ms}ms late (${landing.codec}) — the incoming side waits that much longer`);
-          } else {
-            this.log('mix', `cue landing unknown (${landing.codec ?? 'n/a'}: ${landing.reason}) — ${seamCue} aligned on the stamped cue`);
+            break;
           }
+          const why = `${landing.codec ?? 'n/a'}: ${landing.reason}`;
+          if (unknownLandingAction(seamCue) === 'keep') {
+            this.log('mix', `cue landing unknown (${why}) — ${seamCue} aligned on the stamped cue`);
+            break;
+          }
+          const replanned = await this.settleUnknownLanding(item, seamCue, why, {
+            trim, endSecs: [itemDurSec || null, trim.cueOutSec, cappedExit ? maxDurationSec : null], boundaryCueSec,
+          });
+          if (!replanned) break;
+          // The cue-in without the dropped seam into it, for the exit's probe.
+          const cues = positiveCues([item.stemSeam ? item.stemCueInSec : null, this.liveMixIn(item)?.inCueSec, this.liveSafeIn(item)?.inCueSec, trim.cueInSec]);
+          item.cueInSec = cues.length ? Math.max(...cues) : undefined;
         }
         const uri = () => {
           const liveMax = item.requestedBy ? null : settings.effectiveTrackLengthLimits().playbackMaxSec;

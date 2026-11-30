@@ -570,3 +570,79 @@ test('no fallback on a mixer without the safe transition', async () => {
   assert.ok(!queue.djLog.some((l) => /safe fallback armed/.test(l.message)));
   assert.doesNotMatch(getAnnotatedUri(item.track, { mixOut: item.mixOut, safeOut: item.mixOut.safeFallback }), /liq_safe_out/);
 });
+
+// J28: an unknown cue-in landing never leaves a beat-matched seam aligned blind
+// (30 Nov: a FLAC probe timed out at 2 s, the real landing was +95 ms, and the
+// seams into and out of the track both aired a sixteenth note apart).
+const CTX = { trim: NO_TRIM, endSecs: [300], boundaryCueSec: null };
+const chain = async () => {
+  const prev = { track: { ...A } } as never as Parameters<typeof queue.planHotMixSeam>[0];
+  const item = { track: { ...B } } as never as Parameters<typeof queue.planHotMixSeam>[0];
+  const next = { track: { ...Z } } as never as Parameters<typeof queue.planHotMixSeam>[0];
+  queue.current = null;
+  queue.upcoming = [prev, item, next];
+  await queue.planHotMixSeam(prev, item, CTX);
+  prev.sent = true;
+  await queue.planHotMixSeam(item, next, CTX);
+  return { prev, item, next };
+};
+
+test('an unknown landing INTO a track drops that seam to the safe transition and re-plans its exit from its plain start', async () => {
+  queue._hotMixSafeBuilt = async () => true;
+  await onAir({ enabled: true });
+  const { prev, item, next } = await chain();
+  const log = () => queue.djLog.map((l) => l.message).join('\n');
+  assert.ok(item.mixIn && item.mixOut && next.mixIn, log());
+  assert.ok(prev.mixOut?.safeFallback, 'the outgoing track carries the fallback the mixer will play');
+  const firstExit = item.mixOut.id;
+  queue.djLog.length = 0;
+  const again = await queue.settleUnknownLanding(item, 'Hot Mix', 'flac: ffprobe timed out after 2000ms', CTX);
+  assert.equal(again, true, 'the exit was re-planned, so its new cue-in is probed');
+  assert.equal(item.mixIn, undefined);
+  assert.equal(queue.liveMixIn(item), null);
+  // Nothing on the track names the outgoing seam: the mixer plays the safe out.
+  assert.doesNotMatch(getAnnotatedUri(item.track, { mixIn: incomingStamps(queue.liveMixIn(item), 0.2, null).mixIn }), /liq_mix_in=/);
+  assert.ok(item.mixOut && next.mixIn && item.mixOut.id === next.mixIn.id && item.mixOut.id !== firstExit, log());
+  assert.equal(item.track.crossSec, item.mixOut.leadSec);
+  assert.ok(queue.djLog.some((l) => /^Hot Mix: the seam into "in-123" stands down \(cue-in landing unknown: flac: ffprobe timed out after 2000ms\): the outgoing track's safe transition plays it$/.test(l.message)), log());
+});
+
+test('an unknown landing on a track that only LEAVES by a seam drops that seam to its armed fallback', async () => {
+  queue._hotMixSafeBuilt = async () => true;
+  await onAir({ enabled: true });
+  const { item, successor } = pairOf(A, B);
+  await plan(item, successor);
+  assert.ok(item.mixOut?.safeFallback && successor.mixIn);
+  queue.djLog.length = 0;
+  const again = await queue.settleUnknownLanding(item, 'Hot Mix exit', 'flac: ffprobe timed out after 2000ms', CTX);
+  assert.equal(again, false);
+  assert.equal(successor.mixIn, undefined, 'the incoming track no longer names the pair');
+  assert.ok(item.mixOut?.safeFallback, 'the outgoing stamps and their fallback stay: the mixer plays the fallback');
+  assert.ok(queue.djLog.some((l) => /^Hot Mix: the seam "out-120" → "in-123" stands down \(the outgoing cue-in landing is unknown: flac: ffprobe timed out after 2000ms\): the safe transition plays it$/.test(l.message)),
+    queue.djLog.map((l) => l.message).join('\n'));
+});
+
+test('an unknown exit landing keeps the seam when there is no fallback to play instead', async () => {
+  await onAir({ enabled: true });
+  const { item, successor } = pairOf(A, B);
+  await plan(item, successor);
+  assert.ok(item.mixOut && !item.mixOut.safeFallback && successor.mixIn);
+  await queue.settleUnknownLanding(item, 'Hot Mix exit', 'n/a: no source', CTX);
+  assert.ok(successor.mixIn, 'without the safe transition the beat mix is still the better seam');
+  assert.ok(queue.djLog.some((l) => /keeps its seam with an unknown exit landing/.test(l.message)));
+});
+
+test('a stem seam with an unknown landing keeps its cue, as before', async () => {
+  queue._hotMixSafeBuilt = async () => true;
+  await onAir({ enabled: true });
+  const { prev, item, next } = await chain();
+  const before = JSON.stringify([prev.mixOut, item.mixIn, item.mixOut, next.mixIn]);
+  assert.equal(await queue.settleUnknownLanding(item, 'stem seam', 'n/a: no source', CTX), false);
+  assert.equal(JSON.stringify([prev.mixOut, item.mixIn, item.mixOut, next.mixIn]), before);
+});
+
+test('the drain settles every unknown Hot Mix landing through settleUnknownLanding', () => {
+  const src = readFileSync(join(here, '..', 'src', 'broadcast', 'queue.ts'), 'utf8');
+  assert.match(src, /if \(unknownLandingAction\(seamCue\) === 'keep'\) \{\n\s+this\.log\('mix', `cue landing unknown \(\$\{why\}\) — \$\{seamCue\} aligned on the stamped cue`\);/);
+  assert.match(src, /const replanned = await this\.settleUnknownLanding\(item, seamCue, why,/);
+});
