@@ -27,7 +27,7 @@
 // downbeats instead of searching for them: the outgoing track's overlap starts
 // on the downbeat at `aStartSec`, and the incoming one on its downbeat at
 // `bEntrySec`, past the 30 s cue-in search (the window skips its intro on
-// purpose, within phrase-mix-policy's own depth guards). Every other rule
+// purpose, within phrase-mix-policy's own guards on both sides). Every other rule
 // stands, and a window the grids do not hold is refused, never moved: the
 // caller then searches as before. Its
 // structure counts four-beat bars of the incoming track's own beat, so an

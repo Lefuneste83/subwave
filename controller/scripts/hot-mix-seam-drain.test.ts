@@ -409,6 +409,17 @@ test('phrase mix on, a window it cannot use: the searched seam, and the booth sa
   assert.match(logText(), /phrase mix not used for "out-120" → "in-deep-123" \(the entry at bar 73 is \d+s into the incoming track \(over 56 bars\)\): beat mix as before/);
   assert.equal(p.successor.mixIn?.inCueSec, 0.2);
   assert.equal(p.successor.mixIn?.punchSec, undefined);
+  // An exit that would leave more than a DJ outro: a last hard kick on bar 40
+  // of 150 cuts on bar 49 and leaves 102 bars. A leaves where the seam is
+  // searched, past that cut.
+  queue.djLog.length = 0;
+  const E = track('out-early-120', 120, 500);
+  structure(E.id, 500, 2_000_000, 150, 20, 40);
+  p = pairOf(E, B);
+  await plan(p.item, p.successor);
+  assert.match(logText(), /phrase mix not used for "out-early-120" → "in-123" \(the exit cut at bar 49 leaves \d+s of the outgoing track unplayed \(over 56 bars\)\): beat mix as before/);
+  assert.ok(p.item.mixOut && p.item.mixOut.outCueSec > 0.5 + 48 * 2, `${p.item.mixOut?.outCueSec}`);
+  assert.equal(p.successor.mixIn?.punchSec, undefined);
 });
 
 test('phrase mix off: exactly the seam it always was, structure or not', async () => {
