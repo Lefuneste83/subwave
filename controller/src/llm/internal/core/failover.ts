@@ -1,10 +1,23 @@
 // Try the fallback on unreachable hosts, quota/auth errors (#438), persistent
 // upstream overload (#671), rate limits that survived same-leg retries (#738),
 // missing/retired models, or a 5xx that survived same-leg retries (a leg that
-// answered but cannot serve the call — e.g. a server with no model loaded).
+// answered but cannot serve the call — e.g. a server with no model loaded),
+// and on a call that ran out of time (see "Timeouts" below).
 // A down primary is remembered for a sticky window so the next call does not
 // re-pay detection; see startSticky below. Permanent model errors skip retries.
 // Record each call once against the leg that actually ran.
+//
+// Timeouts. The provider request timeout and the agent's own deadline are one
+// case: the call goes to the backup ONCE, with the backup's own fresh budget,
+// and a backup failure (a timeout included) surfaces to the caller's degrade
+// path, never back to the primary. A timed-out attempt is never re-sent on its
+// own leg (the timeouts are generation-control errors, which no same-leg retry
+// matches), so a call that times out sends at most twice: one primary, one
+// backup. A primary that never answered is marked down ('hung'); one that
+// answered and then ran out of time is slow, not down, so only this call moves.
+// The agent strategy gives an unanswered primary only part of its budget when
+// a backup is waiting (failover-policy.ts FIRST_ANSWER_SHARE). Not failed over:
+// caller cancellation (the caller walked away; `signal`), pinned calls.
 
 import { createHash } from 'node:crypto';
 import { wrapLanguageModel } from 'ai';
@@ -16,7 +29,8 @@ import { primaryLeg, fallbackLeg, probeLegReachable } from '../provider/legs.js'
 import { capabilitiesFor } from '../provider/capabilities.js';
 import { withRefusalFailover } from './retry-policy.js';
 import { record } from '../telemetry/log.js';
-import { isUnreachable, isQuotaOrAuthError, isUpstreamOverloaded, isRateLimited, isModelUnavailable, isServerExhausted, isGenerationControlError, isProviderRequestTimeout } from './pure.js';
+import { isQuotaOrAuthError, isUpstreamOverloaded, isRateLimited, isModelUnavailable, isServerExhausted, isGenerationControlError, isCallTimeout, isFailoverError } from './pure.js';
+import { stickyWindowFor, type StickyKind } from './failover-policy.js';
 
 // The server a leg talks to, credentials and query stripped. Shared by the
 // generation guard's target id and the sticky window's key.
@@ -131,19 +145,19 @@ function logFailurePreview(kind: string, err: any) {
 //                 fails, so only the window expiry retries the primary. The
 //                 re-detection that follows is cheap (the server answers at
 //                 once), which is exactly why this class needs no probe.
-//   hung        — the host accepts the call but never answers: a generation
-//                 hit the provider request timeout before any model response.
-//                 Detection here is the expensive case (up to the full timeout
-//                 per call), so the first verdict marks the primary down at once.
-//                 Expiry only, like exhausted: the server answers a probe.
-// The window length depends on the class. An unreachable host has a probe to
+//   hung        — the host accepts the call but never answers: the call ran
+//                 out of time (provider request timeout or agent deadline)
+//                 before any model response. Detection here is the expensive
+//                 case (up to the full timeout per call), so the first verdict
+//                 marks the primary down at once. Expiry only, like exhausted:
+//                 the server answers a probe.
+// The window length depends on the class and on what detection cost this call
+// (failover-policy.ts stickyWindowFor). An unreachable host has a probe to
 // clear it early, so it can hold the long window. An exhausted or hung verdict
-// has only the expiry, and both are common on a self-hosted primary that will
-// serve again within a minute or two: a llama.cpp server answering 503 "Loading
-// model" while it starts, or a cold model running into the provider request
-// timeout. An agent's own deadline says nothing about provider health. These
-// provider failures hold a short window, so a recovered primary is not
-// left idle while a paid backup takes every call.
+// has only the expiry, so a cheap detection holds a short window and a recovered
+// primary is not left idle while a paid backup takes every call; a slow one (a
+// 5xx that took 40 s, a primary silent for half the agent budget) holds the
+// window long enough that the next calls do not each re-pay it.
 // One verdict is enough for every class: waiting for a second failure would
 // let the next call pay the same detection again, which is the delay this
 // window exists to stop. The window is tied to the primary it judged (model
@@ -154,15 +168,10 @@ function logFailurePreview(kind: string, err: any) {
 
 interface StickyState {
   until: number;
-  kind: 'unreachable' | 'exhausted' | 'hung';
+  kind: StickyKind;
   key: string;
 }
 
-const STICKY_WINDOW_MS: Record<StickyState['kind'], number> = {
-  unreachable: 5 * 60_000,
-  exhausted: 90_000,
-  hung: 90_000,
-};
 const STICKY_PROBE_EVERY_MS = 30_000;
 
 function stickyKey(leg: Leg): string {
@@ -186,17 +195,17 @@ let probeTimer: ReturnType<typeof setTimeout> | null = null;
 let stickyWindowOverrideMs: number | null = null;
 let stickyProbeEveryMs = STICKY_PROBE_EVERY_MS;
 
-function stickyWindowMs(kind: StickyState['kind']): number {
-  return stickyWindowOverrideMs ?? STICKY_WINDOW_MS[kind];
+function stickyWindowMs(kind: StickyKind, detectionMs: number): number {
+  return stickyWindowOverrideMs ?? stickyWindowFor(kind, detectionMs);
 }
 
 function formatWindow(ms: number): string {
   return ms >= 60_000 && ms % 60_000 === 0 ? `${ms / 60_000} min` : `${Math.round(ms / 1000)} s`;
 }
 
-function startSticky(kind: StickyState['kind'], leg: Leg): StickyState | null {
+function startSticky(kind: StickyKind, leg: Leg, detectionMs: number): StickyState | null {
   if (!isCurrentPrimary(leg)) return null;
-  const windowMs = stickyWindowMs(kind);
+  const windowMs = stickyWindowMs(kind, detectionMs);
   sticky = { until: Date.now() + windowMs, kind, key: stickyKey(leg) };
   console.log(`[failover] primary LLM (${leg.label}) ${STICKY_VERDICT[kind]} — routing to the backup for ${formatWindow(windowMs)}`);
   if (kind === 'unreachable') scheduleStickyProbe();
@@ -301,8 +310,9 @@ function noteBackupResult(routing: BackupRoutingState | null, ok: boolean): void
   if (routing && backupRouting === routing) routing.lastOk = ok;
 }
 
+// A backup that timed out failed too; a cancelled call says nothing about it.
 function isBackupFailure(err: Parameters<typeof isGenerationControlError>[0], signal?: AbortSignal): boolean {
-  return !signal?.aborted && (!isGenerationControlError(err) || isProviderRequestTimeout(err));
+  return !signal?.aborted && (!isGenerationControlError(err) || isCallTimeout(err));
 }
 
 export function failoverRoutingSnapshot(now: number = Date.now()): FailoverRouting | null {
@@ -350,12 +360,14 @@ export interface AttemptResult<T> {
 // gateway relaying a saturated upstream (#671) OR a rate limit that survived
 // same-leg retries (#738 — a free-tier request cap) OR a permanently missing
 // model OR a 5xx that survived same-leg retries (a leg that answered but cannot
-// serve the call, e.g. a server with no model loaded) — and only when a
-// fallback is configured, is `attempt` retried once against the backup leg.
+// serve the call, e.g. a server with no model loaded) OR a call that ran out of
+// time (provider request timeout or agent deadline, never a caller's own
+// cancellation) — and only when a fallback is configured, is `attempt` retried
+// once against the backup leg.
 // On a failover the primary's failure is also recorded (via `…:failover→<backup>`)
-// so /debug shows the switch happened. A host-down failure (unreachable or
-// exhausted) also starts the sticky window above, so the NEXT call goes
-// straight to the backup without re-paying detection.
+// so /debug shows the switch happened. A host-down failure (unreachable,
+// exhausted, or hung) also starts the sticky window above, so the NEXT call
+// goes straight to the backup without re-paying detection.
 //
 // `pin` overrides leg selection: instead of trying the primary and failing over,
 // the call runs exactly once against the named leg with NO cross-leg failover —
@@ -370,10 +382,17 @@ export async function withFailover<T>(
   pin?: 'primary' | 'fallback',
   signal?: AbortSignal,
 ): Promise<T> {
-  const runAttempt = (leg: Leg, role: 'primary' | 'fallback', onAnswer?: () => void) => withRefusalFailover(
-    () => !pin && role === 'primary' && fallbackLeg() != null,
-    () => attempt(guardedLeg(leg, kind, role, onAnswer)),
-  );
+  // `answered` is per attempt: the agent strategy reads it (through the
+  // attempt scope) to cut a primary that has not answered once.
+  const runAttempt = (leg: Leg, role: 'primary' | 'fallback', onAnswer?: () => void) => {
+    let answered = false;
+    return withRefusalFailover(
+      () => !pin && role === 'primary' && fallbackLeg() != null,
+      () => attempt(guardedLeg(leg, kind, role, () => { answered = true; onAnswer?.(); })),
+      () => answered,
+      () => !pin && fallbackLeg() != null,
+    );
+  };
   throwIfCancelled(signal);
   if (pin) {
     const leg = pin === 'fallback' ? fallbackLeg() : primaryLeg();
@@ -438,9 +457,10 @@ export async function withFailover<T>(
     const rateLimited = isRateLimited(err);
     const modelGone = isModelUnavailable(err);
     const serverExhausted = isServerExhausted(err);
-    const backup = ((!isGenerationControlError(err) || isProviderRequestTimeout(err))
+    const timedOut = isCallTimeout(err);
+    const backup = ((!isGenerationControlError(err) || timedOut)
       && !signal?.aborted
-      && (isUnreachable(err) || quotaOrAuth || upstreamOverloaded || rateLimited || modelGone || serverExhausted))
+      && (timedOut || isFailoverError(err)))
       ? fallbackLeg()
       : null;
     if (!backup) {
@@ -449,7 +469,7 @@ export async function withFailover<T>(
       throwIfCancelled(signal);
       throw err;
     }
-    const reason = isProviderRequestTimeout(err)
+    const reason = timedOut
       ? 'generation timed out'
       : modelGone ? 'model unavailable'
       : quotaOrAuth ? 'refused (quota/auth)'
@@ -463,15 +483,16 @@ export async function withFailover<T>(
     // Only a host-down verdict starts the sticky window. A retired model or a
     // spent quota keeps the host healthy and its errors are immediate — there
     // is no detection cost worth remembering, and marking a healthy box down
-    // would steer calls away from it for nothing. A request timeout reads the
-    // same way as an agent deadline: after an earlier step of this call got an
-    // answer, the model is slow (overthinking), not hung, so this call fails
-    // over but the next one still tries the primary.
-    const stickyKind = reason === 'unreachable' ? 'unreachable'
+    // would steer calls away from it for nothing. A call timeout (provider
+    // request timeout or agent deadline) after an earlier step of this call got
+    // an answer means the model is slow (overthinking), not hung, so this call
+    // fails over but the next one still tries the primary. The window's length
+    // follows what this detection cost (failover-policy.ts).
+    const stickyKind: StickyKind | null = reason === 'unreachable' ? 'unreachable'
       : reason === 'cannot serve (5xx after retries)' ? 'exhausted'
       : reason === 'generation timed out' && !primaryAnswered ? 'hung'
       : null;
-    const down = stickyKind ? startSticky(stickyKind, primary) : null;
+    const down = stickyKind ? startSticky(stickyKind, primary, Date.now() - primaryStarted) : null;
     throwIfCancelled(signal);
     const routing = noteRoutedToBackup(primary, backup, `primary ${reason}`);
     const backupStarted = Date.now();
