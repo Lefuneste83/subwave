@@ -248,6 +248,9 @@ export interface QueueItem {
   // pre-roll), matched by id like mixIn.
   safeOut?: SafeOutStamps | null;
   safeIn?: { id: string; inCueSec: number } | null;
+  // The exit's crossfade before a Hot Mix plan sized it (planHotMixSeam keeps
+  // the first), so a re-plan (settleUnknownLanding) starts from the plain seam.
+  crossSecBeforeSeam?: number | null;
   // Outgoing music already committed an early ending into this clip/track.
   lengthPolicyCommitted?: boolean;
   stemCueInSec?: number;
