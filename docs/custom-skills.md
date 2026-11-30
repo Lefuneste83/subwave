@@ -295,7 +295,7 @@ weave into this segment. Valid fields:
 
 | field | what it surfaces |
 | --- | --- |
-| `date` | day of week, date, season |
+| `date` | day of week and season; the day and month too only for a skill whose subject is the date (below) |
 | `clock` | local clock time, plus weekend / late-night / commute tags |
 | `time` | the daypart and its vibe (e.g. "morning, productive") |
 | `weather` | current conditions in the forecast's own words ("mainly clear", "light rain showers"), temperature, and the on-air location unless the DJ prompt template drops `{location}` |
@@ -325,6 +325,19 @@ the hour. One sentence; skip it if nothing's notable.
 
 You can also set this from the admin UI: **/admin/skills → Edit** shows a
 tick-box per field. An empty selection resets the skill to the default profile.
+
+**The full date is kept for the hourly time check.** Every other spoken line,
+segments included, is handed the weekday but not the day of the month or the
+month, so the DJ stops reading the date out in every break. The built-in
+`curiosity` ("on this day") and `album-anniversary` skills are about the date
+and still get it. A skill of your own that needs it (a holidays or
+anniversaries segment) asks with a frontmatter line:
+
+```yaml
+fullDate: true
+```
+
+`fullDate: false` takes it away from a built-in.
 
 ### `cron:` — fire on a fixed schedule
 

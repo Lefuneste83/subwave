@@ -10,8 +10,7 @@ import { writeFileAtomic, writeFileAtomicSync } from '../util/atomic-file.js';
 import * as settings from '../settings.js';
 import { logEvent } from '../observability/events.js';
 import type { getFullContext } from '../context.js';
-import { HOST_CHANGE_META, heldByHostChange, promptMemoryEntries, withheldFromPrompts, type PromptMemoryEntry } from './prompt-memory.js';
-import { stripClockPhrases } from './clock-phrases.js';
+import { HOST_CHANGE_META, heldByHostChange, promptMemoryEntries, promptMemoryText, withheldFromPrompts, type PromptMemoryEntry } from './prompt-memory.js';
 import { snapshotBoothCarry, type BoothCarry } from './booth-carry.js';
 import { BOUNDARY_MAX_HORIZON_SEC, nextShowBoundaryMs, showKeyAt, showRunContinues, showTakeoverStartedAt } from './show-boundary.js';
 import type { Persona } from './queue/types.js';
@@ -951,9 +950,10 @@ export function windowMessages() {
     const promptText = m.role === 'dj' && m.kind === 'pick'
       ? leaningsBlindPickReason(m.text, { title: m.meta?.title, artist: m.meta?.artist }, noteLanguage, m.meta?.usedMusicalLeanings === true)
       // Aired lines replay as the model's OWN untimed turns, the strongest
-      // invitation to repeat a clock that has since moved on (M1).
-      : m.role === 'segment' ? stripClockPhrases(m.text) : m.text;
-    // A line whose every sentence stated the time strips to nothing: no turn,
+      // invitation to repeat a clock that has since moved on (M1), or a date
+      // only the hourly check is handed (date-policy.ts).
+      : m.role === 'segment' ? promptMemoryText(m.text) : m.text;
+    // A line whose every sentence stated the time or date strips to nothing: no turn,
     // rather than an empty assistant message a provider may reject.
     if (!promptText.trim()) continue;
     const text = m.meta?.promptSuffix ? `${promptText}${m.meta.promptSuffix}` : promptText;

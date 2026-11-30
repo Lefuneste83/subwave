@@ -1,5 +1,6 @@
 import { VOICE_KINDS, DEDUPE_KINDS } from './queue/kinds.js';
 import { stripClockPhrases } from './clock-phrases.js';
+import { stripDateSentences } from './date-phrases.js';
 
 // Pure selection policy for the speech memory injected into DJ prompts. The
 // booth log is station-wide; editorial continuity belongs to the current
@@ -78,6 +79,15 @@ export function heldByHostChange(
   };
 }
 
+// An aired line as prompt memory may replay it: every sentence that states a
+// clock time (clock-phrases.ts, M1) or a calendar date (date-phrases.ts) gone,
+// because both are stale or withheld by the next prompt and a model copies
+// them word for word. The one place the recap, the openers lists and the
+// replayed session turns strip a line; '' when nothing is left.
+export function promptMemoryText(text: string): string {
+  return stripDateSentences(stripClockPhrases(text));
+}
+
 export interface PromptMemoryEntry {
   t: string;
   kind: string;
@@ -141,10 +151,11 @@ export function promptRecapEntries(
       kinds.add(entry.kind);
     }
     // A stated clock in an aired line is stale by the next prompt, and small
-    // models copy it word for word (M1: "just after ten" airing at 11:48).
-    // The recap exists to prevent repetition, so it never needs the time.
+    // models copy it word for word (M1: "just after ten" airing at 11:48);
+    // a stated date is withheld from every prompt but the hourly check's.
+    // The recap exists to prevent repetition, so it never needs either.
     const message = typeof entry.message === 'string'
-      ? stripClockPhrases(entry.message.replace(/\s+/g, ' ').trim())
+      ? promptMemoryText(entry.message.replace(/\s+/g, ' ').trim())
       : '';
     if (!message) continue;
     picked.push({ ...entry, message: message.length > maxChars ? message.slice(0, maxChars - 1) + '…' : message });

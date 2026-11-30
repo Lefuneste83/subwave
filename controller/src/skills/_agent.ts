@@ -30,6 +30,7 @@ import { searchKeyRequired } from './search-key-policy.js';
 import { searchProviderEntry, withIndefiniteArticle } from '../schemas/settings.js';
 import { skillEligible } from './eligibility.js';
 import { requiresGrounding, standDownReason } from './abstain-policy.js';
+import { skillDateDetail, type DateDetail } from '../broadcast/date-policy.js';
 import { runCohostedCapability } from './cohosted.js';
 import * as sfx from '../broadcast/sfx.js';
 import { getWeatherOutlook } from '../context.js';
@@ -412,9 +413,13 @@ export const directorAgent = defineAgent({
 // queue.getDjRecap(), never the track-pick session history.
 // `speaker` is who writes the spoken line (the date is given in their own
 // language); omitted, the persona on air at the context's moment.
-export function buildSituation(ctx, { forced = false, contextFields, recentCuriosity, speaker }: { forced?: boolean; contextFields?: string[]; recentCuriosity?: string[]; speaker?: unknown } = {}) {
+// `date` is the situation's date detail (broadcast/date-policy.ts): a prompt
+// written for one skill asks skillDateDetail(cap); the director, offering
+// many, gets the weekday, and a date-subject skill's tool data carries the
+// date instead (segment-tools.ts).
+export function buildSituation(ctx, { forced = false, contextFields, recentCuriosity, speaker, date }: { forced?: boolean; contextFields?: string[]; recentCuriosity?: string[]; speaker?: unknown; date?: DateDetail } = {}) {
   const lines = ['The current moment:'];
-  const ctxLines = buildContextLines(ctx, { contextFields, steer: true, speaker });
+  const ctxLines = buildContextLines(ctx, { contextFields, steer: true, speaker, date });
   if (ctxLines.length) lines.push(...ctxLines);
   const cur = queue.current?.track;
   if (cur) lines.push(`On air now: "${cur.title}" by ${cur.artist || 'unknown'}`);
@@ -442,7 +447,7 @@ export function buildSituation(ctx, { forced = false, contextFields, recentCurio
 
 function buildCohostedSituation(ctx, cap, { forced = false, brief = null }: { forced?: boolean; brief?: string | null } = {}) {
   const recentCuriosity = cap.kind === 'curiosity' ? recentAiredCuriosity() : undefined;
-  let situation = buildSituation(ctx, { forced, contextFields: effectiveContextFields(cap), recentCuriosity });
+  let situation = buildSituation(ctx, { forced, contextFields: effectiveContextFields(cap), recentCuriosity, date: skillDateDetail(cap) });
   const openers = queue.getRecentOpeners();
   if (openers.length) situation += `\n\nRecent opening words (start the first contribution differently): ${openers.join(' | ')}`;
   if (brief) situation += `\n\n${brief}`;
@@ -557,7 +562,7 @@ async function runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData 
   const recentCuriosity = cap.kind === 'curiosity' ? recentAiredCuriosity() : undefined;
   const out = await deadlinedSegmentObject({
     system: simpleSystem(speaker, cap, freq, sfxCatalog),
-    prompt: buildSituation(ctx, { contextFields: effectiveContextFields(cap), recentCuriosity, speaker: skillWriterFor(cap, speaker) }) + dataBlock(data),
+    prompt: buildSituation(ctx, { contextFields: effectiveContextFields(cap), recentCuriosity, speaker: skillWriterFor(cap, speaker), date: skillDateDetail(cap) }) + dataBlock(data),
     schema: simpleSegmentSchema(),
     temperature: 0.9,
     kind: 'generateSegment',
@@ -903,7 +908,7 @@ export async function runCapability(
   // Empty catalogue when SFX are disabled — the agent is never offered effects.
   const sfxCatalog = settings.get().sfx?.enabled === false ? [] : await sfx.catalog();
   const recentCuriosity = cap.kind === 'curiosity' ? recentAiredCuriosity() : undefined;
-  const situation = buildSituation(ctx, { forced: true, contextFields: effectiveContextFields(cap), recentCuriosity, speaker: skillWriterFor(cap, speaker) })
+  const situation = buildSituation(ctx, { forced: true, contextFields: effectiveContextFields(cap), recentCuriosity, speaker: skillWriterFor(cap, speaker), date: skillDateDetail(cap) })
     + (brief ? `\n\n${brief}` : '');
 
   // Whether this skill may stand down at all: decided once, applied identically

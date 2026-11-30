@@ -99,7 +99,7 @@ export function languageLocale(language: unknown): string | null {
  * language and for a malformed date. The date is already the station's, so it
  * is formatted at noon UTC and cannot slip a day, in the Gregorian calendar.
  */
-export function localizedDayLabel(isoDate: unknown, language: unknown): string | null {
+export function localizedDayLabel(isoDate: unknown, language: unknown, { weekdayOnly = false }: { weekdayOnly?: boolean } = {}): string | null {
   const locale = languageLocale(language);
   if (!locale || locale.split('-')[0] === 'en') return null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(isoDate ?? ''))) return null;
@@ -107,7 +107,56 @@ export function localizedDayLabel(isoDate: unknown, language: unknown): string |
   if (Number.isNaN(at.getTime())) return null;
   // Gregorian whatever the locale's default calendar (Persian, Buddhist,
   // Islamic): the line sits beside the English one and must name the same day.
-  return new Intl.DateTimeFormat(locale, {
-    weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC', calendar: 'gregory',
-  }).format(at);
+  // `weekdayOnly` drops the day and month (broadcast/date-policy.ts).
+  return new Intl.DateTimeFormat(locale, weekdayOnly
+    ? { weekday: 'long', timeZone: 'UTC', calendar: 'gregory' }
+    : { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC', calendar: 'gregory' },
+  ).format(at);
+}
+
+/** Case and accents off, the way month names are compared. */
+export function foldWord(value: string): string {
+  return fold(value);
+}
+
+let months: ReadonlySet<string> | null = null;
+
+/**
+ * Every Gregorian month name ICU (CLDR) has for the languages the script-leak
+ * table knows, plus English: the stand-alone form ("Νοέμβριος") and the form
+ * used inside a date ("30 Νοεμβρίου"), folded (foldWord). One word each; a
+ * name ICU gives as several words or with digits ("tháng 11", "11月") is left
+ * to the numeric date patterns. Built once.
+ */
+export function calendarMonthNames(): ReadonlySet<string> {
+  if (months) return months;
+  const out = new Set<string>();
+  const locales = new Set<string>(['en']);
+  for (const entry of knownLanguages()) {
+    for (const code of entry.codes) {
+      const locale = supported(code);
+      if (locale) locales.add(locale);
+    }
+  }
+  const add = (name: string | undefined) => {
+    const f = fold(String(name ?? '').replace(/[.\u200f\u200e]/g, ''));
+    if (f && /^[\p{L}\p{M}]+$/u.test(f)) out.add(f);
+  };
+  for (const locale of locales) {
+    let standalone: Intl.DateTimeFormat;
+    let inDate: Intl.DateTimeFormat;
+    try {
+      standalone = new Intl.DateTimeFormat(locale, { month: 'long', timeZone: 'UTC', calendar: 'gregory' });
+      inDate = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone: 'UTC', calendar: 'gregory' });
+    } catch {
+      continue;
+    }
+    for (let m = 0; m < 12; m++) {
+      const at = new Date(Date.UTC(2026, m, 15, 12));
+      add(standalone.format(at));
+      add(inDate.formatToParts(at).find((p) => p.type === 'month')?.value);
+    }
+  }
+  months = out;
+  return out;
 }

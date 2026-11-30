@@ -55,7 +55,7 @@ import { allowedForShow } from './show-allowlist.js';
 import { vocalRunwayMs, segmentFitsRunway } from './vocal-runway.js';
 import * as session from './session.js';
 import type { HostSpeechStamp, TurnMeta } from './session.js';
-import { promptRecapEntries, VERBATIM_META } from './prompt-memory.js';
+import { promptMemoryText, promptRecapEntries, VERBATIM_META } from './prompt-memory.js';
 import { getFullContext, getClockContext, energyForDaypart, previewedShowHandover } from '../context.js';
 import * as settings from '../settings.js';
 import { showKeyAt } from './show-boundary.js';
@@ -70,7 +70,7 @@ import { speakClockAllowed, stationIdDaypartDrifted, stationIdDaypartStamp } fro
 import { standInToken, withoutStrayNullTokens } from './stand-in-policy.js';
 import { scriptLeakVerdict } from '../util/script-leak-policy.js';
 import { judgeHostNames, setHostNameScene, type PromptHandover } from './host-name-guard.js';
-import { CLOCK_CHECK_EXEMPT_KINDS, dropClockSentences, reconcileClockPhrases, spokenClockRule, stripClockPhrases } from './clock-phrases.js';
+import { CLOCK_CHECK_EXEMPT_KINDS, dropClockSentences, reconcileClockPhrases, spokenClockRule } from './clock-phrases.js';
 import { fuzzyAirTime } from '../llm/internal/prompts/scripts.js';
 import {
   currentTalkAir,
@@ -492,10 +492,11 @@ function introNames(track: any, requestedBy: unknown, linkPrev: any): unknown[] 
 
 
 // The opening words of an aired line, as the openers lists quote them. Same
-// reason as the recap (prompt-memory): an opener that names the time hands the
-// next prompt a stale clock to copy, so clock phrases go first.
+// reason as the recap (prompt-memory): an opener that names the time or the
+// date hands the next prompt a stale clock or a withheld date to copy, so
+// those sentences go first.
 function openerWords(message: string | null | undefined, words: number): string {
-  const msg = stripClockPhrases((message || '').replace(/^["'\s]+/, '').replace(/\s+/g, ' ').trim());
+  const msg = promptMemoryText((message || '').replace(/^["'\s]+/, '').replace(/\s+/g, ' ').trim());
   return msg ? msg.split(/\s+/).slice(0, words).join(' ') : '';
 }
 

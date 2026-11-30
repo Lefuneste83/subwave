@@ -8,6 +8,7 @@ import { activeSteer } from '../../../settings/persona.js';
 import { speakClockAllowed } from '../../../broadcast/clock-policy.js';
 import { getEffectivePersona, personaLanguages, spokenContext } from '../../../settings.js';
 import { localizedDayLabel } from '../../../util/language-locale.js';
+import { dateDetailFor, type DateDetail } from '../../../broadcast/date-policy.js';
 
 // Narrative angles per call type. One is picked at random and injected into the
 // user prompt as "Tone for this segment:" so consecutive generations don't fall
@@ -149,10 +150,26 @@ export function steerLine(context: any): string {
 // carries the season, and every English prompt keeps its bytes. Primary
 // language only: the mixed-in ones are colour, not the language the date is
 // said in.
-export function localizedDateLine(context: any, speaker: unknown): string | null {
+//
+// `detail` is the prompt's date detail (broadcast/date-policy.ts): 'weekday',
+// the default, names the weekday alone; 'full' adds the day and month, which
+// only the hourly time check and a skill whose subject is the date are given.
+export function localizedDateLine(context: any, speaker: unknown, detail: DateDetail = dateDetailFor(null)): string | null {
   const { primary } = personaLanguages(speaker);
-  const label = localizedDayLabel(context?.date?.iso, primary);
-  return label ? `Day in ${primary}: ${label} (when you name the day or the month, use exactly these words)` : null;
+  if (detail === 'full') {
+    const label = localizedDayLabel(context?.date?.iso, primary);
+    return label ? `Day in ${primary}: ${label} (when you name the day or the month, use exactly these words)` : null;
+  }
+  const label = localizedDayLabel(context?.date?.iso, primary, { weekdayOnly: true });
+  return label ? `Day in ${primary}: ${label} (when you name the day, use exactly this word)` : null;
+}
+
+// The English day line of the context block: the weekday and the season, plus
+// the day and month for a prompt given the full date (date-policy.ts).
+export function englishDateLine(date: any, detail: DateDetail): string {
+  return detail === 'full'
+    ? `Day: ${date.dayLabel}, ${date.dayOfMonth} ${date.monthLabel} (${date.season})`
+    : `Day: ${date.dayLabel} (${date.season})`;
 }
 
 // The coarse part of the day (morning, afternoon, evening, night) plus
@@ -170,9 +187,13 @@ export function coarseDaypart(clock: any): { part: 'morning' | 'afternoon' | 'ev
 
 export function buildContextLines(
   context: any,
-  { recentTracks, contextFields, steer = false, speaker }: {
+  { recentTracks, contextFields, steer = false, speaker, date = dateDetailFor(null) }: {
     recentTracks?: any[];
     contextFields?: string | readonly string[] | null;
+    // How much of the date the prompt sees (broadcast/date-policy.ts): the
+    // weekday unless the caller's writer is given the full date. Ask the
+    // policy; never pass 'full' by hand.
+    date?: DateDetail;
     // Who speaks the line, for the date in their own language. Omitted, the
     // persona on air at the moment the context describes (context.at).
     speaker?: unknown;
@@ -195,11 +216,11 @@ export function buildContextLines(
   const steerText = steer ? steerLine(context) : '';
   if (steerText) lines.push(steerText);
   if (on('date') && context?.date) {
-    lines.push(`Day: ${context.date.dayLabel}, ${context.date.dayOfMonth} ${context.date.monthLabel} (${context.date.season})`);
+    lines.push(englishDateLine(context.date, date));
     const at = Date.parse(context?.at ?? '');
     const local = localizedDateLine(context, speaker !== undefined
       ? speaker
-      : getEffectivePersona(Number.isFinite(at) ? new Date(at) : new Date()));
+      : getEffectivePersona(Number.isFinite(at) ? new Date(at) : new Date()), date);
     if (local) lines.push(local);
   }
   // Whether a line below already tells the model the part of the day (the

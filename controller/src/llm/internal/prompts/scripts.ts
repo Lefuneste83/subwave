@@ -11,6 +11,7 @@ import { onAirLocationGrounding } from './grounding.js';
 import { quotedSteer } from '../../../schemas/steer.js';
 import { buildContextLines, coarseDaypart, decoratePrompt, localizedDateLine, pickTimePhrase, randomSeed, steerLine } from './context.js';
 import { speakClockAllowed } from '../../../broadcast/clock-policy.js';
+import { dateDetailFor } from '../../../broadcast/date-policy.js';
 import { isNamedRequester } from '../../../util/request-guard.js';
 import { introBudgetPhrase, introMsFor, firstVocalMsFor } from './intro-budget.js';
 import { trackEraYear } from '../../../music/show-filter.js';
@@ -109,10 +110,11 @@ function verifiedContextPacket(context: any, current: any = null, clockIsAirTime
   const moment: string[] = [];
   const day = String(context?.date?.dayLabel || "").trim();
   if (day) moment.push("Day: " + day + ".");
-  // The day and month in the presenter's own words: a link had only the
-  // English weekday, so the model translated it (wrongly) and invented the
-  // month. English presenters get nothing new here.
-  const local = day ? localizedDateLine(context, speaker) : null;
+  // The weekday in the presenter's own words: a link had only the English
+  // weekday, so the model translated it (wrongly). Never the day and month:
+  // only the hourly check states the date (broadcast/date-policy.ts).
+  // English presenters get nothing new here.
+  const local = day ? localizedDateLine(context, speaker, dateDetailFor('link')) : null;
   if (local) moment.push(local + ".");
   const airTime = clockIsAirTime ? fuzzyAirTime(context?.clock) : null;
   if (airTime) moment.push("Approximate air time: " + airTime + ".");
@@ -642,7 +644,8 @@ const HOURLY_NO_WEATHER_RULE = 'For this hourly time check, do not mention weath
   + ' This rule overrides persona and tone instructions for this segment; weather belongs only in the dedicated weather segment.';
 
 export async function generateHourlyTime({ recap = null, context = null, recentOpeners = null, recentKindOpeners = null, persona = null, showWelcome = false }: any = {}) {
-  const ctxLines = buildContextLines(context, { contextFields: SCRIPT_CONTEXT_FIELDS, speaker: persona || settings.getEffectivePersona() });
+  // The one spoken writer handed the full date (broadcast/date-policy.ts).
+  const ctxLines = buildContextLines(context, { contextFields: SCRIPT_CONTEXT_FIELDS, speaker: persona || settings.getEffectivePersona(), date: dateDetailFor('hourly-check') });
   const timeClause = nextHourlyTimeClause(context?.clock, persona || settings.getEffectivePersona());
   ctxLines.push(`Task: a brief top-of-the-hour time check, in character. ${lengthPhrase('hourly', persona || undefined)}. ${timeClause}`);
   if (showWelcome && context?.activeShow?.name) {
