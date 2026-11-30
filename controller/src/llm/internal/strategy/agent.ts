@@ -3,6 +3,9 @@
 // Recovery proceeds through done-only, terminal collapse (#1157), then text salvage.
 // All attempts share one deadline, and the native leg may use only part of it
 // (NATIVE_DEADLINE_SHARE); throw so callers can use their stateless fallback.
+// Each failover leg is a fresh run: its own deadline, its own tools (see
+// `buildTools`), and a primary that has not answered within
+// FIRST_ANSWER_SHARE of the budget gives the call to a waiting backup.
 
 import { Output, isStepCount, hasToolCall, ToolLoopAgent, ToolChoiceViolationError, tool } from 'ai';
 import type { ModelMessage, ToolSet, ToolLoopAgentSettings } from 'ai';
@@ -10,6 +13,8 @@ import { z } from 'zod';
 import { PICKER_TOOL_TIMEOUT_MS as TOOL_TIMEOUT_MS } from '../tools/picker/defs.js';
 import { withFailover } from '../core/failover.js';
 import { withTransientRetry, withDeadline } from '../core/retry.js';
+import { firstAnswerWatch, timedOutResendBarred } from '../core/retry-policy.js';
+import { FIRST_ANSWER_SHARE } from '../core/failover-policy.js';
 import { stripThinking, extractJson, usageOf, perfOf, warningsOf, flattenToolCalls, failureDiagnostics, renderTerminalPrompt, isModelUnavailable, isGenerationControlError, createUsageMeter, endOnUserTurn } from '../core/pure.js';
 import type { StepLike, ToolCallLike, ToolCallSummary, TokenUsage, UsageMeter } from '../core/pure.js';
 import { needsToolCallObject, llmCallOptions, samplingWithLocalKnobs, forcedToolChoice, nativeFirstStepToolChoice, runDiscoverySteps } from '../provider/capabilities.js';
@@ -83,13 +88,20 @@ interface DjAgentOptions {
   system: string;
   messages: ModelMessage[];
   tools?: ToolSet;
+  // Builds the tools afresh for each leg, with whatever state they collect
+  // (`extras`, e.g. the picker's `seen` map), and wins over `tools`. A backup
+  // leg must not inherit the primary's: picker tools drop every id already in
+  // `seen` as "already shown this pick", so a rerun on the primary's map would
+  // never see the candidates the primary found, and a late primary tool call
+  // could still write into it. The answering leg's extras are returned.
+  buildTools?: () => { tools?: ToolSet; extras?: unknown };
   schema?: z.ZodTypeAny;
   maxSteps?: number;
   temperature?: number;
   maxOutputTokens?: number;
   kind?: string;
   timeoutMs?: number;
-  validate?: (object: unknown) => boolean;
+  validate?: (object: unknown, extras?: unknown) => boolean;
   telemetry?: Record<string, unknown>;
   // Follow the leg's per-provider discovery budget instead of the pinned single
   // historical step. Opt-in per agent, OFF by default: a caller's step cap can
@@ -177,18 +189,34 @@ function buildRecoveryAgent(leg: Leg, system: string, allTools: ToolSet | undefi
 // every attempt for one pick draws down the same budget, so a slow main run
 // leaves less time for recovery instead of resetting the clock. undefined means
 // no deadline.
-function runDeadlinedCall<T>(deadlineAt: number | undefined, kind: string, label: string, fn: (signal?: AbortSignal) => Promise<T>): Promise<T> {
+//
+// `firstAnswer` (absolute, plus the leg's answer state) is set only while an
+// unpinned primary with a usable backup has not answered yet: past it the call
+// ends here, unsent, so withFailover gives it to the backup.
+interface FirstAnswerBudget { at: number; answered: () => boolean }
+
+function deadlineError(message: string): Error {
+  const err = new Error(message);
+  err.name = 'AgentDeadlineError';
+  return err;
+}
+
+function runDeadlinedCall<T>(deadlineAt: number | undefined, kind: string, label: string, fn: (signal?: AbortSignal) => Promise<T>, firstAnswer?: FirstAnswerBudget): Promise<T> {
   if (deadlineAt == null) {
     return withTransientRetry(kind, () => fn());
   }
-  const remaining = deadlineAt - Date.now();
+  const now = Date.now();
+  const remaining = deadlineAt - now;
   if (remaining <= 0) {
-    const err = new Error(`${kind} ${label} — no time left on the shared deadline`);
-    err.name = 'AgentDeadlineError';
-    return Promise.reject(err);
+    return Promise.reject(deadlineError(`${kind} ${label} — no time left on the shared deadline`));
+  }
+  const watch = firstAnswer && !firstAnswer.answered() ? firstAnswer : undefined;
+  if (watch && watch.at <= now) {
+    return Promise.reject(deadlineError(`${kind} ${label} — no answer from this leg within its first-answer budget`));
   }
   return withDeadline(remaining, `${kind} ${label}`, (signal) =>
-    withTransientRetry(kind, () => fn(signal), signal));
+    withTransientRetry(kind, () => fn(signal), signal),
+  watch ? { ms: watch.at - now, answered: watch.answered } : undefined);
 }
 
 // The tool-call turns of a run and the tool results answering them, without
@@ -239,12 +267,12 @@ export function remainingDiscoverySteps(budget: number, carriedSteps: StepLike[]
 // finished carried into it.
 export const NATIVE_DEADLINE_SHARE = 0.5;
 
-async function runDeadlined(deadlineAt: number | undefined, kind: string, label: string, agent: AgentLike, messages: ModelMessage[], attempt?: ReturnType<typeof createAgentAttempt>): Promise<AgentGenerateResult> {
+async function runDeadlined(deadlineAt: number | undefined, kind: string, label: string, agent: AgentLike, messages: ModelMessage[], attempt?: ReturnType<typeof createAgentAttempt>, firstAnswer?: FirstAnswerBudget): Promise<AgentGenerateResult> {
   try {
     return await runDeadlinedCall(deadlineAt, kind, label, (signal) => agent.generate({
       messages,
       ...(signal ? { abortSignal: signal } : {}),
-    }));
+    }), firstAnswer);
   } catch (err) {
     if (attempt && ToolChoiceViolationError.isInstance(err)) return attempt.declined(err);
     throw err;
@@ -254,7 +282,8 @@ async function runDeadlined(deadlineAt: number | undefined, kind: string, label:
 export async function djAgent({
   system,
   messages,
-  tools,
+  tools: staticTools,
+  buildTools,
   schema,
   maxSteps = 8,
   temperature = 0.6,
@@ -269,11 +298,14 @@ export async function djAgent({
   // Not applied to done-tool/recovery results: the caller repairs those itself
   // with the full `seen` context.
   validate,
-}: DjAgentOptions): Promise<{ object: unknown; steps: number; toolCalls: ToolCallSummary[] }> {
+}: DjAgentOptions): Promise<{ object: unknown; steps: number; toolCalls: ToolCallSummary[]; extras?: unknown }> {
   return withFailover(
     kind,
     (err) => ({ system, messages, ...failureDiagnostics(err) }),
     async (leg: Leg) => {
+      const built = buildTools ? buildTools() : { tools: staticTools, extras: undefined };
+      const tools = built.tools;
+      const extras = built.extras;
       const toolCount = tools ? Object.keys(tools).length : 0;
       const plan = agentPlan(leg.cfg, schema, toolCount);
       // The opt-in is the caller's; the budget is read off the LEG, so a
@@ -286,6 +318,12 @@ export async function djAgent({
       // One shared wall-clock ceiling for every attempt below.
       const deadlineAt = timeoutMs ? Date.now() + timeoutMs : undefined;
       const nativeDeadlineAt = timeoutMs ? Date.now() + Math.floor(timeoutMs * NATIVE_DEADLINE_SHARE) : undefined;
+      // Only an unpinned primary with a usable backup has a watch: everywhere
+      // else an unanswered leg keeps its whole budget, as before.
+      const answered = firstAnswerWatch();
+      const firstAnswer = timeoutMs && answered
+        ? { at: Date.now() + Math.floor(timeoutMs * FIRST_ANSWER_SHARE), answered }
+        : undefined;
       // Tokens billed across EVERY leg below, counted as each provider call
       // ends — including legs that throw, decline or hit their step cap, which
       // leave no result to read usage from. This sum is what telemetry/log.ts
@@ -309,9 +347,9 @@ export async function djAgent({
         if (plan === 'object-via-tool') {
           lastVia = 'ai-sdk:tool';
           const { object, perf, warnings } = await runDeadlinedCall(deadlineAt, kind, 'agent object',
-            (signal) => objectViaToolCall(leg, { system, prompt: undefined, messages, schema, temperature, maxOutputTokens, signal, meter }));
+            (signal) => objectViaToolCall(leg, { system, prompt: undefined, messages, schema, temperature, maxOutputTokens, signal, meter }), firstAnswer);
           return {
-            value: { object, steps: 0, toolCalls: [] },
+            value: { object, steps: 0, toolCalls: [], extras },
             via: lastVia,
             sampling: samplingWithLocalKnobs(leg.cfg, { temperature }),
             usage: meter.usage(),
@@ -365,7 +403,7 @@ export async function djAgent({
               // throw after every step was billed; nativeAttempt's callbacks
               // count each call as it ends and keep its trail.
             } as any);
-            const nr = await runDeadlined(nativeDeadlineAt, kind, 'native run', nativeAgent, messages);
+            const nr = await runDeadlined(nativeDeadlineAt, kind, 'native run', nativeAgent, messages, undefined, firstAnswer);
             const nObj = nr.output;
             const nSteps = nr.steps?.length ?? 0;
             // Require a real discovery call: the cross-provider failure
@@ -376,12 +414,12 @@ export async function djAgent({
             // A throwing validator counts as a miss, never as an agent failure.
             let accepted = true;
             if (nObj && explored && typeof validate === 'function') {
-              try { accepted = !!validate(nObj); } catch { accepted = false; }
+              try { accepted = !!validate(nObj, extras); } catch { accepted = false; }
             }
             if (nObj && explored && accepted) {
               const toolCalls = flattenToolCalls(nr);
               return {
-                value: { object: nObj, steps: nSteps, toolCalls },
+                value: { object: nObj, steps: nSteps, toolCalls, extras },
                 via: lastVia,
                 sampling: samplingWithLocalKnobs(leg.cfg, { temperature }),
                 usage: meter.usage(),
@@ -399,6 +437,11 @@ export async function djAgent({
               && deadlineAt != null && nativeDeadlineAt != null && nativeDeadlineAt < deadlineAt
               && Date.now() < deadlineAt;
             if (!nativeCapHit && (isGenerationControlError(e) || isModelUnavailable(e))) throw e;
+            // A leg that has not answered once is not sent the call again:
+            // on a call with a backup, a hung native run ends this leg (the
+            // primary's goes to the backup, the backup's to the caller's
+            // degrade path). A single-leg or pinned call keeps the rescue.
+            if (nativeCapHit && timedOutResendBarred()) throw e;
             console.log(`[${kind}] native output failed (${e?.message}; ${describeNativeMiss(e, nativeTrailOf ? nativeTrailOf().steps : [], Math.max(maxSteps, gatedMaxSteps))}) — falling back to done-tool`);
           }
         }
@@ -456,7 +499,7 @@ export async function djAgent({
           // On the done-tool path the schema lives on `done`, so no agent output.
           ...(schema && !useDoneTool ? { output: Output.object({ schema }) } : {}),
         } as any);
-        let result = await runDeadlined(deadlineAt, kind, 'agent run', agent, baseMessages, mainAttempt);
+        let result = await runDeadlined(deadlineAt, kind, 'agent run', agent, baseMessages, mainAttempt, firstAnswer);
         let steps = result.steps?.length ?? 0;
 
         // The trail belongs to the MAIN run: `result` is reassigned by the
@@ -504,7 +547,7 @@ export async function djAgent({
           const recoveryMessages = endOnUserTurn(priorMessages.length ? [...baseMessages, ...priorMessages] : baseMessages);
           const recoveryAttempt = createAgentAttempt(meter);
           result = await runDeadlined(deadlineAt, kind, 'agent recovery',
-            buildRecoveryAgent(leg, system, allTools, temperature, maxOutputTokens, forcedChoice, recoveryAttempt), recoveryMessages, recoveryAttempt);
+            buildRecoveryAgent(leg, system, allTools, temperature, maxOutputTokens, forcedChoice, recoveryAttempt), recoveryMessages, recoveryAttempt, firstAnswer);
           steps = result.steps?.length ?? 0;
           captureTrail(result);
           noteIfDeclined('recovery', result);
@@ -524,7 +567,7 @@ export async function djAgent({
               const t = await runDeadlinedCall(deadlineAt, kind, 'agent terminal collapse',
                 (signal) => objectViaToolCall(leg, {
                   system, prompt, schema, temperature, maxOutputTokens, signal, meter,
-                }));
+                }), firstAnswer);
               terminalObject = t.object;
               terminalPrompt = prompt;
               // A real model call the record should count.
@@ -576,7 +619,7 @@ export async function djAgent({
         // Carried from the main run rather than re-read off `result`.
         const toolCalls = discoveryTrail;
         return {
-          value: { object, steps, toolCalls },
+          value: { object, steps, toolCalls, extras },
           via: lastVia,
           sampling: samplingWithLocalKnobs(leg.cfg, { temperature }),
           usage: meter.usage(),

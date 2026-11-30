@@ -281,7 +281,9 @@ export function unwrapSdkError(err: ErrorLike | null | undefined): ErrorLike | n
 }
 
 // Stable control codes are checked before message/status heuristics, including
-// SDK retry wrappers. Caller cancellation and the agent budget never fail over.
+// SDK retry wrappers. Control errors are never a same-leg retry or a provider
+// verdict; caller cancellation never fails over, the two call timeouts fail
+// over once (isCallTimeout below, failover.ts).
 export function isProviderRequestTimeout(err: ErrorLike | null | undefined): boolean {
   err = unwrapSdkError(err);
   return err?.code === 'PROVIDER_REQUEST_TIMEOUT';
@@ -511,6 +513,25 @@ export function isRateLimited(err: ErrorLike | null | undefined): boolean {
   const headers = err.responseHeaders ?? err.cause?.responseHeaders;
   const hasRetryAfter = !!(headers?.['retry-after'] ?? headers?.['retry-after-ms']);
   return hasRetryAfter || RATE_LIMIT_RE.test(msg);
+}
+
+// The provider failures withFailover hands to the backup leg, as one list so
+// the same-leg retry policy (retry-policy.ts) can ask the same question. Caller
+// cancellation and the call timeouts below are decided separately.
+export function isFailoverError(err: ErrorLike | null | undefined): boolean {
+  return isUnreachable(err) || isQuotaOrAuthError(err) || isUpstreamOverloaded(err)
+    || isRateLimited(err) || isModelUnavailable(err) || isServerExhausted(err);
+}
+
+// The agent's own wall-clock budget ran out (withDeadline in retry.ts).
+export function isAgentDeadline(err: ErrorLike | null | undefined): boolean {
+  return unwrapSdkError(err)?.name === 'AgentDeadlineError';
+}
+
+// The call ran out of time: the provider request timeout or the agent deadline.
+// Both fail over, at most once per call (see the timeout section in failover.ts).
+export function isCallTimeout(err: ErrorLike | null | undefined): boolean {
+  return isProviderRequestTimeout(err) || isAgentDeadline(err);
 }
 
 // Short reason string for logs. A transport failure surfaces as undici's opaque
