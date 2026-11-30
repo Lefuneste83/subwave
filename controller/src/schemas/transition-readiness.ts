@@ -14,8 +14,10 @@ export const TRANSITION_PART_IDS = [
   // phrase
   'phrase-both',             // leaves and enters on a phrase
   'phrase-out-only',         // leaves on a phrase; cannot enter on one (short or deep intro)
+  'phrase-in-only',          // enters on a phrase; a phrase exit would skip a main section or a long stretch
   // beat: why no phrases
   'no-full-section',         // structure measured, no 16-bar full section
+  'no-phrase-side',          // a full section, but neither a phrase exit nor a phrase entry is allowed
   'structure-unmeasurable',  // the analyzer could not measure it (reason)
   'structure-failed',        // the measurement failed or is unreadable
   'structure-older-grid',    // measured on a grid since replaced

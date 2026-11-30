@@ -42,7 +42,7 @@ const settings = await import('../src/settings.js');
 await settings.load();
 const policy = await import('../src/music/transition-readiness-policy.js');
 const pass = await import('../src/music/transition-readiness.js');
-const { planPhraseWindow, canEnterOnPhrase } = await import('../src/music/phrase-mix-policy.js');
+const { planPhraseWindow, canEnterOnPhrase, canExitOnPhrase } = await import('../src/music/phrase-mix-policy.js');
 const { structurePoints } = await import('../src/music/structure-policy.js');
 const { hotMixOf } = await import('../src/music/hot-mix-policy.js');
 const { transitionReadinessResponseSchema } = await import('../src/schemas/transition-readiness.js');
@@ -63,21 +63,31 @@ function grid(o: Partial<Grid> = {}): Grid {
     decodedMs: 340_000, measuredAt: AT, ...o,
   };
 }
-// `intro` soft bars, then `full` full-section bars.
-function bars(intro: number, full = 32) {
-  const n = intro + full;
+// `intro` soft bars, then `full` full-section bars and an `outro` of soft
+// ones (a track whose last stored bar is full has no bar to leave on).
+function bars(intro: number, full = 32, outro = 8) {
+  const n = intro + full + outro;
   return {
     runs: [[480, 1_935_484, n]] as Array<[number, number, number]>,
-    kick: [...Array(intro).fill(-10), ...Array(full).fill(0)],
+    kick: [...Array(intro).fill(-10), ...Array(full).fill(0), ...Array(outro).fill(-10)],
     kicks: Array(n).fill(4),
-    bass: [...Array(intro).fill(-20), ...Array(full).fill(-2)],
-    mid: [...Array(intro).fill(-8), ...Array(full).fill(-1)],
+    bass: [...Array(intro).fill(-20), ...Array(full).fill(-2), ...Array(outro).fill(-20)],
+    mid: [...Array(intro).fill(-8), ...Array(full).fill(-1), ...Array(outro).fill(-8)],
     high: Array(n).fill(-3),
     level: Array(n).fill(-1),
     melody: Array(n).fill(6),
   };
 }
-const NO_FULL = { ...bars(0, 40), kick: Array(40).fill(-10) };
+const NO_FULL = { ...bars(0, 40, 0), kick: Array(40).fill(-10) };
+// `intro` soft bars, a 32-bar full section, `blocks` times 4 bars without the
+// kick and `run` full bars (a record of 12-bar runs split by breaks), then
+// `outro` soft bars.
+function laterRun(intro: number, blocks = 3, outro = 0, run = 12) {
+  const b = bars(intro, 32 + blocks * (4 + run) + outro, 0);
+  for (let i = 0; i < blocks; i++) b.kick.fill(-20, intro + 32 + i * (4 + run), intro + 36 + i * (4 + run));
+  for (const k of ['kick', 'bass', 'mid'] as const) b[k].fill(-20, intro + 32 + blocks * (4 + run));
+  return b;
+}
 function structure(o: Partial<NonNullable<Facts['structure']>> = {}): NonNullable<Facts['structure']> {
   return { status: 'ok', reason: null, gridAt: AT, bars: bars(16), ...o };
 }
@@ -131,6 +141,14 @@ test('phrase: a structure on the current grid with a full section', () => {
   assert.equal(tierOf(facts()), 'phrase/phrase-both');
   // A 4-bar intro: it can leave on a phrase, not enter on one.
   assert.equal(tierOf(facts({ structure: structure({ bars: bars(4) }) })), 'phrase/phrase-out-only');
+  // A full section to its last stored bar: no bar to leave on (the window
+  // never walks back from there), so it can enter on a phrase only.
+  assert.equal(tierOf(facts({ structure: structure({ bars: bars(16, 32, 0) }) })), 'phrase/phrase-in-only');
+  // Three 12-bar main sections after its last 16-bar run: a phrase exit would
+  // skip them, so it can enter on a phrase only; with a 4-bar intro too, on
+  // neither side.
+  assert.equal(tierOf(facts({ structure: structure({ bars: laterRun(16) }) })), 'phrase/phrase-in-only');
+  assert.equal(tierOf(facts({ structure: structure({ bars: laterRun(4) }) })), 'beat/no-phrase-side');
   assert.equal(policy.readinessOf(facts()).mixBpm, 124);
 });
 
@@ -149,9 +167,9 @@ test('the bars are parsed only for a track that reaches the phrase check', () =>
 
 test('canEnterOnPhrase agrees with planPhraseWindow on the incoming intro', () => {
   // The outgoing side: a full section, then a 16-bar outro to leave over.
-  const out = bars(16, 48);
+  const out = bars(16, 48, 0);
   for (const k of ['kick', 'bass', 'mid'] as const) out[k].splice(48, 16, ...Array(16).fill(-20));
-  const a = { points: structurePoints(out), runs: out.runs, cueInSec: 0, endSec: 10_000 };
+  const a = { points: structurePoints(out), runs: out.runs, cueInSec: 0, endSec: (480 + out.kick.length * 1935.484) / 1000 };
   // At the longest phrase a show can ask for, the shallowest entry: the
   // intro's length, its depth (over 56 bars skipped: refused) and a groove
   // before the entry (refused) all say the same on both sides.
@@ -169,6 +187,32 @@ test('canEnterOnPhrase agrees with planPhraseWindow on the incoming intro', () =
     const v = planPhraseWindow({ bars: 32, a, b: { points, runs: b.runs, cueInSec: 0 } });
     assert.equal(canEnterOnPhrase(points, b.runs), v.ok, `intro ${name}`);
     assert.equal(v.ok, enters, `intro ${name}: ${JSON.stringify(v)}`);
+  }
+});
+
+test('canExitOnPhrase agrees with planPhraseWindow on the outgoing end', () => {
+  // The incoming side: a 32-bar intro, so every phrase length fits.
+  const inc = bars(32);
+  const b = { points: structurePoints(inc), runs: inc.runs, cueInSec: 0 };
+  // At the phrase length that leaves best, the track played to its last bar
+  // line: later main sections (skipped: refused, unless a long transition
+  // plays them), runs under a phrase, a 64-bar outro, and one so long even a
+  // 32-bar transition leaves over 56 bars (refused).
+  const cases: Array<[string, ReturnType<typeof bars>, boolean]> = [
+    ['a 16-bar outro', laterRun(16, 0, 16), true],
+    ['one 12-bar run a 16-bar transition plays', laterRun(16, 1), true],
+    ['three 12-bar runs', laterRun(16, 3), false],
+    ['three 12-bar runs, then an outro', laterRun(16, 3, 32), false],
+    ['three 7-bar runs', laterRun(16, 3, 0, 7), true],
+    ['a 64-bar outro', laterRun(16, 0, 64), true],
+    ['a 96-bar outro', laterRun(16, 0, 96), false],
+  ];
+  for (const [name, o, exits] of cases) {
+    const points = structurePoints(o);
+    const endSec = (480 + o.kick.length * 1935.484) / 1000;
+    const any = [8, 16, 24, 32].some((L) => planPhraseWindow({ bars: L, a: { points, runs: o.runs, cueInSec: 0, endSec }, b }).ok);
+    assert.equal(canExitOnPhrase(points, o.runs), any, name);
+    assert.equal(any, exits, name);
   }
 });
 

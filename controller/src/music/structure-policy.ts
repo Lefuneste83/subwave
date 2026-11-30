@@ -26,7 +26,11 @@
 //     (`lastHardKick`). `firstFullPhrase` is the first bar of the first run of
 //     at least a phrase (PHRASE_BARS) of full bars, which may be a shorter
 //     groove before the full section: a phrase-mix entry never skips a
-//     phrase of it (music/phrase-mix-policy.ts).
+//     phrase of it (music/phrase-mix-policy.ts). `lastFullPhrase` is its
+//     mirror, the last bar of the last such run, which may be a main section
+//     after the last 16-bar run (a record built of 12-bar runs split by
+//     4-bar breaks, or a closing section whose mids or kick sit under the
+//     full levels): a phrase-mix exit never skips a phrase of it either.
 //   - the first hard kick is where the kick RETURNS: the bar after the last
 //     dip (>= DIP_MIN_BARS consecutive bars with the kick below HARD_KICK_DB)
 //     within the DIP_LOOKBACK_BARS bars before the full section; with no such
@@ -70,6 +74,7 @@ export interface StructurePoints {
   firstHardKick: number | null;
   lastHardKick: number | null;
   firstFullPhrase: number | null;
+  lastFullPhrase: number | null;
   introBars: number | null;
   outroBars: number | null;
 }
@@ -113,7 +118,7 @@ export function structurePoints(b: StructureRuleInput): StructurePoints {
   const full = fullBars(b);
   const runs = fullRuns(full, FULL_RUN_BARS);
   if (!runs.length) {
-    return { bars: n, fullSectionStart: null, firstHardKick: null, lastHardKick: null, firstFullPhrase: null, introBars: null, outroBars: null };
+    return { bars: n, fullSectionStart: null, firstHardKick: null, lastHardKick: null, firstFullPhrase: null, lastFullPhrase: null, introBars: null, outroBars: null };
   }
   const main = runs[0][0];
   // The dips (kick below the hard level) in the look-back window, as runs.
@@ -127,12 +132,14 @@ export function structurePoints(b: StructureRuleInput): StructurePoints {
   const real = dips.filter(([a, z]) => z - a + 1 >= DIP_MIN_BARS);
   const first = real.length ? real[real.length - 1][1] + 1 : main;
   const last = runs[runs.length - 1][1];
+  const phrases = fullRuns(full, PHRASE_BARS);
   return {
     bars: n,
     fullSectionStart: main + 1,
     firstHardKick: first + 1,
     lastHardKick: last + 1,
-    firstFullPhrase: fullRuns(full, PHRASE_BARS)[0][0] + 1,
+    firstFullPhrase: phrases[0][0] + 1,
+    lastFullPhrase: phrases[phrases.length - 1][1] + 1,
     introBars: first,
     outroBars: n - 1 - last,
   };

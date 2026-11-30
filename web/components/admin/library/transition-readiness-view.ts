@@ -35,9 +35,11 @@ export const TIER_COPY: Record<TransitionTierId, TierCopy> = {
 export const SEAM_NOTE = 'Each track’s best case. A seam needs both sides: two phrase-ready tracks make a phrase mix, and the weaker side sets the seam.';
 
 const PART_COPY: Record<TransitionPartId, { label: string; title: string }> = {
-  'phrase-both': { label: 'Enters and leaves on a phrase', title: 'A full section, and a phrase entry before its first big kick that skips neither a main section nor more than a 64-bar intro.' },
+  'phrase-both': { label: 'Enters and leaves on a phrase', title: 'A full section, a phrase entry before its first big kick that skips neither a main section nor more than a 64-bar intro, and a phrase exit after its last big kick that skips neither a main section nor more than a 64-bar outro.' },
   'phrase-out-only': { label: 'Leaves on a phrase, enters on the beat', title: 'Its intro holds under 8 bars before the first big kick, or entering a phrase before it would skip a main section or more than a 64-bar intro, so it enters on the beat.' },
+  'phrase-in-only': { label: 'Enters on a phrase, leaves on the beat', title: 'Leaving on a phrase after its last 16-bar full run would skip a later main section or more than a 64-bar outro, so it leaves where the seam is searched, near its end.' },
   'no-full-section': { label: 'No full section', title: 'Structure measured, but no 16-bar run with kick, bass and mids together: nothing to place a phrase on.' },
+  'no-phrase-side': { label: 'Full section, no phrase in or out', title: 'It has a full section, but a phrase entry would skip a main section or more than a 64-bar intro (or its intro is under 8 bars), and a phrase exit a main section or more than a 64-bar outro.' },
   'structure-unmeasurable': { label: 'Structure unmeasurable', title: 'The analyzer could not measure its bars.' },
   'structure-failed': { label: 'Structure measurement failed', title: 'The structure measurement failed or could not be read; a later run tries again.' },
   'structure-older-grid': { label: 'Structure on an older grid', title: 'Measured on a beat grid since replaced: due again on the next run.' },

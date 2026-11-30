@@ -9,7 +9,9 @@
 //   phrase  the seam can sit on its phrases: a Hot Mix tempo, a trusted bar
 //           grid, and a structure measured on that grid with a full section
 //           (phrase-mix-policy.ts phraseStructureOf + canLeaveOnPhrase, the
-//           queue's own check). Only a show with its phrase mix on uses it.
+//           queue's own check) that it can leave or enter on a phrase at best
+//           (canExitOnPhrase, canEnterOnPhrase: the window's own guards). Only
+//           a show with its phrase mix on uses it.
 //   beat    synced on the bar, not phrase-placed: a Hot Mix tempo and at least
 //           one segment the seam planner trusts (hot-mix-seam.ts
 //           trustedSegments: a downbeat, 8+ beats, its period the tempo's).
@@ -27,12 +29,14 @@
 // clear drop placed the bar line, grid-policy.ts) and the rest; then no
 // structure measured yet, one measured on an older grid, one the analyzer
 // could not measure (by its reason: odd-meter, too-long, ...), one that
-// failed; and last a measured structure with no full section (no 16-bar run
-// of full bars, structure-policy.ts), which nothing can phrase-mix.
+// failed; then a measured structure with no full section (no 16-bar run of
+// full bars, structure-policy.ts), which nothing can phrase-mix; and last a
+// full section that neither a phrase exit nor a phrase entry can use without
+// skipping a main section or a long stretch of the record.
 
 import { mixTempoOf, withinCurveReach, type HotMix } from './hot-mix-policy.js';
 import { trustedSegments } from './hot-mix-seam.js';
-import { canEnterOnPhrase, canLeaveOnPhrase, phraseStructureOf, type StoredStructure } from './phrase-mix-policy.js';
+import { canEnterOnPhrase, canExitOnPhrase, canLeaveOnPhrase, phraseStructureOf, type StoredStructure } from './phrase-mix-policy.js';
 import { GRID_WRITE_GATE, halfbarTrusted } from './grid-policy.js';
 import { structureGridOf } from './library-db/structure.js';
 import type { GridApplied, GridPhaseSource, GridSegment, GridStatus } from './library-db/grid.js';
@@ -105,10 +109,12 @@ export function readinessOf(f: ReadinessFacts): Readiness {
   }
   const phrase = phraseStructureOf(f.structure, g.measuredAt);
   if (phrase.ok) {
-    if (canLeaveOnPhrase(phrase.points)) {
-      return { tier: 'phrase', part: canEnterOnPhrase(phrase.points, phrase.runs) ? 'phrase-both' : 'phrase-out-only', mixBpm };
-    }
-    return { tier: 'beat', part: 'no-full-section', mixBpm };
+    if (!canLeaveOnPhrase(phrase.points)) return { tier: 'beat', part: 'no-full-section', mixBpm };
+    const exits = canExitOnPhrase(phrase.points, phrase.runs);
+    const enters = canEnterOnPhrase(phrase.points, phrase.runs);
+    if (exits) return { tier: 'phrase', part: enters ? 'phrase-both' : 'phrase-out-only', mixBpm };
+    if (enters) return { tier: 'phrase', part: 'phrase-in-only', mixBpm };
+    return { tier: 'beat', part: 'no-phrase-side', mixBpm };
   }
   return { tier: 'beat', ...noPhrasePart(f, g), mixBpm };
 }

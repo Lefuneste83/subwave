@@ -94,7 +94,7 @@ test('the reference track: the hard kick is bar 65', () => {
 test('a kick at full strength from bar 1', () => {
   const b = set(full(100), 'kick', 97, 100, -30);
   const s = P.structurePoints(b);
-  assert.deepEqual(s, { bars: 100, fullSectionStart: 1, firstHardKick: 1, lastHardKick: 96, firstFullPhrase: 1, introBars: 0, outroBars: 4 });
+  assert.deepEqual(s, { bars: 100, fullSectionStart: 1, firstHardKick: 1, lastHardKick: 96, firstFullPhrase: 1, lastFullPhrase: 96, introBars: 0, outroBars: 4 });
 });
 
 test('a dip shorter than 4 bars, or further back than 24 bars, does not move the hard kick', () => {
@@ -115,9 +115,16 @@ test('no run of 16 full bars: no points', () => {
   // second is the run; the first is still a phrase of full bars.
   assert.equal(P.structurePoints(b).fullSectionStart, 19);
   assert.equal(P.structurePoints(b).firstFullPhrase, 1);
+  // The mirror at the end: a 12-bar run after a 3-bar break is past the last
+  // 16-bar run, but still a phrase of full bars; a 7-bar one is not.
+  const c = set(set(full(52), 'kick', 23, 25, -10), 'kick', 38, 40, -10);
+  assert.equal(P.structurePoints(c).lastHardKick, 22);
+  assert.equal(P.structurePoints(c).lastFullPhrase, 52);
+  const d = set(set(full(47), 'kick', 23, 25, -10), 'kick', 38, 40, -10);
+  assert.equal(P.structurePoints(d).lastFullPhrase, 37);
   const none = set(full(30), 'mid', 1, 30, -9);
   assert.deepEqual(P.structurePoints(none), {
-    bars: 30, fullSectionStart: null, firstHardKick: null, lastHardKick: null, firstFullPhrase: null, introBars: null, outroBars: null,
+    bars: 30, fullSectionStart: null, firstHardKick: null, lastHardKick: null, firstFullPhrase: null, lastFullPhrase: null, introBars: null, outroBars: null,
   });
   assert.equal(P.structurePoints({ kick: [], kicks: [], bass: [], mid: [] }).bars, 0);
 });
