@@ -30,7 +30,11 @@
 //     mirror, the last bar of the last such run, which may be a main section
 //     after the last 16-bar run (a record built of 12-bar runs split by
 //     4-bar breaks, or a closing section whose mids or kick sit under the
-//     full levels): a phrase-mix exit never skips a phrase of it either.
+//     full levels): a phrase-mix exit never skips a phrase of it either, and
+//     counts its phrases from it, since a DJ mixes out after the record's
+//     last real groove, not its last long one; only an exit from the last
+//     hard kick that already lands in an outro keeps that anchor (the replay
+//     numbers are in music/phrase-mix-policy.ts).
 //   - the first hard kick is where the kick RETURNS: the bar after the last
 //     dip (>= DIP_MIN_BARS consecutive bars with the kick below HARD_KICK_DB)
 //     within the DIP_LOOKBACK_BARS bars before the full section; with no such
@@ -81,14 +85,23 @@ export interface StructurePoints {
 
 const barCount = (b: StructureRuleInput) => Math.min(b.kick.length, b.kicks.length, b.bass.length, b.mid.length);
 
-// Full-section bars, the fill tolerance applied: a gap of at most FILL_BARS
-// non-full bars with a full bar on each side counts as full. Index i = bar i + 1.
-export function fullBars(b: StructureRuleInput): boolean[] {
+// The bars that meet the full levels on their own, no fill tolerance. Index
+// i = bar i + 1. The phrase exit reads them to tell an outro
+// (music/phrase-mix-policy.ts).
+export function rawFullBars(b: StructureRuleInput): boolean[] {
   const n = barCount(b);
   const raw: boolean[] = [];
   for (let i = 0; i < n; i++) {
     raw.push(b.kick[i] >= HARD_KICK_DB && b.bass[i] >= FULL_BASS_DB && b.mid[i] >= FULL_MID_DB && b.kicks[i] >= FULL_MIN_KICKS);
   }
+  return raw;
+}
+
+// Full-section bars, the fill tolerance applied: a gap of at most FILL_BARS
+// non-full bars with a full bar on each side counts as full. Index i = bar i + 1.
+export function fullBars(b: StructureRuleInput): boolean[] {
+  const n = barCount(b);
+  const raw = rawFullBars(b);
   const full = raw.slice();
   for (let i = 0; i < n;) {
     if (raw[i]) { i++; continue; }

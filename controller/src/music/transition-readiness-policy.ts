@@ -110,7 +110,7 @@ export function readinessOf(f: ReadinessFacts): Readiness {
   const phrase = phraseStructureOf(f.structure, g.measuredAt);
   if (phrase.ok) {
     if (!canLeaveOnPhrase(phrase.points)) return { tier: 'beat', part: 'no-full-section', mixBpm };
-    const exits = canExitOnPhrase(phrase.points, phrase.runs);
+    const exits = canExitOnPhrase(phrase.points, phrase.runs, phrase.rawFull);
     const enters = canEnterOnPhrase(phrase.points, phrase.runs);
     if (exits) return { tier: 'phrase', part: enters ? 'phrase-both' : 'phrase-out-only', mixBpm };
     if (enters) return { tier: 'phrase', part: 'phrase-in-only', mixBpm };

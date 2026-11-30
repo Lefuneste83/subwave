@@ -3,8 +3,9 @@
 // reason it stands down (the queue then searches the seam as before),
 // including an entry that would skip a main section or more than a DJ intro,
 // a real extended mix whose two-bar drum fills once sent the entry 4 min in,
-// and the exit's mirror guards with the two aired records whose exit was read
-// minutes early.
+// the exit's mirror guards, and the exit's anchor (the last full phrase,
+// unless the last hard kick's exit already lands in an outro) with the two
+// aired records whose exit was read minutes early.
 // Run: `npm test -- phrase-mix-policy`.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -12,7 +13,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ENTRY_MAX_BARS, EXIT_MAX_BARS, planPhraseWindow, type PhraseInput, type PhraseSide } from '../src/music/phrase-mix-policy.js';
-import { structurePoints, type StructurePoints } from '../src/music/structure-policy.js';
+import { rawFullBars, structurePoints, type StructurePoints } from '../src/music/structure-policy.js';
 
 // Four-beat bars at 120 BPM (2 s), bar 1 at 0.5 s: bar k starts at 0.5 + 2(k-1).
 const at = (bar: number) => 0.5 + 2 * (bar - 1);
@@ -30,10 +31,16 @@ const points = (bars: number, first: number | null, last: number | null, full = 
   outroBars: last == null ? null : bars - last,
 });
 
+// Bars at the full levels for synthetic points: the full section to the last
+// full phrase, every other bar under them.
+const fullOf = (p: StructurePoints) => Array.from({ length: p.bars }, (_, i) =>
+  p.fullSectionStart != null && i + 1 >= p.fullSectionStart && i + 1 <= (p.lastFullPhrase ?? 0));
+
 // A: 150 bars, the full section from bar 20, its last hard kick on bar 100.
-const A = (over: Partial<PhraseSide & { endSec: number }> = {}) => ({
-  points: points(150, 20, 100), runs: RUNS(150), cueInSec: 0, endSec: at(151), ...over,
-});
+const A = (over: Partial<PhraseSide & { endSec: number; rawFull: readonly boolean[] }> = {}) => {
+  const a = { points: points(150, 20, 100), runs: RUNS(150), cueInSec: 0, endSec: at(151), ...over };
+  return { rawFull: fullOf(a.points), ...a };
+};
 // B like the operator's Aurora test track: a 64-bar intro, its first hard kick on bar 65.
 const B = (over: Partial<PhraseSide> = {}) => ({ points: points(200, 65, 180), runs: RUNS(200), cueInSec: 0, ...over });
 const input = (bars: number, over: Partial<PhraseInput> = {}): PhraseInput => ({ bars, a: A(), b: B(), ...over });
@@ -228,20 +235,20 @@ test('an exit leaving more than 56 bars before the end is refused, a 64-bar outr
   assert.equal(planPhraseWindow(input(8, { a: A({ points: points(150, 20, 136), runs: RUNS(150), endSec: at(202) + 0.1 }) })).ok, false);
 });
 
-test('an exit a phrase or more before the end of a run of full bars is refused: it would skip a main section', () => {
+test('full bars after the last 16-bar run are played: the exit counts from the last full phrase', () => {
   // The last 16-bar run ends on bar 100, but full bars run on to bar 124 in
-  // shorter runs: cutting on bar 109 would skip 16 of them.
+  // shorter runs: the kick's exit (cut on bar 109) would skip 16 of them, so
+  // the walk starts after bar 124 instead.
   const v = planPhraseWindow(input(8, { a: A({ points: points(150, 20, 100, 20, 20, 124) }) }));
-  assert.equal(v.ok, false);
-  assert.match((v as { reason: string }).reason, /the exit cut at bar 109 would skip the outgoing track's full bars to bar 124/);
-  // A whole phrase of it unplayed is refused; up to 7 bars only shortens it.
-  assert.equal(planPhraseWindow(input(8, { a: A({ points: points(150, 20, 100, 20, 20, 116) }) })).ok, false);
-  assert.equal(ok(planPhraseWindow(input(8, { a: A({ points: points(150, 20, 100, 20, 20, 115) }) }))).aCutSec, at(109));
-  // A longer transition cuts later and plays more of it.
-  assert.equal(ok(planPhraseWindow(input(16, { a: A({ points: points(150, 20, 100, 20, 20, 123) }) }))).aCutSec, at(117));
-  // Full bars past the effective end (a trim, a cap) are skipped by any seam.
-  assert.equal(ok(planPhraseWindow(input(8, { a: A({ points: points(150, 20, 100, 20, 20, 140), endSec: at(116) }) }))).aCutSec, at(109));
-  assert.equal(planPhraseWindow(input(8, { a: A({ points: points(150, 20, 100, 20, 20, 140), endSec: at(117) }) })).ok, false);
+  assert.ok(v.ok, JSON.stringify(v));
+  assert.equal(v.window.aStartBar, 125);
+  assert.equal(v.window.aCutSec, at(133));
+  assert.deepEqual(v.exitAnchor, { kind: 'last-full-phrase', bar: 124 });
+  // A short end moves it back a phrase at a time on that anchor's own grid.
+  assert.equal(ok(planPhraseWindow(input(8, { a: A({ points: points(150, 20, 100, 20, 20, 140), endSec: at(147) }) }))).aCutSec, at(141));
+  assert.equal(ok(planPhraseWindow(input(8, { a: A({ points: points(150, 20, 100, 20, 20, 140), endSec: at(117) }) }))).aCutSec, at(117));
+  // With no full phrase after the last hard kick, the kick is the anchor.
+  assert.deepEqual((planPhraseWindow(input(8)) as { exitAnchor: unknown }).exitAnchor, { kind: 'last-hard-kick', bar: 100 });
 });
 
 test('a short outro moved back for its end is never refused as a skip', () => {
@@ -257,28 +264,41 @@ test('a short outro moved back for its end is never refused as a skip', () => {
 // main section (6:07, 171 bars at 122 BPM): its last hard kick read bar 78 and
 // a 16-bar exit cut it at 3:05. The other plays its middle section on a kick
 // 8.5 dB down and ends on a 13-bar run (3:17, 101 bars at 125 BPM): bar 49,
-// cut at 2:05.
+// cut at 2:05. The guards then refused both, and the searched seam ran.
 const TWELVE_BAR_RUNS = JSON.parse(readFileSync(path.join(HERE, 'fixtures', 'structure-exit-twelve-bar-runs.json'), 'utf8'));
 const SOFT_KICK = JSON.parse(readFileSync(path.join(HERE, 'fixtures', 'structure-exit-soft-kick.json'), 'utf8'));
+const real = (bars: typeof TWELVE_BAR_RUNS, endSec: number) =>
+  ({ points: structurePoints(bars), runs: bars.runs, rawFull: rawFullBars(bars), cueInSec: 0, endSec });
 
-test('a record of 12-bar runs is not left after its first main section', () => {
-  const p = structurePoints(TWELVE_BAR_RUNS);
-  assert.equal(p.bars, 171);
-  assert.equal(p.lastHardKick, 78);
-  assert.equal(p.lastFullPhrase, 140);
-  const v = planPhraseWindow(input(16, { a: { points: p, runs: TWELVE_BAR_RUNS.runs, cueInSec: 0, endSec: 365 } }));
-  assert.equal(v.ok, false);
-  assert.match((v as { reason: string }).reason, /the exit cut at bar 95 would skip the outgoing track's full bars to bar 140/);
+test('a record of 12-bar runs leaves in its kick outro, after its last 12-bar run', () => {
+  const a = real(TWELVE_BAR_RUNS, 365);
+  assert.equal(a.points.bars, 171);
+  assert.equal(a.points.lastHardKick, 78);
+  assert.equal(a.points.lastFullPhrase, 140);
+  const v = planPhraseWindow(input(16, { a }));
+  assert.ok(v.ok, JSON.stringify(v));
+  assert.deepEqual(v.exitAnchor, { kind: 'last-full-phrase', bar: 140 });
+  assert.equal(v.window.aStartBar, 141);
+  // Cut on bar 157 at 5:07, 58 s before the end, 7 of the 8 bars before it
+  // kick-only: the outro.
+  assert.equal(Math.round(v.window.aCutSec), 307);
+  assert.equal(Math.round(365 - v.window.aCutSec), 58);
+  assert.equal(a.rawFull.slice(148, 156).filter((f: boolean) => !f).length, 7);
 });
 
-test('a record whose closing run is short is not left two thirds in', () => {
-  const p = structurePoints(SOFT_KICK);
-  assert.equal(p.bars, 101);
-  assert.equal(p.lastHardKick, 49);
-  assert.equal(p.lastFullPhrase, 95);
-  const v = planPhraseWindow(input(16, { a: { points: p, runs: SOFT_KICK.runs, cueInSec: 0, endSec: 196 } }));
-  assert.equal(v.ok, false);
-  assert.match((v as { reason: string }).reason, /the exit cut at bar 66 would skip the outgoing track's full bars to bar 95/);
+test('a record whose closing run is short leaves on that run\'s last bar', () => {
+  const a = real(SOFT_KICK, 196);
+  assert.equal(a.points.bars, 101);
+  assert.equal(a.points.lastHardKick, 49);
+  assert.equal(a.points.lastFullPhrase, 95);
+  // No outro to leave over: the 16-bar walk from bar 96 fits on bar 80, the
+  // cut on bar 96, 13 s before the end, the only phrase exit it offers.
+  const v = planPhraseWindow(input(16, { a }));
+  assert.ok(v.ok, JSON.stringify(v));
+  assert.deepEqual(v.exitAnchor, { kind: 'last-full-phrase', bar: 95 });
+  assert.equal(v.window.aStartBar, 80);
+  assert.equal(Math.round(v.window.aCutSec), 182);
+  assert.equal(Math.floor(196 - v.window.aCutSec), 13);
 });
 
 test('a normal outro still leaves on its phrase: the two-bar-fill extended mix', () => {
@@ -286,7 +306,74 @@ test('a normal outro still leaves on its phrase: the two-bar-fill extended mix',
   // the track's last bar line.
   const p = structurePoints(TWO_BAR_FILLS);
   assert.equal(p.lastFullPhrase, 187);
-  const w = ok(planPhraseWindow(input(8, { a: { points: p, runs: TWO_BAR_FILLS.runs, cueInSec: 0, endSec: 386 } })));
-  assert.equal(w.aStartBar, 188);
-  assert.equal(w.aCutSec, r4((20 + 195 * 1967.248) / 1000));
+  const v = planPhraseWindow(input(8, { a: real(TWO_BAR_FILLS, 386) }));
+  assert.ok(v.ok, JSON.stringify(v));
+  assert.equal(v.window.aStartBar, 188);
+  assert.equal(v.window.aCutSec, r4((20 + 195 * 1967.248) / 1000));
+  assert.deepEqual(v.exitAnchor, { kind: 'last-hard-kick', bar: 187 });
+});
+
+// Per-bar levels from a map, one character a bar: '#' full, 'k' the kick and
+// bass on with the mids down (a kick-only outro), '.' a breakdown.
+function levels(map: string) {
+  const bar = (c: string) => (c === '#' ? [0, 4, 0, 0] : c === 'k' ? [0, 4, 0, -10] : [-20, 0, -20, -20]);
+  const b = [...map].map(bar);
+  return {
+    runs: RUNS(map.length),
+    kick: b.map((x) => x[0]), kicks: b.map((x) => x[1]), bass: b.map((x) => x[2]), mid: b.map((x) => x[3]),
+  };
+}
+const side = (map: string, endSec = at(map.length + 1)) => real(levels(map) as typeof TWELVE_BAR_RUNS, endSec);
+
+test('a kick-only outro after the last 16-bar run leaves where it always did', () => {
+  const a = side('#'.repeat(64) + 'k'.repeat(32));
+  assert.equal(a.points.lastHardKick, 64);
+  assert.equal(a.points.lastFullPhrase, 64);
+  const v = planPhraseWindow(input(8, { a }));
+  assert.ok(v.ok, JSON.stringify(v));
+  assert.deepEqual(v.exitAnchor, { kind: 'last-hard-kick', bar: 64 });
+  assert.equal(v.window.aStartBar, 65);
+  assert.equal(v.window.aCutSec, at(73));
+});
+
+test('the bound: an exit from the last hard kick that lands in an outro keeps its anchor', () => {
+  // 7 kick-only bars after the last 16-bar run, then an 8-bar groove and a
+  // kick-only outro. The kick's 8-bar exit cuts on bar 73 with 7 of the 8
+  // bars before it under the full levels: in the outro, and it stays, though
+  // the last full phrase (bar 79) would cut on bar 88.
+  const a = side('#'.repeat(64) + 'k'.repeat(7) + '#'.repeat(8) + 'k'.repeat(32));
+  assert.equal(a.points.lastHardKick, 64);
+  assert.equal(a.points.lastFullPhrase, 79);
+  const v = planPhraseWindow(input(8, { a }));
+  assert.ok(v.ok, JSON.stringify(v));
+  assert.deepEqual(v.exitAnchor, { kind: 'last-hard-kick', bar: 64 });
+  assert.equal(v.window.aStartBar, 65);
+  assert.equal(v.window.aCutSec, at(73));
+  // With only 3 such bars the kick's exit cuts inside the groove: the walk
+  // starts after the groove instead.
+  const g = side('#'.repeat(64) + 'k'.repeat(3) + '#'.repeat(10) + 'k'.repeat(32));
+  assert.equal(g.points.lastFullPhrase, 77);
+  const w = planPhraseWindow(input(8, { a: g }));
+  assert.ok(w.ok, JSON.stringify(w));
+  assert.deepEqual(w.exitAnchor, { kind: 'last-full-phrase', bar: 77 });
+  assert.equal(w.window.aCutSec, at(86));
+});
+
+test('the guards hold on the chosen exit: a long breakdown and a long kick outro after the main section', () => {
+  // Like an aired record: 128 bars of main section, a 48-bar breakdown, six
+  // full bars (no phrase of them) and a 58-bar kick outro. Either anchor
+  // leaves 96 bars unplayed: refused, the searched seam plays.
+  const a = side('#'.repeat(128) + '.'.repeat(48) + '#'.repeat(6) + 'k'.repeat(58));
+  assert.equal(a.points.lastHardKick, 128);
+  assert.equal(a.points.lastFullPhrase, 128);
+  const v = planPhraseWindow(input(16, { a }));
+  assert.equal(v.ok, false);
+  assert.match((v as { reason: string }).reason, /the exit cut at bar 145 leaves 192s of the outgoing track unplayed \(over 56 bars\)/);
+  // The same on the later anchor: a 12-bar groove after the breakdown, then
+  // 72 bars of kick outro.
+  const b = side('#'.repeat(128) + '.'.repeat(32) + '#'.repeat(12) + 'k'.repeat(72));
+  assert.equal(b.points.lastFullPhrase, 172);
+  const w = planPhraseWindow(input(8, { a: b }));
+  assert.equal(w.ok, false);
+  assert.match((w as { reason: string }).reason, /the exit cut at bar 181 leaves \d+s of the outgoing track unplayed \(over 56 bars\)/);
 });

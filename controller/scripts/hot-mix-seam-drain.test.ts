@@ -280,9 +280,10 @@ test('an outgoing track whose cue-in landed late buffers that much more, on both
 
 // Stored bars for a track: `bars` four-beat bars of `barUs` from `startMs`, the
 // full section (hard kick, bass, mids) on bars first..last, quiet elsewhere,
-// so structurePoints reads firstHardKick = first, lastHardKick = last.
-function structure(id: string, startMs: number, barUs: number, bars: number, first: number, last: number) {
-  const full = (i: number) => i + 1 >= first && i + 1 <= last;
+// so structurePoints reads firstHardKick = first, lastHardKick = last; `groove`
+// adds a later run of full bars [from, to].
+function structure(id: string, startMs: number, barUs: number, bars: number, first: number, last: number, groove?: [number, number]) {
+  const full = (i: number) => (i + 1 >= first && i + 1 <= last) || (!!groove && i + 1 >= groove[0] && i + 1 <= groove[1]);
   const arr = (on: number, off: number) => Array.from({ length: bars }, (_, i) => (full(i) ? on : off));
   db.writeStructure(id, {
     version: 1,
@@ -328,6 +329,19 @@ test('phrase mix on, structure on both sides: the seam sits on the kicks', async
   const { bassRide: _r, ...outPlain } = item.mixOut;
   const { punchSec: _p, ...inPlain } = successor.mixIn;
   assert.doesNotMatch(keys(getAnnotatedUri(item.track, { mixOut: outPlain })) + keys(getAnnotatedUri(successor.track, { mixIn: inPlain })), /liq_mix_bass|liq_mix_punch/);
+});
+
+test('phrase mix on, a 12-bar groove after the last 16-bar run: A leaves after the groove', async () => {
+  await onAir({ enabled: true, phraseMix: true });
+  // A breakdown on bars 101-112, then full bars 113-124: the kick's exit (cut
+  // on bar 109) would skip the groove, so the walk starts after bar 124.
+  const G = track('out-groove-120', 120, 500);
+  structure(G.id, 500, 2_000_000, 150, 20, 100, [113, 124]);
+  const { item, successor } = pairOf(G, B);
+  await plan(item, successor);
+  assert.ok(item.mixOut && successor.mixIn, logText());
+  assert.ok(Math.abs(item.mixOut.outCueSec - (0.5 + 132 * 2)) < 1e-3, `${item.mixOut.outCueSec}`);
+  assert.match(logText(), /phrase mix: out after bar 124 \(last full phrase at bar 124; last hard kick bar 100\) \+8 bars, in at bar 57/);
 });
 
 test('phrase mix on, sixteen bars: B enters 16 bars before its kick, a 64-beat overlap', async () => {

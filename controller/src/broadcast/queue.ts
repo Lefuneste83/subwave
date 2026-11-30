@@ -21,7 +21,7 @@ import * as safeOutPolicy from '../music/safe-out-policy.js';
 import * as percussionPhase from '../music/percussion-phase.js';
 import { hotMixOf } from '../music/hot-mix-policy.js';
 import { getGrid, getStructure } from '../music/library-db.js';
-import { phraseStructureOf, planPhraseWindow, type PhraseWindow } from '../music/phrase-mix-policy.js';
+import { phraseStructureOf, planPhraseWindow, type ExitAnchor, type PhraseWindow } from '../music/phrase-mix-policy.js';
 import type { StructurePoints } from '../music/structure-policy.js';
 import * as cueLanding from '../music/cue-landing.js';
 import * as libraryMount from '../music/library-mount.js';
@@ -459,9 +459,9 @@ function phraseWindowOf(
   seam: hotMixSeam.SeamInput,
   [aId, aGrid]: [string, GridRow],
   [bId, bGrid]: [string, GridRow],
-): { ok: true; window: PhraseWindow; lastKick: number } | { ok: false; reason: string } {
+): { ok: true; window: PhraseWindow; exitAnchor: ExitAnchor; lastKick: number } | { ok: false; reason: string } {
   const sideOf = (id: string, grid: GridRow, which: string):
-    { points: StructurePoints; runs: Array<[number, number, number]> } | string => {
+    { points: StructurePoints; runs: Array<[number, number, number]>; rawFull: boolean[] } | string => {
     let st: ReturnType<typeof getStructure> = null;
     try { st = getStructure(id); } catch { /* no library db */ }
     const s = phraseStructureOf(st, grid.measuredAt);
@@ -470,7 +470,7 @@ function phraseWindowOf(
         ? `the ${which} track's structure was measured on an older beat grid`
         : `no structure measured on the ${which} track`;
     }
-    return { points: s.points, runs: s.runs };
+    return { points: s.points, runs: s.runs, rawFull: s.rawFull };
   };
   const a = sideOf(aId, aGrid, 'outgoing');
   if (typeof a === 'string') return { ok: false, reason: a };
@@ -479,9 +479,9 @@ function phraseWindowOf(
   const v = planPhraseWindow({
     bars,
     a: { ...a, cueInSec: seam.a.cueInSec, endSec: seam.a.endSec },
-    b: { ...b, cueInSec: seam.b.cueInSec },
+    b: { points: b.points, runs: b.runs, cueInSec: seam.b.cueInSec },
   });
-  return v.ok ? { ok: true, window: v.window, lastKick: a.points.lastHardKick! } : v;
+  return v.ok ? { ok: true, window: v.window, exitAnchor: v.exitAnchor, lastKick: a.points.lastHardKick! } : v;
 }
 
 // The names a pushed intro was written around: its track's credits, the
@@ -2265,7 +2265,7 @@ class Queue {
       },
     };
     let verdict: hotMixSeam.SeamVerdict | null = null;
-    let phrase: { window: PhraseWindow; lastKick: number } | null = null;
+    let phrase: { window: PhraseWindow; exitAnchor: ExitAnchor; lastKick: number } | null = null;
     if (mixCfg.phraseMix) {
       // A placed seam is the trim FOR the bass move: on a mixer without the
       // move it would air as the trim alone, which lost the blind tests.
@@ -2285,7 +2285,7 @@ class Queue {
         });
         if (v.ok) {
           verdict = v;
-          phrase = { window: w, lastKick: placed.lastKick };
+          phrase = { window: w, exitAnchor: placed.exitAnchor, lastKick: placed.lastKick };
         } else {
           why = v.reason;
         }
@@ -2397,7 +2397,14 @@ class Queue {
     if (phrase) {
       const w = phrase.window;
       const outAfter = w.aStartBar - 1;
-      const anchor = outAfter === phrase.lastKick ? 'last hard kick' : `${phrase.lastKick - outAfter} bars before the last hard kick`;
+      // Which anchor the walk started after (phrase-mix-policy outgoingExit),
+      // and how far back from it the effective end moved the window. The last
+      // hard kick is logged either way: the replays match seams on it.
+      const a = phrase.exitAnchor;
+      const name = a.kind === 'last-hard-kick' ? 'last hard kick' : 'last full phrase';
+      const back = a.bar - outAfter;
+      const anchor = (back === 0 ? name : `${back} bars before the ${name}`)
+        + (a.kind === 'last-hard-kick' ? '' : ` at bar ${a.bar}; last hard kick bar ${phrase.lastKick}`);
       phraseNote = `; phrase mix: out after bar ${outAfter} (${anchor}) +${w.bars} bars, in at bar ${w.bEntryBar}, first hard kick bar ${w.bPunchBar} at +${plan.leadSec}s`;
     }
     this.log('mix', `Hot Mix seam ${pairTitle}: ${plan.aBpm} → ${plan.bBpm} BPM (${plan.gapPct > 0 ? '+' : ''}${plan.gapPct} %), ${moves}; overlap ${plan.leadSec}s, cut ${plan.outCueSec}s, cue-in ${plan.inCueSec}s; ${phaseNote}${phraseNote}${bassNote}`);
