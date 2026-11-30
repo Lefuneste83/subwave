@@ -53,7 +53,7 @@ import { StationSection } from './settings/StationSection';
 import { StationLogoCard } from './settings/StationLogoCard';
 import { ThemeSection } from './settings/ThemeSection';
 import { ListenersSection } from './settings/ListenersSection';
-import { NavidromeSection } from './settings/NavidromeSection';
+import { MusicSourceSection } from './settings/MusicSourceSection';
 import { MusicSelectionSection } from './settings/MusicSelectionSection';
 import {
   useLlmSwapMutation,
@@ -631,7 +631,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
               </>
             )}
             {activeSection === 'music' && (
-              <NavidromeSection data={data} adminFetch={adminFetch} refresh={refresh} />
+              <MusicSourceSection />
             )}
             {activeSection === 'theme' && (
               <ThemeSection

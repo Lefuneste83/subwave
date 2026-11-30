@@ -5,6 +5,8 @@
 // not match the air time. The phrases and the corrections are English, so the
 // rule a line gets follows its speaker's languages (spokenClockRule).
 
+import { isEnglishSpeech } from './dj-agent/pick-reason-language.js';
+
 export interface ClockPhrase {
   start: number;
   end: number;
@@ -104,13 +106,9 @@ interface Raw {
 
 // --- public API ---
 
-export function isEnglishSpeech(language: unknown): boolean {
-  if (language == null) return true;
-  if (typeof language !== 'string') return false;
-  const t = language.trim().toLowerCase();
-  if (!t) return true;
-  return t === 'en' || t.startsWith('en-') || t.startsWith('en_') || t.startsWith('english');
-}
+// One English test for every speech path: the pick-note policy owns it
+// (upstream #2425), and the clock rule reads the same function.
+export { isEnglishSpeech };
 
 // Which clock rule a spoken line gets, from settings.personaLanguages():
 // - 'english': an English primary (the default) — wrong times corrected to

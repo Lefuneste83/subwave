@@ -66,7 +66,7 @@ import type { Persona } from './queue/types.js';
 import { recordShortlistPick } from '../stats.js';
 import { predecessorContext, predecessorPrompt } from './dj-agent/pick-context.js';
 import { groundPickNote, onAirPickNoteLanguage, pickNoteReferences, pickNoteWithoutScriptLeak, stationClaimNames } from './dj-agent/pick-note.js';
-import type { PickNoteLanguage } from './dj-agent/pick-reason-language.js';
+import { selectedPickNote, type PickNoteLanguage } from './dj-agent/pick-reason-language.js';
 
 // Re-exported so every existing `from './dj-agent.js'` import keeps working —
 // including scripts/llm-bench, which sits outside tsconfig's include and so
@@ -148,8 +148,8 @@ async function repickFromSeen({ seen, badId, predecessor, showAt = null, playlis
       // Corrective re-picks are always Leanings-blind. A previous review can
       // count only when its exact replacement survives these guards.
       system: shortlistRepick
-        ? pickSystem(showAt, playlistResolved, true, { host: null, guest: null, promptValue: null })
-        : pickSystem(showAt, playlistResolved, false, { host: null, guest: null, promptValue: null }),
+        ? pickSystem(showAt, playlistResolved, true, { host: null, guest: null, promptValue: null }, null, noteLanguage)
+        : pickSystem(showAt, playlistResolved, false, { host: null, guest: null, promptValue: null }, null, noteLanguage),
       // Both routes see the recent transition ledger (present only while
       // effects are active), so a corrective re-pick chooses a fresh transition
       // for its new track instead of settling into one effect.
@@ -251,13 +251,15 @@ async function lookupRequestClaim(query: string, scope: PickerScope): Promise<Ma
   return seen;
 }
 
-// The genre guard's one extra discovery call (#1897): a sound-alike lookup
-// seeded from the pick anchor (the mood and lyric index when there is no audio
-// index), through the picker's own tools and scope, so recency, show locks,
-// the blocklist and the track-length floor all apply. No model call. The tool
-// keeps at most eight tracks (`collect()`'s cap) BEFORE the guard drops the
-// run's genre, so when most neighbours share the genre the re-pick sees only
-// a few. New tracks join `seen` so later note grounding can resolve them.
+// The genre guard's extra discovery (#1897): a sound-alike lookup seeded from
+// the pick anchor (the mood and lyric index when there is no audio index), and
+// under a strict playlist lock a sample of the locked playlist as well (#2426),
+// both through the picker's own tools and scope, so recency, show locks
+// (the playlist lock included), the blocklist and the track-length floor all
+// apply. No model call. Each tool keeps at most its `collect()` cap (eight
+// neighbours, twelve playlist tracks) BEFORE the guard drops the run's genre,
+// so when most of them share the genre the re-pick sees only a few. New
+// tracks join `seen` so later note grounding can resolve them.
 async function steerAwayCandidates<T>(
   scope: PickerScope, seed: CandidateLike | null, seen: Map<string, T>,
 ): Promise<Map<string, T>> {
@@ -266,14 +268,26 @@ async function steerAwayCandidates<T>(
   if (!seedId) return found;
   const { tools, seen: fresh } = buildPickerTools(scope);
   // Read as the Shortlist reads its sources: only `execute` is called here.
-  const t = tools as Record<string, { execute?: (args: { songId: string }, options: unknown) => Promise<unknown> } | undefined>;
+  const t = tools as Record<string, { execute?: (args: Record<string, unknown>, options: unknown) => Promise<unknown> } | undefined>;
+  const execOpts = () => ({
+    toolCallId: 'genre-guard-steer', messages: [], abortSignal: AbortSignal.timeout(PICKER_TOOL_TIMEOUT_MS),
+  });
   try {
-    await (t.tracksThatSoundLikeThis ?? t.tracksLikeThis)?.execute?.({ songId: seedId }, {
-      toolCallId: 'genre-guard-steer', messages: [], abortSignal: AbortSignal.timeout(PICKER_TOOL_TIMEOUT_MS),
-    });
+    await (t.tracksThatSoundLikeThis ?? t.tracksLikeThis)?.execute?.({ songId: seedId }, execOpts());
   } catch { /* no extra candidates */ }
+  // Under a strict playlist lock the sound-alike neighbours may all fall
+  // outside the playlist or share the run's genre, so also sample the locked
+  // playlist itself: an off-genre track in it can then break the run (#2426).
+  if (scope.playlistLock && t.showPlaylistTracks) {
+    try {
+      await t.showPlaylistTracks.execute?.({}, execOpts());
+    } catch { /* no extra candidates */ }
+  }
   for (const [id, song] of fresh) {
     if (id === seedId) continue;
+    // A second check only: `collect()` already intersects every tool result
+    // with the lock, and is what keeps an outside neighbour out.
+    if (scope.playlistLock && !scope.playlistLock.has(id)) continue;
     found.set(id, song);
     if (!seen.has(id)) seen.set(id, song);
   }
@@ -737,6 +751,7 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       messages: withSteer(messages, settings.activeSteer((showAt ?? new Date()).getTime())?.prompt),
       scope,
       showAt,
+      noteLanguage,
       telemetry: { agentPickResolution },
     });
     steps = run.steps;
@@ -1309,12 +1324,19 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
   }
   if (queued === -1) return false;
   shortlistOffers.chosen(song.id);
+  // Stamped only when the Leanings review decided the pick, so the session
+  // window can withhold the note however it is worded: the English sentence
+  // says "reflecting …'s taste for", but another language's note carries the
+  // preference in brackets, which no English scrub can see
+  // (session.ts windowMessages, pick-reason-language.ts).
+  const usedMusicalLeanings = (useShortlist ? shortlistPickResolution : agentPickResolution)?.usedMusicalLeanings === true;
   session.appendTurn({
     role: 'dj', kind: 'pick',
-    text: object.reason || `Selected "${song.title}".`,
+    text: object.reason || selectedPickNote(song, noteLanguage),
     meta: {
       trackId: song.id, title: song.title, artist: song.artist,
       steps, toolCalls, say: say || null,
+      ...(usedMusicalLeanings ? { usedMusicalLeanings: true } : {}),
     },
   });
   return true;
@@ -1480,7 +1502,7 @@ async function enqueueSelected(
   // signal.
   const sessionText = (result.reason && result.reason !== 'fallback (LLM pick failed)')
     ? result.reason
-    : `Selected "${result.song.title}".`;
+    : selectedPickNote(result.song, onAirPickNoteLanguage());
   session.appendTurn({
     role: 'dj', kind: 'pick',
     text: sessionText,

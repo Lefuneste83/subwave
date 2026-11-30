@@ -246,7 +246,7 @@ async function main() {
   if (shouldWalk) {
     const st = runlog.step('walk', F.STEP_TITLE.walk);
     st.start({ runsOn: navidromeWhere(), scope: F.walkScope(count) });
-    reportProgress({ phase: 'walk', label: 'Scanning Navidrome library', done: 0 });
+    reportProgress({ phase: 'walk', label: 'Scanning the music library', done: 0 });
     let walked = 0;
     const liveIds = new Set<string>();
     // A walk that prunes must be complete (same rule as the tagger's walk):
@@ -277,7 +277,7 @@ async function main() {
         walked += 1;
         if (walked % 500 === 0) {
           st.progressCount(walked, 'tracks read', count || null);
-          reportProgress({ phase: 'walk', label: 'Scanning Navidrome library', done: walked });
+          reportProgress({ phase: 'walk', label: 'Scanning the music library', done: walked });
         }
       }
     } catch (err) {

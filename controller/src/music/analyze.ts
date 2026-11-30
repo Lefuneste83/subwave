@@ -34,6 +34,7 @@ import { planAcoustics, planStateFacets, type AcousticsPlan, type WorkRequest } 
 import { hotMixStretchWanted } from '../settings/liquidsoap.js';
 import { beatGridRunDecision, newTracksFirst } from './beat-grid-run-policy.js';
 import { stageKeep, stageKey, type StageStep } from './stage-policy.js';
+import { servedFilter } from './held-rows.js';
 
 // An opt-in facet (the beat grid, the structure) failed and nothing else was
 // asked of the track: a failure for the pass's systemic guard like any other,
@@ -153,6 +154,18 @@ interface StageRun {
 }
 
 // Env wins ON, never off; else the admin toggle (settings.audio.embeddings).
+// A scope query, less the rows the music source does not serve now: held by a
+// walk, or not yet carried across a pending switch (held-rows.ts). Analysing
+// one is a guaranteed 404, and a run of them trips the pass's "backend
+// unreachable" guard. The cap applies after the filter, so those rows never
+// use up a limited pass.
+function servedScope(cap: number | undefined, query: (cap: number | undefined) => string[]): string[] {
+  const isServed = servedFilter();
+  if (!isServed) return query(cap);
+  const served = query(undefined).filter(isServed);
+  return cap ? served.slice(0, cap) : served;
+}
+
 function audioBackfillDefault(): boolean {
   const v = (process.env.ANALYZE_AUDIO_EMBEDDING || '').toLowerCase();
   if (v === '1' || v === 'true' || v === 'yes') return true;
@@ -782,7 +795,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     ? []
     : reAnalyzeScope
       ? (cap ? reAnalyzeScope.slice(0, cap) : reAnalyzeScope)
-      : db.needsAnalysisIds(cap);
+      : servedScope(cap, (n) => db.needsAnalysisIds(n));
   let ids = bpmIds;
 
   // Audio backfill: also target analysed tracks lacking a CLAP vector, so
@@ -800,7 +813,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
   const audioBackfill = audioDecision.widen;
   if (audioBackfill && !reAnalyzeScope && !plan) {
     const seen = new Set(bpmIds);
-    const audioIds = db.unanalysedAudioIds(cap).filter(id => !seen.has(id));
+    const audioIds = servedScope(cap, (n) => db.unanalysedAudioIds(n)).filter(id => !seen.has(id));
     ids = cap ? [...bpmIds, ...audioIds].slice(0, cap) : [...bpmIds, ...audioIds];
   } else if (audioDecision.notice && !reAnalyzeScope && !plan) {
     // An error for a broken model (operator-clearable), a warning when it was never built.
@@ -817,7 +830,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
   let stemAdded = 0;
   if (vocalBackfill && !reAnalyzeScope && !plan) {
     const seen = new Set(ids);
-    const vocalIds = db.needsVocalIds(cap, includeTailMissing).filter(id => !seen.has(id));
+    const vocalIds = servedScope(cap, (n) => db.needsVocalIds(n, includeTailMissing)).filter(id => !seen.has(id));
     const before = ids.length;
     ids = cap ? [...ids, ...vocalIds].slice(0, cap) : [...ids, ...vocalIds];
     vocalAdded = ids.length - before;

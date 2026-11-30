@@ -5,9 +5,8 @@
 // A pick note is the Booth's "pick" line and the next Agentic pick's memory of
 // its own choice; it is never aired. It follows the on-air persona's PRIMARY
 // language (settings.personaLanguages, the one reader of the field), judged by
-// the same English test the clock scrub uses (clock-phrases.ts isEnglishSpeech),
-// so "English", "en", "en-GB", "English (UK)" and an unset language all count
-// as English. `null` means English, and on that path every prompt and every
+// isEnglishSpeech below, so "English", "en", "en-GB", "English (UK)" and an
+// unset language all count as English. `null` means English, and on that path every prompt and every
 // controller-written sentence is byte-identical to what it was before notes
 // followed the persona.
 //
@@ -29,7 +28,15 @@
 // article) is English-only, by isEnglishNote below.
 
 import * as settings from '../../settings.js';
-import { isEnglishSpeech } from '../clock-phrases.js';
+
+/** True for an English (or unset) language name or tag: "English", "en", "en-GB", "English (UK)". */
+export function isEnglishSpeech(language: unknown): boolean {
+  if (language == null) return true;
+  if (typeof language !== 'string') return false;
+  const t = language.trim().toLowerCase();
+  if (!t) return true;
+  return t === 'en' || t.startsWith('en-') || t.startsWith('en_') || t.startsWith('english');
+}
 
 /** A pick note's language: `null` for English, else the persona's primary language as written. */
 export type PickNoteLanguage = string | null;
@@ -72,6 +79,16 @@ export function plainPickNote(track: { title?: unknown; artist?: unknown } | nul
   const credited = creditedTrack(track, language);
   if (!isEnglishNote(language)) return credited;
   return credited ? `${credited} offers a strong musical fit with the current flow.` : 'Selected for its strong musical fit with the current flow.';
+}
+
+// The note a pick is recorded with when it has none of its own: an empty
+// Agentic reason, or a pool pick whose note was dropped or whose call failed.
+// English keeps its `Selected "<title>".` as it always was; any other language
+// gets the credit alone (plainPickNote), never English copy.
+export function selectedPickNote(track: { title?: unknown; artist?: unknown } | null | undefined, language: PickNoteLanguage | undefined): string {
+  const english = `Selected "${track?.title}".`;
+  if (isEnglishNote(language)) return english;
+  return plainPickNote(track, language) || english;
 }
 
 const ENGLISH_END = /[.!?]$/;

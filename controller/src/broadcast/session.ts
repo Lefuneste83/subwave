@@ -949,7 +949,7 @@ export function windowMessages() {
     // Keep the operator's original reason on disk, but remove preference prose
     // from model history, including sessions written before this guard existed.
     const promptText = m.role === 'dj' && m.kind === 'pick'
-      ? leaningsBlindPickReason(m.text, { title: m.meta?.title, artist: m.meta?.artist }, noteLanguage)
+      ? leaningsBlindPickReason(m.text, { title: m.meta?.title, artist: m.meta?.artist }, noteLanguage, m.meta?.usedMusicalLeanings === true)
       // Aired lines replay as the model's OWN untimed turns, the strongest
       // invitation to repeat a clock that has since moved on (M1).
       : m.role === 'segment' ? stripClockPhrases(m.text) : m.text;
