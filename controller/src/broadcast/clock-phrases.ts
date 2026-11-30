@@ -254,12 +254,18 @@ export function findClockPhrases(text: string, { guillemets = false }: { guillem
 // fresh content was the time, and the time is supplied anew every prompt.
 // A line whose every sentence states a time comes back empty; callers drop it.
 export function stripClockPhrases(text: string): string {
-  const phrases = findClockPhrases(text);
-  if (phrases.length === 0) return text;
+  return dropSentencesAt(text, findClockPhrases(text));
+}
 
+// Every sentence holding one of `spans` (start-ordered matches in `text`),
+// gone; the rest of the line kept, tidied. The one sentence splitter the
+// prompt-memory strips share (date-phrases.ts drops stated dates with it).
+// `text` unchanged when there is nothing to drop.
+export function dropSentencesAt(text: string, spans: readonly { start: number; end: number; text: string }[]): string {
+  if (spans.length === 0) return text;
   let out = text;
-  for (let i = phrases.length - 1; i >= 0; i--) {
-    const p = phrases[i];
+  for (let i = spans.length - 1; i >= 0; i--) {
+    const p = spans[i];
     // Already gone with a later phrase's sentence.
     if (p.start >= out.length || out.slice(p.start, p.end) !== p.text) continue;
     out = out.slice(0, sentenceStart(out, p.start)) + out.slice(sentenceEnd(out, p.end));

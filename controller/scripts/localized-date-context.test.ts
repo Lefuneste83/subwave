@@ -19,6 +19,7 @@ const { buildContextLines } = await import('../src/llm/internal/prompts/context.
 const { linkPrompt } = await import('../src/llm/internal/prompts/scripts.js');
 const { getFullContext } = await import('../src/context.js');
 const { languageLocale, localizedDayLabel } = await import('../src/util/language-locale.js');
+const { dateDetailFor } = await import('../src/broadcast/date-policy.js');
 
 mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
   current: { temperature_2m: 12, weather_code: 0, is_day: 0 },
@@ -38,26 +39,40 @@ const moment = () => ({
   time: { period: 'evening', vibe: 'wind down' },
 });
 const DATE_FIELDS = ['date', 'clock', 'time'];
+// The full date is the hourly check's alone (broadcast/date-policy.ts);
+// every other prompt gets the weekday.
+const FULL = dateDetailFor('hourly-check');
 const ENGLISH_DAY = 'Day: Thursday, 26 November (autumn)';
+const ENGLISH_WEEKDAY = 'Day: Thursday (autumn)';
 const persona = (language: string) => ({ id: 'p_t', name: 'Host', language });
 
 test('a Greek or French speaker gets the day and month in their own words beside the unchanged English line', () => {
-  const greek = buildContextLines(moment(), { contextFields: DATE_FIELDS, speaker: persona('Greek') });
+  const greek = buildContextLines(moment(), { contextFields: DATE_FIELDS, speaker: persona('Greek'), date: FULL });
   assert.equal(greek[0], ENGLISH_DAY);
   assert.equal(greek[1], 'Day in Greek: Πέμπτη 26 Νοεμβρίου (when you name the day or the month, use exactly these words)');
-  const native = buildContextLines(moment(), { contextFields: DATE_FIELDS, speaker: persona('Ελληνικά') });
+  const native = buildContextLines(moment(), { contextFields: DATE_FIELDS, speaker: persona('Ελληνικά'), date: FULL });
   assert.match(native[1], /^Day in Ελληνικά: Πέμπτη 26 Νοεμβρίου /);
-  const french = buildContextLines(moment(), { contextFields: DATE_FIELDS, speaker: persona('French') });
+  const french = buildContextLines(moment(), { contextFields: DATE_FIELDS, speaker: persona('French'), date: FULL });
   assert.equal(french[0], ENGLISH_DAY);
   assert.match(french[1], /^Day in French: jeudi 26 novembre /);
+});
+
+test('every prompt but the full-date ones names the weekday alone, in English and the speaker\'s language', () => {
+  const greek = buildContextLines(moment(), { contextFields: DATE_FIELDS, speaker: persona('Greek') });
+  assert.equal(greek[0], ENGLISH_WEEKDAY);
+  assert.equal(greek[1], 'Day in Greek: Πέμπτη (when you name the day, use exactly this word)');
+  const french = buildContextLines(moment(), { contextFields: DATE_FIELDS, speaker: persona('French') });
+  assert.equal(french[1], 'Day in French: jeudi (when you name the day, use exactly this word)');
+  for (const lines of [greek, french]) assert.ok(!lines.some((l: string) => /26|November|Νοεμβρ|novembre/.test(l)), lines.join('\n'));
 });
 
 test('an English, unset or unknown language keeps the context lines byte-identical', () => {
   const expected = [ENGLISH_DAY, 'Local time: 20:31 · after dark', 'Period: evening (wind down)'];
   for (const language of ['English', 'en-GB', '', 'Klingon']) {
-    assert.deepEqual(buildContextLines(moment(), { contextFields: DATE_FIELDS, speaker: persona(language) }), expected, language);
+    assert.deepEqual(buildContextLines(moment(), { contextFields: DATE_FIELDS, speaker: persona(language), date: FULL }), expected, language);
+    assert.deepEqual(buildContextLines(moment(), { contextFields: DATE_FIELDS, speaker: persona(language) }), [ENGLISH_WEEKDAY, ...expected.slice(1)], language);
   }
-  assert.deepEqual(buildContextLines(moment(), { contextFields: DATE_FIELDS, speaker: null }), expected);
+  assert.deepEqual(buildContextLines(moment(), { contextFields: DATE_FIELDS, speaker: null, date: FULL }), expected);
 });
 
 test('without a speaker the persona on air at the context moment decides the language', async () => {
@@ -65,7 +80,7 @@ test('without a speaker the persona on air at the context moment decides the lan
   await settings.update({ personas: [{ ...template, language: 'Greek' }] });
   try {
     const lines = buildContextLines(moment(), { contextFields: DATE_FIELDS });
-    assert.ok(lines.some((l: string) => l.startsWith('Day in Greek: Πέμπτη 26 Νοεμβρίου')), lines.join('\n'));
+    assert.ok(lines.some((l: string) => l.startsWith('Day in Greek: Πέμπτη (')), lines.join('\n'));
   } finally {
     await settings.update({ personas: [template] });
   }
@@ -74,7 +89,7 @@ test('without a speaker the persona on air at the context moment decides the lan
 test('the clock switch withholds the time but neither the localized date nor the daypart', async () => {
   await settings.update({ djSpeakClock: false });
   try {
-    const lines = buildContextLines(moment(), { contextFields: ['date', 'clock'], speaker: persona('Greek') });
+    const lines = buildContextLines(moment(), { contextFields: ['date', 'clock'], speaker: persona('Greek'), date: FULL });
     assert.deepEqual(lines, [
       ENGLISH_DAY,
       'Day in Greek: Πέμπτη 26 Νοεμβρίου (when you name the day or the month, use exactly these words)',
@@ -90,7 +105,7 @@ test('the clock switch withholds the time but neither the localized date nor the
 test('a skill whose context lacks the clock and the period still gets a coarse daypart', () => {
   assert.deepEqual(buildContextLines(moment(), { contextFields: ['show'], speaker: null }), ['Part of day: evening · after dark']);
   const noon = { ...moment(), clock: { ...moment().clock, hhmm: '11:35', display: '11:35', isDark: false } };
-  assert.deepEqual(buildContextLines(noon, { contextFields: ['date'], speaker: null }), [ENGLISH_DAY, 'Part of day: morning · daylight']);
+  assert.deepEqual(buildContextLines(noon, { contextFields: ['date'], speaker: null }), [ENGLISH_WEEKDAY, 'Part of day: morning · daylight']);
   const small = { ...moment(), clock: { ...moment().clock, hhmm: '02:10', isLateNight: true } };
   assert.deepEqual(buildContextLines(small, { contextFields: ['show'], speaker: null }), ['Part of day: night · after dark']);
   // The time or the period already says it: nothing added.
@@ -98,10 +113,11 @@ test('a skill whose context lacks the clock and the period still gets a coarse d
   assert.deepEqual(buildContextLines(moment(), { contextFields: ['time'], speaker: null }), ['Period: evening (wind down)']);
 });
 
-test('a link carries the localized date and the daypart as facts, English links only the daypart', () => {
+test('a link carries the localized weekday and the daypart as facts, English links only the daypart', () => {
   const greek = linkPrompt({ context: moment(), persona: persona('Greek') });
   assert.match(greek, /^- Day: Thursday\.$/m);
-  assert.match(greek, /^- Day in Greek: Πέμπτη 26 Νοεμβρίου \(when you name the day or the month, use exactly these words\)\.$/m);
+  assert.match(greek, /^- Day in Greek: Πέμπτη \(when you name the day, use exactly this word\)\.$/m);
+  assert.doesNotMatch(greek, /Νοεμβρ|November|\b26\b/);
   assert.match(greek, /^- Part of day: evening, after dark\.$/m);
   const english = linkPrompt({ context: moment(), persona: persona('English') });
   assert.doesNotMatch(english, /Day in /);
