@@ -7,7 +7,8 @@
 //
 // The recipe (the operator's, mix-design §2k; it won three blind listening
 // tests out of three). The transition starts where the outgoing track's outro
-// starts, the bar after its LAST hard kick, and lasts L bars. The incoming
+// starts, the bar after its LAST hard kick (after its last full phrase when
+// that groove comes later, the exit anchor below), and lasts L bars. The incoming
 // track enters L bars before its FIRST hard kick, so that kick lands exactly
 // where the transition ends and the outgoing track is cut: the new record's
 // full section takes over on its own downbeat, the old one's leaves with its
@@ -42,19 +43,41 @@
 // skips cluster on phrase lines and a seconds cap would cut through a cluster
 // at a tempo-dependent point.
 //
-// The outgoing side moves back whole phrases, still counted from its last
-// hard kick, when its effective end (trim, cap) comes before the transition
+// The outgoing side moves back whole phrases, still counted from its exit
+// anchor, when its effective end (trim, cap) comes before the transition
 // does, but never back into the bars where its full section starts, nor before
 // its own cue-in. The incoming side never enters before its silence trim.
 //
-// The exit is the entry's mirror (outgoingExit, checked on the placed
-// window; a refusal sends the queue to the searched seam, which leaves near
-// the end). It is refused when the cut leaves a phrase or more of the last run
-// of at least a phrase of full bars unplayed (structure-policy
-// `lastFullPhrase`): the last hard kick closes the last 16-bar run only, and a
-// record built of 12-bar runs split by 4-bar breaks, or whose closing section
-// sits a few dB under the full levels, had its exit read minutes early (aired
-// 26-29 Nov: a 6:07 record cut at 3:05, a 3:17 one at 2:05). It is refused too
+// The exit anchor (outgoingExit): the walk starts after the last run of at
+// least a phrase of full bars (structure-policy `lastFullPhrase`), not after
+// the last 16-bar run (`lastHardKick`), unless the walk from the last hard
+// kick already lands in an outro, which it keeps. A DJ mixes out after the
+// record's last real groove, not its last long one: on a record built of
+// 12-bar runs split by 4-bar breaks, or whose closing section sits a few dB
+// under the main one, that groove comes after the last 16-bar run, and an exit
+// counted from the kick either cut it off (aired 26-29 Nov: a 6:07 record cut
+// at 3:05, a 3:17 one at 2:05) or, once the guards below refused that, sent
+// the seam to the searched one. The bound: an exit from the last hard kick
+// whose 8 bars before the cut hold at least OUTRO_NOT_FULL_BARS bars under the
+// full levels (measured bar by bar, no fill tolerance) already sits where the
+// recipe wants it, and a later anchor could only skip more of that outro or
+// land on a full bar, so it stays. Replayed on the 226 phrase seams aired
+// 26-29 Nov: 214 -> 225 phrase exits, 59 % -> 68 % landing in an outro, 30 %
+// -> 25 % cutting inside a full section, tails over 60 s 16 -> 12, none over
+// 120 s; across the library at 16 bars 30,263 -> 31,677 phrase exits, and no
+// exit the kick placed in an outro moves. "Outro" here is in practice the mids
+// dropping: the bass between the kicks stays up even in a kick-only outro, so
+// the bass-free bars (under FULL_BASS_DB) are rare there. A last full phrase
+// on the last stored bar leaves no bar to walk from, as a last hard kick there
+// always did: such a record takes the searched seam (240 library rows at 16
+// bars whose kick exit had placed one, none aired).
+//
+// The exit is the entry's mirror (checked on the placed window, whichever
+// anchor it came from; a refusal sends the queue to the searched seam, which
+// leaves near the end). It is refused when the cut leaves a phrase or more of
+// the last run of at least a phrase of full bars unplayed (`lastFullPhrase`,
+// up to the effective end: a window moved back for a short end, or one kept on
+// the kick's anchor), so a main section is never skipped. It is refused too
 // when it leaves more than EXIT_MAX_BARS of the track's own bars unplayed
 // before its effective end, so music past the bars the measure saw counts.
 // 56, as on the entry: a 64-bar DJ outro left 8 bars after the last kick,
@@ -66,7 +89,7 @@
 // The bass move the recipe goes with (the incoming bass held at its pot's
 // minimum until it swaps in on its first hard kick, music/bass-pot-policy.ts)
 // is the mixer's work: this only says where the bars are.
-import { barStartMs, PHRASE_BARS, structurePoints, type StructurePoints } from './structure-policy.js';
+import { barStartMs, PHRASE_BARS, rawFullBars, structurePoints, type StructurePoints } from './structure-policy.js';
 import type { StructureBars, StructureStatus } from './library-db/structure.js';
 import { HOT_MIX_PHRASE_BARS } from '../schemas/show.js';
 
@@ -80,12 +103,17 @@ export const ENTRY_MAX_BARS = 56;
 // effective end, in its own bars: a 64-bar outro left 8 bars after its kick.
 export const EXIT_MAX_BARS = 56;
 
+// An exit counted from the last hard kick lands in an outro, and keeps its
+// anchor, when at least this many of the 8 bars before its cut are under the
+// full levels.
+export const OUTRO_NOT_FULL_BARS = 6;
+
 // One track's stored structure row (library-db/structure.ts getStructure), or
 // as much of it as this reads.
 export interface StoredStructure { status: StructureStatus; gridAt: string | null; bars: StructureBars | null }
 
 export type PhraseStructure =
-  | { ok: true; points: StructurePoints; runs: StructureBars['runs'] }
+  | { ok: true; points: StructurePoints; runs: StructureBars['runs']; rawFull: boolean[] }
   | { ok: false; why: 'not-measured' | 'older-grid' };
 
 // Whether a track's structure can place a phrase window on the grid the seam
@@ -96,7 +124,7 @@ export type PhraseStructure =
 export function phraseStructureOf(st: StoredStructure | null | undefined, gridMeasuredAt: string): PhraseStructure {
   if (st?.status !== 'ok' || !st.bars) return { ok: false, why: 'not-measured' };
   if (st.gridAt !== gridMeasuredAt) return { ok: false, why: 'older-grid' };
-  return { ok: true, points: structurePoints(st.bars), runs: st.bars.runs };
+  return { ok: true, points: structurePoints(st.bars), runs: st.bars.runs, rawFull: rawFullBars(st.bars) };
 }
 
 // The outgoing side of a phrase window needs a full section to leave after.
@@ -105,12 +133,12 @@ export function canLeaveOnPhrase(p: StructurePoints): p is StructurePoints & { l
 }
 
 // Whether the outgoing side can leave on a phrase at best: planPhraseWindow's
-// own outgoing check, the track played to its last bar line, at any phrase a
-// show can ask for (a longer one cuts later and skips less, a shorter one fits
-// a shorter outro).
-export function canExitOnPhrase(p: StructurePoints, runs: Runs): boolean {
+// own outgoing check (its anchor and its guards), the track played to its last
+// bar line, at any phrase a show can ask for (a longer one cuts later and
+// skips less, a shorter one fits a shorter outro).
+export function canExitOnPhrase(p: StructurePoints, runs: Runs, rawFull: readonly boolean[]): boolean {
   const end = barLineMs(runs, p.bars + 1);
-  return end != null && HOT_MIX_PHRASE_BARS.some((L) => outgoingExit(p, runs, L, 0, end / 1000).ok);
+  return end != null && HOT_MIX_PHRASE_BARS.some((L) => outgoingExit(p, runs, rawFull, L, 0, end / 1000).ok);
 }
 
 // Whether the incoming side can enter on a phrase at best: planPhraseWindow's
@@ -129,7 +157,9 @@ export interface PhraseSide {
 
 export interface PhraseInput {
   bars: number;                              // the show's phraseBars
-  a: PhraseSide & { endSec: number };        // the outgoing track, its effective end
+  // The outgoing track, its effective end, and which of its bars meet the
+  // full levels on their own (structure-policy rawFullBars, bar k at k - 1).
+  a: PhraseSide & { endSec: number; rawFull: readonly boolean[] };
   b: PhraseSide;                             // the incoming track
 }
 
@@ -145,7 +175,11 @@ export interface PhraseWindow {
   bPunchSec: number;
 }
 
-export type PhraseVerdict = { ok: true; window: PhraseWindow } | { ok: false; reason: string };
+// Which bar the outgoing walk started after: the last hard kick (kept, its
+// exit in an outro) or the last full phrase.
+export type ExitAnchor = { kind: 'last-hard-kick' | 'last-full-phrase'; bar: number };
+
+export type PhraseVerdict = { ok: true; window: PhraseWindow; exitAnchor: ExitAnchor } | { ok: false; reason: string };
 
 const EPS_SEC = 1e-6;
 const sec = (ms: number) => Math.round(ms * 10) / 10_000;
@@ -222,14 +256,39 @@ function barsSpanFromMs(runs: Runs, from: number, bars: number): number {
   return barsSpanMs(runs, from - 1 + bars) - barsSpanMs(runs, from - 1);
 }
 
-type Exit = { ok: true; startBar: number; startMs: number; cutMs: number } | { ok: false; reason: string };
+type Exit = { ok: true; startBar: number; startMs: number; cutMs: number; anchor: ExitAnchor } | { ok: false; reason: string };
 
-// The outgoing side: from the bar after the last hard kick, a phrase back at a
-// time until the cut fits before its end, unless the cut skips a long stretch
-// of the record (the header's guards, the entry's mirror).
-function outgoingExit(p: StructurePoints, runs: Runs, L: number, cueInSec: number, endSec: number): Exit {
+// Whether a cut on bar `cutBar` lands in an outro: at least
+// OUTRO_NOT_FULL_BARS of the phrase before it under the full levels, bar by
+// bar (only the stored bars count).
+function landsInOutro(rawFull: readonly boolean[], cutBar: number): boolean {
+  let notFull = 0;
+  for (let bar = cutBar - PHRASE_BARS; bar < cutBar; bar++) {
+    if (bar >= 1 && bar <= rawFull.length && !rawFull[bar - 1]) notFull++;
+  }
+  return notFull >= OUTRO_NOT_FULL_BARS;
+}
+
+// The outgoing side (the header's exit anchor): the walk from the last hard
+// kick when its exit lands in an outro, else the walk from the last full
+// phrase, each under the same guards.
+function outgoingExit(p: StructurePoints, runs: Runs, rawFull: readonly boolean[], L: number, cueInSec: number, endSec: number): Exit {
   if (!canLeaveOnPhrase(p)) return { ok: false, reason: 'no full section on the outgoing track' };
-  for (let sA = p.lastHardKick + 1; sA > p.fullSectionStart; sA -= PHRASE_BARS) {
+  const kick = exitFrom(p, runs, { kind: 'last-hard-kick', bar: p.lastHardKick }, L, cueInSec, endSec);
+  if (kick.ok && landsInOutro(rawFull, kick.startBar + L)) return kick;
+  const phrase = p.lastFullPhrase ?? p.lastHardKick;
+  if (phrase === p.lastHardKick) return kick;
+  return exitFrom(p, runs, { kind: 'last-full-phrase', bar: phrase }, L, cueInSec, endSec);
+}
+
+// From the bar after `anchor`, a phrase back at a time until the cut fits
+// before the end, unless the cut skips a long stretch of the record (the
+// header's guards, the entry's mirror).
+function exitFrom(
+  p: StructurePoints & { fullSectionStart: number },
+  runs: Runs, anchor: ExitAnchor, L: number, cueInSec: number, endSec: number,
+): Exit {
+  for (let sA = anchor.bar + 1; sA > p.fullSectionStart; sA -= PHRASE_BARS) {
     const startMs = barStartMs(runs, sA);
     if (startMs == null || startMs / 1000 < cueInSec - EPS_SEC) break;
     const cutBar = sA + L;
@@ -250,7 +309,7 @@ function outgoingExit(p: StructurePoints, runs: Runs, L: number, cueInSec: numbe
     if (leftSec > barsSpanFromMs(runs, cutBar, EXIT_MAX_BARS + 1) / 1000 + EPS_SEC) {
       return { ok: false, reason: `the exit cut at bar ${cutBar} leaves ${Math.round(leftSec)}s of the outgoing track unplayed (over ${EXIT_MAX_BARS} bars)` };
     }
-    return { ok: true, startBar: sA, startMs, cutMs };
+    return { ok: true, startBar: sA, startMs, cutMs, anchor };
   }
   return { ok: false, reason: `the outgoing track ends before an ${L}-bar transition fits` };
 }
@@ -263,10 +322,11 @@ export function planPhraseWindow(input: PhraseInput): PhraseVerdict {
   const entry = incomingEntry(b.points, b.runs, input.bars, b.cueInSec);
   if (!entry.ok) return entry;
   const { L, punch, punchMs, entryMs } = entry;
-  const exit = outgoingExit(a.points, a.runs, L, a.cueInSec, a.endSec);
+  const exit = outgoingExit(a.points, a.runs, a.rawFull, L, a.cueInSec, a.endSec);
   if (!exit.ok) return exit;
   return {
     ok: true,
+    exitAnchor: exit.anchor,
     window: {
       bars: L,
       aStartBar: exit.startBar, aStartSec: sec(exit.startMs), aCutSec: sec(exit.cutMs),
