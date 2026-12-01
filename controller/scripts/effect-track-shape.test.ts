@@ -96,6 +96,10 @@ test('liquidsoap/radio.liq: the three ducks run on the bus track, under one muxe
   // that falls through to blank(), whose on_select hooks run the ramps.
   assert.ok(def.includes('special = fade.scale(c(special_volume), special)'), 'the special gain is the stdlib fade.scale');
   assert.ok(def.includes('blank().{on_select = to_blank}'), 'the blank() fallthrough keeps the special leg ready');
+  // The 2.5 stdlib releases the duck before a clip's end (savonet/liquidsoap#5678).
+  assert.match(def, /special\.on_position\(\s*synchronous=true,\s*position=duration,\s*remaining=true,\s*fade_out\s*\)/,
+    'a clip that ends by itself fades out over its last `duration`, as the stdlib does');
+  assert.ok(def.includes('fun (_) -> if fading_out() then fade_in(special) end'), 'and the next clip ducks again after that fade');
   assert.equal((radio.match(/= smooth_add_track\(/g) ?? []).length, 3, 'three duck layers');
   assert.ok(!/(^|[^.\w])smooth_add\(/m.test(radio), 'no source-level stdlib smooth_add left on the bus');
   assert.ok(radio.includes('radio = source(bus_tracks.{audio = radio})'), 'one muxer puts back the bus metadata');
