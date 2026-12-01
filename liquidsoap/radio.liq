@@ -16,41 +16,11 @@ settings.server.telnet.port := 1234
 # entrypoint (docker/broadcast-entrypoint.sh / the AIO supervisor).
 state_dir = environment.get(default="/var/sub-wave", "SUBWAVE_STATE_DIR")
 
-# Scratch dirs for the atomic marker writes below (#1240). Without a temp_dir on
-# the state fs, file.write(atomic=true) stages under $TMPDIR (container overlay)
-# while the state dir is a bind mount, so the rename is cross-device and the
-# stdlib silently degrades to a NON-atomic copy. ONE DIR PER WRITER: the stdlib
-# always names the temp file `atomic.write` inside the dir it is given.
-# Returns null on failure (file.mkdir does NOT raise) so a bad temp_dir restores
-# the old $TMPDIR behaviour instead of raising inside on_metadata.
-def ensure_tmp_dir(p) =
-  file.mkdir(parents=true, p)
-  probe = path.concat(p, "probe")
-  try
-    file.write(data="x", probe)
-    file.remove(probe)
-    p
-  catch err do
-    log(
-      label="subwave",
-      "temp dir #{p} unusable (#{err}); atomic marker writes fall back to $TMPDIR"
-    )
-    null
-  end
-end
-
-np_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/now-playing")
-jingle_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/jingle")
-bed_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/bed")
-pause_talk_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/pause-talk")
-pause_voice_accept_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/pause-voice-accept")
-pause_voice_start_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/pause-voice-start")
-starve_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/starve")
-# One per voice channel, not one for both: they write the SAME marker file, so a
-# shared dir tears when a heavy-duck segment and a talk-over link land together.
-voice_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/voice")
-intro_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/intro")
-jingle_overlay_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/jingle-overlay")
+# Atomic marker writes (#1240): on 2.5, `file.write(atomic=true)` writes a
+# uniquely named hidden temp file next to its destination and renames it over
+# it, so the rename never crosses devices and two writers of one marker never
+# share a temp file. 2.4's `temp_dir=` (and the per-writer scratch dirs this
+# script kept under state/tmp for it) is gone (savonet/liquidsoap#5668).
 
 # MUSIC STARVE GUARD (#1300 bug 7) — the latch only; its tick is registered far
 # below, after idle_mode exists. Declared here because the jingles gate reads it
@@ -1962,7 +1932,6 @@ def write_jingle_marker(seq, fname, fed_at, ahead) =
           queuedSec = queued
         }),
         atomic=true,
-        temp_dir=jingle_tmp_dir,
         "#{state_dir}/jingle-playing.json"
       )
     catch err do
@@ -2087,7 +2056,6 @@ def write_pause_voice_accepted(uri) =
           acceptedAt = time()
         }),
         atomic=true,
-        temp_dir=pause_voice_accept_tmp_dir,
         "#{state_dir}/pause-talk-voice-accepted.json"
       )
     catch err do
@@ -2103,7 +2071,7 @@ end
 # the id stamped into the clip's annotate: URI, which also filters out the silent
 # lead-in. Like jingle-playing.json, the file is never deleted and the controller
 # dedupes on a value it carries, not on the file's existence.
-def voice_marker(channel, tmp_dir) =
+def voice_marker(channel) =
   fun (m) ->
     begin
       voice_id = m["subwave_voice"]
@@ -2127,7 +2095,6 @@ def voice_marker(channel, tmp_dir) =
             startedAt = now
           }),
           atomic=true,
-          temp_dir=tmp_dir,
           "#{state_dir}/voice-playing.json"
         )
 
@@ -2143,7 +2110,6 @@ def voice_marker(channel, tmp_dir) =
                 startedAt = now
               }),
               atomic=true,
-              temp_dir=pause_voice_start_tmp_dir,
               "#{state_dir}/pause-talk-voice-started.json"
             )
           catch err do
@@ -2183,7 +2149,6 @@ def voice_marker(channel, tmp_dir) =
                 placement = "over"
               }),
               atomic=true,
-              temp_dir=jingle_overlay_tmp_dir,
               "#{state_dir}/jingle-playing.json"
             )
           catch err do
@@ -2195,8 +2160,8 @@ def voice_marker(channel, tmp_dir) =
 end
 
 # synchronous=false: this does file I/O and must not sit on the streaming thread.
-voice_queue.on_metadata(synchronous=false, voice_marker("say", voice_tmp_dir))
-intro_queue.on_metadata(synchronous=false, voice_marker("intro", intro_tmp_dir))
+voice_queue.on_metadata(synchronous=false, voice_marker("say"))
+intro_queue.on_metadata(synchronous=false, voice_marker("intro"))
 
 # Sound-effects channel — short pre-rendered stingers the DJ agent plays UNDER
 # its voice, path written into sfx.txt (broadcast/sfx.ts + queue.playSfx). Not
@@ -2629,7 +2594,6 @@ def write_starve_marker(starved, since) =
         at = time()
       }),
       atomic=true,
-      temp_dir=starve_tmp_dir,
       "#{state_dir}/music-starved.json"
     )
   catch err do
@@ -2725,7 +2689,6 @@ def on_meta(m) =
         startedAt = time()
       }),
       atomic=true,
-      temp_dir=pause_talk_tmp_dir,
       "#{state_dir}/pause-talk-playing.json"
     )
   elsif m["subwave_kind"] == "bed" then
@@ -2739,7 +2702,6 @@ def on_meta(m) =
         startedAt = time()
       }),
       atomic=true,
-      temp_dir=bed_tmp_dir,
       "#{state_dir}/bed-playing.json"
     )
   elsif title != "" or artist != "" then
@@ -2761,8 +2723,7 @@ def on_meta(m) =
     })
     # atomic=true — the controller re-reads this every 1.5s and treats ANY parse
     # failure as null, so an in-place write blanks now-playing for a tick.
-    # temp_dir keeps the rename on the state fs (#1240, see ensure_tmp_dir).
-    file.write(data=payload, atomic=true, temp_dir=np_tmp_dir, "#{state_dir}/now-playing.json")
+    file.write(data=payload, atomic=true, "#{state_dir}/now-playing.json")
     # Same metadata onto the Icecast stream, so the ICY title tracks the current
     # song instead of lagging a transition behind.
     radio.insert_metadata([

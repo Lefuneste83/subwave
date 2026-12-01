@@ -160,7 +160,8 @@ test('jingle-playing.json is written from the source cross reads, for both kinds
     'only jingles — the rotate and jingle_now both stamp the mark');
   assert.ok(branchBody.includes('fed_at = time()'), 'stamped at feed, on the streaming thread');
   assert.ok(writer.includes('"#{state_dir}/jingle-playing.json"'), 'writes the collision-guard marker');
-  assert.ok(writer.includes('temp_dir=jingle_tmp_dir'), 'through its own staging dir, #1240');
+  assert.ok(writer.includes('atomic=true') && !writer.includes('temp_dir='),
+    'atomically, next to the marker (2.5 has no temp_dir, #1240)');
   assert.ok(writer.includes('catch err do'), 'a failed write is logged, never raised in the task');
   assert.ok(!writer.includes('now-playing.json') && !branchBody.includes('now-playing.json'),
     'an announcement is not a song');
@@ -358,25 +359,24 @@ const pauseMarkerBranch = onMetaBody.slice(
   onMetaBody.indexOf('if m["subwave_kind"] == "pause-talk" then'),
   onMetaBody.indexOf('elsif m["subwave_kind"] == "bed" then'),
 );
-assert.ok(pauseMarkerBranch.includes('temp_dir=pause_talk_tmp_dir'),
-  'the pause marker has its own atomic staging directory');
-assert.ok(!pauseMarkerBranch.includes('temp_dir=bed_tmp_dir'),
-  'the pause and bed writers cannot race through one atomic.write file');
-assert.ok(liq.includes('pause_voice_accept_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/pause-voice-accept")'),
-  'pause voice acceptance has one atomic writer directory');
-assert.ok(liq.includes('pause_voice_start_tmp_dir = ensure_tmp_dir("#{state_dir}/tmp/pause-voice-start")'),
-  'pause voice start has a separate atomic writer directory');
+assert.ok(pauseMarkerBranch.includes('atomic=true'),
+  'the pause marker is written atomically');
+// 2.5 writes each atomic marker through its own uniquely named temp file next
+// to the destination, so no writer shares a staging file (#1240); the 2.4
+// per-writer temp_dir scratch dirs are gone with the argument.
+assert.ok(!/^\s*(temp_dir=|[a-z_]+_tmp_dir = ensure_tmp_dir)/m.test(liq) && !liq.includes(', temp_dir='),
+  'no marker write passes the 2.4-only temp_dir');
 const voicePoll = liq.slice(liq.indexOf('def poll_voice() ='), liq.indexOf('def poll_intro() ='));
 assert.ok(
   voicePoll.indexOf('voice_queue.push(request.create(contents))')
     < voicePoll.indexOf('write_pause_voice_accepted(contents)'),
   'acceptance is acknowledged only after the mixer owns the voice request',
 );
-const voiceMarker = liq.slice(liq.indexOf('def voice_marker(channel, tmp_dir) ='), liq.indexOf('voice_queue.on_metadata'));
+const voiceMarker = liq.slice(liq.indexOf('def voice_marker(channel) ='), liq.indexOf('voice_queue.on_metadata'));
 assert.ok(voiceMarker.includes('"#{state_dir}/pause-talk-voice-started.json"'),
   'the actual first spoken sample gets a durable pause-specific marker');
-assert.ok(voiceMarker.includes('temp_dir=pause_voice_start_tmp_dir'),
-  'the pause start marker uses its own writer directory');
+assert.ok(/atomic=true,\s*"#\{state_dir\}\/pause-talk-voice-started.json"/.test(voiceMarker),
+  'the pause start marker is written atomically');
 
 // Both gates gate the manual jingle AND the rotate: a stinger must not split
 // either kind of break from the song it leads into.
