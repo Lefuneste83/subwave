@@ -1,9 +1,14 @@
 # Liquidsoap 2.5
 
-Both the broadcast and AIO images run the stock upstream
-`savonet/liquidsoap:v2.5.0-rc2` image, pinned by its multi-platform manifest
-digest. The release candidate is a stage, not a destination: the 2.5.0 final
-replaces it, pinned the same way, once the checks below pass on the final.
+Both the broadcast and AIO images run a stock upstream 2.5 image, pinned by
+its multi-platform manifest digest. Today that is a TEST TARGET, not a
+release: `savonet/liquidsoap:rolling-release-v2.5.x` as rebuilt on 30 Nov 2026
+(`sha256:1dad3c56b987fe19e11db21b10a42c74f9fc2b9fc861b75eca12f1e47e0af6e4`,
+`liquidsoap --version`: `2.5.0+git@c67242d`, savonet/liquidsoap main 102
+commits past 2.5.0-rc2). The 2.5.0 final replaces it, pinned the same way,
+once the checks below pass on the final; the rolling build has known seam
+regressions (below) that must be gone first.
+
 Keep the `liquidsoap` stage identical in both Dockerfiles; CI compares the two
 executables.
 
@@ -36,16 +41,23 @@ What travels with the image:
   cairo and fontconfig. Opus stays hard CBR: 10 s of silence, noise and a tone
   encode to the same byte count on both versions.
 - **More memory.** In the smoke test the broadcast container (Icecast and four
-  encoders included) settles at ~190-210 MiB on 2.5 against ~100-115 MiB on
-  2.4.6 (OCaml 5 runtime, more threads); CPU is within a few points.
-- **Higher per-operator cost.** Liquidsoap's per-frame bookkeeping (each
-  source walks its subgraph for `remaining`, uncached, plus readiness checks)
-  costs about 1.7x more per operator on 2.5.0-rc2, so a wide graph pays it
-  most. The dissolve was the outlier (42.6% vs 22.3% of a core on an
-  all-dissolve mixer) until radio.liq built its wash on tracks: now 13.9% on
-  2.5 against 8% for a plain seam, render bit-identical.
+  encoders included) settles at ~190-210 MiB on 2.5.0-rc2 and ~154-157 MiB on
+  the rolling build, against ~108-115 MiB on 2.4.6 (OCaml 5 runtime, more
+  threads). The rolling build read 496 MiB of the 512 MiB smoke limit in its
+  first second (2.4.6: 5 MiB) before settling; give the container headroom.
+  CPU in the smoke run: 6.4-7.1% rolling, 10.5-13.4% on 2.4.6.
+- **Per-operator cost.** On 2.5.0-rc2 every source walked its whole subgraph
+  for `remaining` once per frame, uncached, and each source-level track
+  operator doubled the walk below it (savonet/liquidsoap#5733): an
+  all-dissolve mixer cost 42.6% of a core against 22.3% on 2.4.6, so
+  `radio.liq` builds its gestures and ducks on tracks. The rolling build
+  freezes `remaining` per cycle (#5734) and the doubling is gone: the old,
+  fully source-level script costs 5.7% on the same all-dissolve mixer, and
+  the track-built one 5.6% (2.4.6: 8.0%; plain seams 4.8% vs 6.0%, mp3 mount
+  only, `--cpus 2`).
 
-Known differences on 2.5.0-rc2, all measured against 2.4.6:
+Known differences on 2.5 (2.5.0-rc2 and the rolling build alike unless
+said), all measured against 2.4.6:
 
 - **`liq_cue_in` lands one codec packet earlier** (savonet/liquidsoap#5324
   decodes the pre-roll before a seek target): 2.5 starts a track on the last
@@ -103,11 +115,57 @@ Known differences on 2.5.0-rc2, all measured against 2.4.6:
 
   With 3 s songs and 1 s stingers it prints `a1 s1 b1 s2 b2` on 2.4.6 and
   `a1 s1 a2 s2 b1 s3` on 2.5.0-rc2, `a2` lasting about 10 ms.
+  The repro is timing-dependent (a 12 s real-time rerun on 1 Dec printed
+  `s1 b1 s2 b2` on all three images); `liquidsoap-jingle-swap.py` is the
+  reliable check. On the rolling build it still fails `idle` and `empty`
+  3 runs out of 3 without the generation stamp, and passes 4/4 with it.
 - **A mixer start fades in.** The stdlib `smooth_add` runs its release on its
   first selection, so the programme rises from −23.6 dB (the two default duck
   depths) over 0.8 s after every mixer start; the ducks are then bit-identical.
 - **A restart may open on a stinger.** Requests resolve in parallel, so with
   the mixer's own rotate the stinger can be ready before the first song.
+
+On the rolling build (2.5.0+git@c67242d), on top of the above:
+
+- **A source-level `add` pads an input's track mark to the next frame
+  (regression, not in rc2).** When an input of `add` starts a new track
+  mid-frame, the rest of that frame is silence and the new track starts at the
+  next frame boundary (a whole frame when the mark falls on one). Even a
+  `sequence(merge=true, …)` input counts. `dj_transition` delays a clip
+  seam's incoming side with `sequence(merge=true, [blank(duration=b_delay),
+  b_source])` under the transition's `add`, so a stem-blend clip -> Y seam
+  airs Y `882 - (b_delay mod 882)` samples late: `stem-seam-test.sh` fails on
+  all 7 trims (trim 0: Y off by 756, 216 and 97 samples in the `y.flac`,
+  `y-3600.flac` and `y.mp3` cases). The offline per-track cross
+  duration render shifts by one frame at its third seam, and the stock
+  source-level `smooth_add` would put 20 ms of silence at every song change
+  (the ducks here are on tracks, so the bus has no such `add`). Repro, prints
+  where the track lands (3,654 expected; 3,653 on 2.4.6 and rc2, 4,410 on the
+  rolling build):
+
+  ```liquidsoap
+  x = 0.082857
+  s = add(normalize=false, [sequence(merge=true, [blank(duration=x), once(single("/w/A.wav"))]), blank()])
+  clock.assign_new(sync="none", [s])
+  output.file(%wav(header=false), "/w/out.raw", fallible=true, s)
+  ```
+
+- **A clip seam at a 0 s station crossfade renders short** in
+  `stem-seam-test.sh`: the `cross` child clock stops 301 ticks (6 s) before
+  the output's, and the clip -> Y seam goes missing. Not reproduced outside
+  the harness yet.
+- **The ducks release before a clip's end** (savonet/liquidsoap#5678): the
+  stdlib `smooth_add`, and so `smooth_add_track`, fades a clip that ends by
+  itself over its last `duration` (0.8 s voice and intro, 0.3 s SFX) while the
+  music comes back up, instead of raising the music over the `duration` after
+  it. Duck renders match the stdlib `smooth_add` on plain sources bit for bit.
+- **`file.write` has no `temp_dir`** (savonet/liquidsoap#5668): an atomic write
+  renames a uniquely named hidden temp file in the destination's directory.
+
+Fixed on the rolling build: `cross` no longer skips the sub-frame remainder of
+the outgoing track (savonet/liquidsoap#5717: 144 samples on 2.4.6 and rc2, 0
+on the rolling build with the issue's repro), and the per-frame `remaining`
+walk is frozen per cycle (savonet/liquidsoap#5733).
 
 Why not 2.4.5 or older (the history behind the old 2.4.6 minimum):
 
