@@ -2432,6 +2432,15 @@ music_bus =
 # scripts/liquidsoap-jingle-swap.py, which timed its swaps from that marker,
 # misfired (2 of 12 cases, none with the stdlib's); it now times from the
 # stinger. Nothing on air reads that order.
+# Since savonet/liquidsoap#5678 the stdlib (and so this copy) releases the duck
+# BEFORE a clip that ends by itself: over the clip's last `duration` seconds
+# the clip fades to silence and the music rises, instead of the music rising
+# over the `duration` after it. A clip that follows within that window waits
+# for the fade, then ducks again. The renders match the stdlib `smooth_add` on
+# plain sources bit for bit on the same build (2.5.0+git@c67242d), apart from
+# one frame: on that build a source-level `add` holds its input back one frame
+# (20 ms of silence) at each of the input's track marks, so the stock form
+# would gap every music track change, and this one does not.
 # Recheck against the stdlib `smooth_add` on every Liquidsoap release.
 def smooth_add_track(~duration, ~p, ~clock, ~normal, ~special) =
   p = getter.function(p)
@@ -2446,21 +2455,55 @@ def smooth_add_track(~duration, ~p, ~clock, ~normal, ~special) =
   special = fade.scale(c(special_volume), special)
   normal_volume = ref(fun () -> 1.)
   normal = track.audio.amplify(override=null, c(normal_volume), normal)
-  def to_special({starting}) =
+  # Whether the special source is fading out before the end of its track.
+  fading_out = ref(false)
+  def fade_in(s) =
+    fading_out := false
     last_p := p()
     q = 1. - last_p()
     normal_volume := mkfade(start=1., stop=last_p(), duration=duration, clock)
-    special_volume := mkfade(stop=q, duration=duration, starting)
+    special_volume := mkfade(stop=q, duration=duration, s)
+  end
+  def to_special({starting}) =
+    fade_in(starting)
     starting
   end
+  # A special track that ends by itself is faded out before its end, from
+  # wherever the fade in reached if the track is short.
+  def fade_out(_, _) =
+    fading_out := true
+    normal_level = normal_volume()
+    normal_level = normal_level()
+    special_level = special_volume()
+    special_level = special_level()
+    normal_volume := mkfade(start=normal_level, duration=duration, clock)
+    special_volume :=
+      mkfade(start=special_level, stop=0., duration=duration, special)
+  end
+  special.on_position(
+    synchronous=true,
+    position=duration,
+    remaining=true,
+    fade_out
+  )
+  # The next special track, if any, starts after the previous one faded out.
+  special.on_track(
+    synchronous=true,
+    fun (_) -> if fading_out() then fade_in(special) end
+  )
   def to_blank(x) =
     b = x.starting
-    normal_volume := mkfade(start=last_p(), duration=duration, clock)
-    if null.defined(x?.ending) then
-      special_volume := mkfade(start=1. - last_p(), duration=duration, null.get(x?.ending))
-      sequence([null.get(x?.ending), b])
-    else
+    if fading_out() then
+      fading_out := false
       b
+    else
+      normal_volume := mkfade(start=last_p(), duration=duration, clock)
+      if null.defined(x?.ending) then
+        special_volume := mkfade(start=1. - last_p(), duration=duration, null.get(x?.ending))
+        sequence([null.get(x?.ending), b])
+      else
+        b
+      end
     end
   end
   special =
