@@ -215,6 +215,11 @@ test('fetching track details: named, sourced and counted by what is on', () => {
     f.enrichSummary({ lastfm: false, lyrics: true, years: false, tracks: 29, tagsFound: 0, lyricsFound: 3, yearLookups: { asked: 0, found: 0, errors: 0 } }),
     'lyrics for 3 of 29',
   );
+  // A refused key asked nothing: "0 of 102" would read as Last.fm's answer.
+  assert.equal(
+    f.enrichSummary({ ...all, tracks: 102, tagsFound: 0, lyricsFound: 5, yearLookups: { asked: 0, found: 0, errors: 0 }, lastfmRefused: true }),
+    'Last.fm tags skipped (API key refused), lyrics for 5 of 102',
+  );
 });
 
 test('results carry no internal concept: relabels, spread energies, re-votes, second looks', () => {
