@@ -289,11 +289,15 @@ export function enrichScope(s: EnrichSwitches & { metaTracks: number; trackTags:
   return `${said.join(', ')}, out of ${fmtCount(s.pool)} in the library`;
 }
 
+// `lastfmRefused`: Last.fm refused the API key (its own warning says why), so
+// the step never asked, and a count of none found would misread as an answer.
 export function enrichSummary(s: EnrichSwitches & {
   tracks: number; tagsFound: number; lyricsFound: number; yearLookups: { asked: number; found: number; errors: number };
+  lastfmRefused?: boolean;
 }): string {
   return [
-    s.lastfm && s.tracks ? `Last.fm tags for ${fmtCount(s.tagsFound)} of ${fmtCount(s.tracks)}` : '',
+    s.lastfm && s.lastfmRefused ? 'Last.fm tags skipped (API key refused)'
+      : s.lastfm && s.tracks ? `Last.fm tags for ${fmtCount(s.tagsFound)} of ${fmtCount(s.tracks)}` : '',
     s.lyrics && s.tracks ? `lyrics for ${fmtCount(s.lyricsFound)} of ${fmtCount(s.tracks)}` : '',
     s.yearLookups.asked ? `original release years for ${fmtCount(s.yearLookups.found)} of ${fmtCount(s.yearLookups.asked)}` +
       (s.yearLookups.errors ? ` (${fmtCount(s.yearLookups.errors)} lookups failed, retried later)` : '') : '',

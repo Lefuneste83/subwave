@@ -9,7 +9,7 @@ import * as db from '../library-db.js';
 import * as settings from '../../settings.js';
 import { createLastfmPacer, type LastfmPacer } from '../lastfm-pacer.js';
 import { selectTrackTagIds } from '../enrich-scope.js';
-import { listAfterArtistLookup } from '../lastfm-tag-policy.js';
+import { lastfmKeyRefusedLine, listAfterArtistLookup } from '../lastfm-tag-policy.js';
 import { reportProgress } from '../tagger-progress.js';
 import { mapPool, memoizeByKey } from '../../util/async-pool.js';
 import * as runlog from '../run-log.js';
@@ -73,10 +73,13 @@ export async function phaseEnrich(
     step.note('No Last.fm API key: artist tags come through the music server, which usually has none. Add a key in Settings → Library tagger.');
   }
   reportProgress({ phase: 'enrich', label: 'Enriching metadata', done: 0, total: ids.length });
+  // One key gate for the whole step, artist and track lookups alike: a key Last.fm
+  // refuses is asked once and reported once.
+  const gate = lastfmKeyGate();
   // Memoize on the in-flight PROMISE, not the value, so the pool below shares one
   // API call per artist.
   const artistTags = memoizeByKey<string[]>(artist =>
-    lastfm.getArtistTags(artist, { count: 10 }).then(t => t ?? []).catch(() => []),
+    lastfm.getArtistTags(artist, { count: 10, gate }).then(t => t ?? []).catch(() => []),
   );
 
   let enrichedTracks = 0;
@@ -132,16 +135,22 @@ export async function phaseEnrich(
     }
   });
 
-  enrichedTags += await backfillLastfmTrackTags(trackTagIds, concurrency);
+  enrichedTags += await backfillLastfmTrackTags(trackTagIds, concurrency, createLastfmPacer(), gate);
   const years = await backfillOriginalYears(yearIds, reEnrich, concurrency);
 
   step.done({
     summary: F.enrichSummary({
       lastfm: lastfmEnabled || trackTagIds.length > 0, lyrics: lyricsEnabled, years: years.asked > 0,
       tracks: Math.max(enrichedTracks, trackTagIds.length), tagsFound: enrichedTags, lyricsFound: enrichedLyrics,
-      yearLookups: years,
+      yearLookups: years, lastfmRefused: gate.refusal != null,
     }),
+    outcome: gate.refusal ? 'partial' : 'ok',
   });
+}
+
+// The step's gate: its one line when Last.fm refuses the key (lastfm.ts).
+function lastfmKeyGate(): lastfm.LastfmKeyGate {
+  return lastfm.createLastfmKeyGate((refusal) => runlog.problem('warning', lastfmKeyRefusedLine(refusal)));
 }
 
 // Track-level Last.fm tags, opt-in (embedding.enrichment.lastfmTrackTags). One
@@ -150,23 +159,25 @@ export async function phaseEnrich(
 // stamped, hit or miss, and a failure stamps nothing, so a stopped or failed pass
 // picks up where it left off (lastfm_track_tags_at). Runs over the whole of its
 // scope rather than inside the loop above, since most of a backfill is rows that
-// loop never sees. Returns the rows that ended up with a list.
+// loop never sees. A refused key ends it at once, owed rows and all. Returns the
+// rows that ended up with a list.
 export async function backfillLastfmTrackTags(
   ids: string[],
   concurrency: number,
   pacer: LastfmPacer = createLastfmPacer(),
+  gate: lastfm.LastfmKeyGate = lastfmKeyGate(),
 ): Promise<number> {
-  if (!ids.length) return 0;
+  if (!ids.length || gate.refusal) return 0;
   runlog.debug(`track tags: ${ids.length} tracks to look up via Last.fm (~4/s)`);
   reportProgress({ phase: 'enrich', label: 'Fetching track tags', done: 0, total: ids.length });
-  const source = lastfm.pacedTagSource(pacer);
+  const source = lastfm.pacedTagSource(pacer, gate);
   let checked = 0;
   let answered = 0;
   let ownTags = 0;
   let listed = 0;
   let unaskable = 0;
   await mapPool(ids, Math.min(concurrency, 4), async (id) => {
-    if (pacer.gaveUp) return;
+    if (pacer.gaveUp || gate.refusal) return;
     const t = db.getTrack(id);
     if (!t?.artist || !t.title) {
       unaskable += 1;
@@ -183,6 +194,8 @@ export async function backfillLastfmTrackTags(
       reportProgress({ phase: 'enrich', label: 'Fetching track tags', done: checked, total: ids.length });
     }
   });
+  // The gate's own line already says why nothing was answered.
+  if (gate.refusal) return listed;
   const left = ids.length - answered - unaskable;
   const said = `Last.fm track tags: ${F.fmtCount(answered)} tracks answered, ${F.fmtCount(ownTags)} with tags of their own`;
   if (pacer.gaveUp) runlog.problem('warning', `${said}. Last.fm stopped answering, so ${F.fmtCount(left)} are left for the next run.`);
