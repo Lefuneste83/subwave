@@ -46,7 +46,7 @@ import { acquireStandaloneLock, installPidfileCleanup } from './tagger-lock.js';
 import { embeddingPreflight, indexTextMode, phaseEmbed } from './tag-library/embed.js';
 import * as runlog from './run-log.js';
 import * as F from './run-log-format.js';
-import { embeddingsWhere, LASTFM_WHERE, LOCAL_WHERE, modelName, navidromeWhere, plannedAnalyzerWhere } from './run-log-where.js';
+import { DISCOGS_WHERE, embeddingsWhere, LASTFM_WHERE, LOCAL_WHERE, modelName, navidromeWhere, plannedAnalyzerWhere } from './run-log-where.js';
 import { enrichSwitches, phaseEnrich } from './tag-library/enrich.js';
 import { yearSources } from './original-year.js';
 import {
@@ -262,6 +262,7 @@ async function main() {
     [
       navidromeWhere(),
       ...(plan.enrich && on.lastfm ? [LASTFM_WHERE] : []),
+      ...(plan.enrich && on.discogs ? [DISCOGS_WHERE] : []),
       ...(plan.enrich && on.years ? [yearSources()] : []),
       ...(plan.forwardTag || plan.reDecide ? llm.machines : []),
       ...(plan.forwardTag || plan.reEmbed ? [embeddingsWhere()] : []),

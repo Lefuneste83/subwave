@@ -70,5 +70,6 @@ export function analysisBackendWhere(backend: string, answered: string | null): 
 }
 
 export const LASTFM_WHERE = 'Last.fm API';
+export const DISCOGS_WHERE = 'Discogs API';
 export const MUSICBRAINZ_WHERE = 'MusicBrainz API';
 export const LOCAL_WHERE = 'this controller';
