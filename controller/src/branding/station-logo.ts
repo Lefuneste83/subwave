@@ -4,7 +4,8 @@
 // backup carries `branding/` whole). It is the station's
 // picture wherever a LARGE one is missing:
 //  - the cover of a track with no artwork (routes/public.ts /cover/:id, with
-//    music/cover-fallback.ts deciding what "no artwork" looks like);
+//    music/cover-placeholder.ts + cover-policy.ts deciding what "no artwork"
+//    looks like);
 //  - lock screen / car / media-hub artwork when nothing else is on air;
 //  - a stable public URL (GET /api/station-logo) for directory listings such
 //    as radio-browser.info's "favicon" field, the only way a stream's logo

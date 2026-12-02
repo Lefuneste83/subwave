@@ -1,7 +1,9 @@
 // The station logo (branding/station-logo.ts): stored, served at
 // /station-logo for directory listings, and shown by /cover/:id for a track
-// the music server has no artwork for (branding/cover-fallback.ts), against a
-// fake Subsonic server on a real socket.
+// the music server has no artwork for (music/cover-placeholder.ts,
+// music/cover-policy.ts), against a fake Subsonic server on a real socket.
+// The limiter, the second ask and the cache lifetimes without a logo are in
+// cover-burst.test.ts.
 //
 // Run: npm test -- station-logo
 
@@ -23,7 +25,7 @@ const express = (await import('express')).default;
 const { router: publicRoutes } = await import('../src/routes/public.js');
 const { router: logoRoutes } = await import('../src/routes/station-logo.js');
 const stationLogo = await import('../src/branding/station-logo.js');
-const coverFallback = await import('../src/branding/cover-fallback.js');
+const coverFallback = await import('../src/music/cover-placeholder.js');
 
 // Minimal valid-looking images: the sniffer reads magic bytes only.
 const png = (tag: string) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(tag.padEnd(16, '.'))]);
@@ -105,20 +107,21 @@ test('GET /station-logo serves the logo with an ETag, and redirects to the app i
   assert.equal((await get('/station-logo', { headers: { 'If-None-Match': r.etag! } })).status, 304);
 });
 
-test('without a logo nothing changes: art, the server placeholder, and no fingerprint request', async () => {
+test('without a logo: art, and the server placeholder as sent, kept five minutes', async () => {
   const art = await get('/cover/withart');
   assert.deepEqual(art.body, ART);
   assert.match(art.cache || '', /immutable/);
   const ph = await get('/cover/noart');
-  assert.deepEqual(ph.body, PLACEHOLDER, 'no logo: the placeholder, as before');
-  assert.equal(fake.requests.includes(''), false, 'the placeholder is not even looked up');
+  assert.deepEqual(ph.body, PLACEHOLDER, 'no logo: the placeholder, as sent');
+  assert.equal(ph.cache, 'public, max-age=300', 'recognised as missing, so not kept a day');
+  assert.equal(fake.requests.filter(id => id === '').length, 1, 'one fingerprint request');
 });
 
 test('with a logo, missing art and unknown ids show it, and a new logo shows at once', async () => {
   await upload(png('logo-1'));
   const r = await get('/cover/noart2');
   assert.deepEqual(r.body, png('logo-1'));
-  assert.equal(r.cache, 'public, max-age=3600', 'not a day, not immutable: the logo can change');
+  assert.equal(r.cache, 'public, max-age=300', 'minutes, not immutable: the logo can change and the miss can be wrong');
   assert.deepEqual((await get('/cover/unknown2')).body, png('logo-1'));
   assert.deepEqual((await get('/cover/withart')).body, ART, 'real art always wins');
   await upload(png('logo-2'));
