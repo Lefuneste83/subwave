@@ -1,6 +1,7 @@
 // Phase 0 - enrichment: Last.fm tags (artist-level, plus the opt-in track-level
-// lookups), lyric excerpts, and MusicBrainz original-year resolution for
-// compilation tracks. See ../tag-library.ts for main().
+// lookups), the opt-in Discogs album genres and styles (./discogs-tags-pass.ts),
+// lyric excerpts, and MusicBrainz original-year resolution for compilation
+// tracks. See ../tag-library.ts for main().
 
 import * as subsonic from '../subsonic.js';
 import * as lastfm from '../lastfm.js';
@@ -14,16 +15,19 @@ import { reportProgress } from '../tagger-progress.js';
 import { mapPool, memoizeByKey } from '../../util/async-pool.js';
 import * as runlog from '../run-log.js';
 import * as F from '../run-log-format.js';
-import { LASTFM_WHERE, navidromeWhere } from '../run-log-where.js';
+import { DISCOGS_WHERE, LASTFM_WHERE, navidromeWhere } from '../run-log-where.js';
+import { discogsTagsEnabled } from '../discogs-tags.js';
+import { backfillDiscogsTags, discogsTagScope, type DiscogsTagScope } from './discogs-tags-pass.js';
 
 // What the enrich step fetches this run, by the operator's switches: its
 // title in the run's banner.
-export function enrichSwitches(): { lastfm: boolean; lyrics: boolean; years: boolean } {
+export function enrichSwitches(): F.EnrichSwitches {
   const enrichCfg = (settings.get() as any).embedding?.enrichment ?? {};
   return {
     lastfm: lastfm.lastfmEnrichEnabled(enrichCfg.lastfmTags, lastfm.hasLastfmKey()),
     lyrics: enrichCfg.lyrics !== false,
     years: enrichCfg.originalYear !== false,
+    ...(discogsTagsEnabled(enrichCfg) ? { discogs: true } : {}),
   };
 }
 
@@ -46,11 +50,21 @@ export async function phaseEnrich(
   const trackTagIds = trackTagsOn
     ? selectTrackTagIds({ reEnrich, limit, ids, owed: db.idsNeedingLastfmTrackTags() })
     : [];
-  if (ids.length === 0 && yearIds.length === 0 && trackTagIds.length === 0) {
+  // Only read with the opt-in on and a usable token, so a station without it
+  // runs exactly as before.
+  const discogsScope: DiscogsTagScope | null = discogsTagsEnabled(enrichCfg)
+    ? discogsTagScope(db.discogsAlbumRows(), { reEnrich, ids, limit })
+    : null;
+  const discogsAlbums = discogsScope?.albums.length ?? 0;
+  const discogsWork = discogsAlbums > 0 || (discogsScope?.copies.length ?? 0) > 0;
+  if (enrichCfg.discogsTags === true && !discogsScope && ids.length + yearIds.length + trackTagIds.length > 0) {
+    step.note('Discogs genres and styles are on but there is no usable Discogs token: add or re-test it under Settings → Library → Enrichment.');
+  }
+  if (ids.length === 0 && yearIds.length === 0 && trackTagIds.length === 0 && !discogsWork) {
     step.skip('nothing to fetch');
     return;
   }
-  if (!lastfmEnabled && !lyricsEnabled && yearIds.length === 0) {
+  if (!lastfmEnabled && !lyricsEnabled && yearIds.length === 0 && !discogsWork) {
     step.skip('Last.fm tags and lyrics are off, and no original year is due');
     return;
   }
@@ -60,6 +74,7 @@ export async function phaseEnrich(
   const runsOn = [
     lastfmEnabled ? (hasKey ? `${LASTFM_WHERE} (tags)` : `${navidromeWhere()} (artist info, for Last.fm tags)`) : '',
     lyricsEnabled && metaIds.length ? `${navidromeWhere()} (lyrics)` : '',
+    discogsAlbums ? `${DISCOGS_WHERE} (genres and styles, 60 requests a minute)` : '',
     yearIds.length ? `${yearSources()} (original release years)` : '',
   ].filter(Boolean);
   step.start({
@@ -67,6 +82,10 @@ export async function phaseEnrich(
     scope: F.enrichScope({
       lastfm: lastfmEnabled, lyrics: lyricsEnabled, years: yearIds.length > 0,
       metaTracks: metaIds.length, trackTags: trackTagIds.length, yearTracks: yearIds.length, pool: db.trackCount(),
+      ...(discogsAlbums ? {
+        discogsAlbums,
+        discogsTracks: discogsScope!.albums.reduce((n, a) => n + a.ids.length, 0),
+      } : {}),
     }),
   });
   if (lastfmEnabled && !hasKey) {
@@ -136,6 +155,7 @@ export async function phaseEnrich(
   });
 
   enrichedTags += await backfillLastfmTrackTags(trackTagIds, concurrency, createLastfmPacer(), gate);
+  const discogs = discogsScope ? await backfillDiscogsTags(discogsScope) : null;
   const years = await backfillOriginalYears(yearIds, reEnrich, concurrency);
 
   step.done({
@@ -143,8 +163,12 @@ export async function phaseEnrich(
       lastfm: lastfmEnabled || trackTagIds.length > 0, lyrics: lyricsEnabled, years: years.asked > 0,
       tracks: Math.max(enrichedTracks, trackTagIds.length), tagsFound: enrichedTags, lyricsFound: enrichedLyrics,
       yearLookups: years, lastfmRefused: gate.refusal != null,
+      ...(discogs ? { discogs: true, discogsLookups: discogs } : {}),
     }),
-    outcome: gate.refusal ? 'partial' : 'ok',
+    // A refused Last.fm key, or a Discogs pass that ended early (a refused
+    // token, a run of failures), left work owed: the step says so rather than
+    // reading as done.
+    outcome: gate.refusal || (discogs && (discogs.refused || discogs.gaveUp)) ? 'partial' : 'ok',
   });
 }
 

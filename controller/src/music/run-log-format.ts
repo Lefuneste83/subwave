@@ -273,12 +273,17 @@ export function yearsSummary(s: { asked: number; found: number; notFound: number
 }
 
 // The enrich step: what it fetches from each source this run, and what it found.
-export interface EnrichSwitches { lastfm: boolean; lyrics: boolean; years: boolean }
+// `discogs` is optional: absent reads as off, the shape every run had before.
+export interface EnrichSwitches { lastfm: boolean; lyrics: boolean; years: boolean; discogs?: boolean }
 
-export function enrichScope(s: EnrichSwitches & { metaTracks: number; trackTags: number; yearTracks: number; pool: number }): string {
+export function enrichScope(s: EnrichSwitches & {
+  metaTracks: number; trackTags: number; yearTracks: number; pool: number;
+  discogsAlbums?: number; discogsTracks?: number;
+}): string {
   const parts = [
     s.lastfm && s.metaTracks ? `for Last.fm tags` : '',
     s.trackTags ? `${fmtCount(s.trackTags)} for their own Last.fm track tags` : '',
+    s.discogsAlbums ? `${fmtCount(s.discogsTracks ?? 0)} on ${fmtCount(s.discogsAlbums)} album${s.discogsAlbums === 1 ? '' : 's'} for Discogs genres and styles` : '',
     s.lyrics && s.metaTracks ? `for lyrics` : '',
     s.yearTracks ? `${fmtCount(s.yearTracks)} for an original release year` : '',
   ].filter(Boolean);
@@ -289,15 +294,21 @@ export function enrichScope(s: EnrichSwitches & { metaTracks: number; trackTags:
   return `${said.join(', ')}, out of ${fmtCount(s.pool)} in the library`;
 }
 
+export interface DiscogsTagCounts { albums: number; matched: number; errors: number }
+
 // `lastfmRefused`: Last.fm refused the API key (its own warning says why), so
 // the step never asked, and a count of none found would misread as an answer.
 export function enrichSummary(s: EnrichSwitches & {
   tracks: number; tagsFound: number; lyricsFound: number; yearLookups: { asked: number; found: number; errors: number };
   lastfmRefused?: boolean;
+  discogsLookups?: DiscogsTagCounts;
 }): string {
+  const dg = s.discogsLookups;
   return [
     s.lastfm && s.lastfmRefused ? 'Last.fm tags skipped (API key refused)'
       : s.lastfm && s.tracks ? `Last.fm tags for ${fmtCount(s.tagsFound)} of ${fmtCount(s.tracks)}` : '',
+    dg && dg.albums ? `Discogs genres and styles for ${fmtCount(dg.matched)} of ${fmtCount(dg.albums)} album${dg.albums === 1 ? '' : 's'}` +
+      (dg.errors ? ` (${fmtCount(dg.errors)} lookups failed, retried next run)` : '') : '',
     s.lyrics && s.tracks ? `lyrics for ${fmtCount(s.lyricsFound)} of ${fmtCount(s.tracks)}` : '',
     s.yearLookups.asked ? `original release years for ${fmtCount(s.yearLookups.found)} of ${fmtCount(s.yearLookups.asked)}` +
       (s.yearLookups.errors ? ` (${fmtCount(s.yearLookups.errors)} lookups failed, retried later)` : '') : '',
@@ -406,7 +417,9 @@ export const STEP_TITLE = {
 } as const;
 
 export function enrichTitle(on: EnrichSwitches): string {
-  const parts = [on.lastfm && 'Last.fm tags', on.lyrics && 'lyrics', on.years && 'original release years'].filter(Boolean) as string[];
+  const parts = [
+    on.lastfm && 'Last.fm tags', on.discogs && 'Discogs genres and styles', on.lyrics && 'lyrics', on.years && 'original release years',
+  ].filter(Boolean) as string[];
   if (parts.length === 0) return 'Fetch track details';
   return `Fetch ${parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`}`;
 }
