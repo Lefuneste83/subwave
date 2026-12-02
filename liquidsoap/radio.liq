@@ -2437,10 +2437,10 @@ music_bus =
 # the clip fades to silence and the music rises, instead of the music rising
 # over the `duration` after it. A clip that follows within that window waits
 # for the fade, then ducks again. The renders match the stdlib `smooth_add` on
-# plain sources bit for bit on the same build (2.5.0+git@c67242d), apart from
-# one frame: on that build a source-level `add` holds its input back one frame
-# (20 ms of silence) at each of the input's track marks, so the stock form
-# would gap every music track change, and this one does not.
+# plain sources bit for bit on the same build (2.5.0+git@5378fe6), a music
+# track change included (the 30 Nov build's source-level `add` padded each
+# input track mark to the next frame, savonet/liquidsoap#5753, so the stock
+# form gapped every track change by 20 ms there).
 # Recheck against the stdlib `smooth_add` on every Liquidsoap release.
 def smooth_add_track(~duration, ~p, ~clock, ~normal, ~special) =
   p = getter.function(p)

@@ -42,12 +42,12 @@ FROM caddy:2 AS caddybin
 FROM node:22-bookworm-slim AS nodebin
 
 # ---- final: everything under the liquidsoap (Debian) base -------------------
-# Liquidsoap 2.5 test target (rolling-release-v2.5.x, 2.5.0+git@c67242d) —
+# Liquidsoap 2.5 test target (rolling-release-v2.5.x, 2.5.0+git@5378fe6) —
 # same image and reasons as Dockerfile.broadcast (the 2.5.0 final replaces it
 # before this ships).
 # Stock upstream image, pinned by manifest digest. Keep this stage identical
 # in both Dockerfiles (CI compares the two executables); see docker/liquidsoap/.
-FROM savonet/liquidsoap:rolling-release-v2.5.x@sha256:1dad3c56b987fe19e11db21b10a42c74f9fc2b9fc861b75eca12f1e47e0af6e4 AS liquidsoap
+FROM savonet/liquidsoap:rolling-release-v2.5.x@sha256:a1b28eefbf2e4843167368d0ede4529d9c0a8fc2cebd989484d16b01ee219044 AS liquidsoap
 
 FROM liquidsoap AS runtime
 
