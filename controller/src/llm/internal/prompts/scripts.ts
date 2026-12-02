@@ -274,13 +274,13 @@ export function stationIdPrompt({ context = null, persona = null }: any = {}) {
 // one most likely to repeat: the note keeps the name and moves the opening.
 export const STATION_ID_OPENERS_NOTE = '(The station name still belongs in the line; just do not open on the same words again.)';
 
-export async function generateStationId({ recap = null, context = null, recentOpeners = null, recentKindOpeners = null, persona = null }: any = {}) {
+export async function generateStationId({ recap = null, context = null, recentOpeners = null, persona = null }: any = {}) {
   const speaker = persona || settings.getEffectivePersona();
   return djText({
     system: djSystem(speaker),
     prompt: decoratePrompt(stationIdPrompt({ context, persona: speaker }), {
       kind: 'station_id', recap, recentOpeners,
-      kindOpeners: { label: 'station IDs', openers: recentKindOpeners, note: STATION_ID_OPENERS_NOTE },
+      kindOpeners: { of: 'station-id', label: 'station IDs', note: STATION_ID_OPENERS_NOTE },
     }),
     temperature: 1.0, topP: 0.9, repeatPenalty: 1.25, seed: randomSeed(),
     kind: 'generateStationId',
@@ -643,7 +643,7 @@ const HOURLY_NO_WEATHER_RULE = 'For this hourly time check, do not mention weath
   + ' Do not infer them from persona instructions, the day, season, daypart, daylight or darkness, or recent speech/recap.'
   + ' This rule overrides persona and tone instructions for this segment; weather belongs only in the dedicated weather segment.';
 
-export async function generateHourlyTime({ recap = null, context = null, recentOpeners = null, recentKindOpeners = null, persona = null, showWelcome = false }: any = {}) {
+export async function generateHourlyTime({ recap = null, context = null, recentOpeners = null, persona = null, showWelcome = false }: any = {}) {
   // The one spoken writer handed the full date (broadcast/date-policy.ts).
   const ctxLines = buildContextLines(context, { contextFields: SCRIPT_CONTEXT_FIELDS, speaker: persona || settings.getEffectivePersona(), date: dateDetailFor('hourly-check') });
   const timeClause = nextHourlyTimeClause(context?.clock, persona || settings.getEffectivePersona());
@@ -653,7 +653,7 @@ export async function generateHourlyTime({ recap = null, context = null, recentO
   }
   return djText({
     system: djSystem(persona || undefined) + '\n\n' + HOURLY_NO_WEATHER_RULE,
-    prompt: decoratePrompt(ctxLines.join('\n'), { kind: 'hourly', recap, recentOpeners, kindOpeners: { label: 'time checks', openers: recentKindOpeners } }),
+    prompt: decoratePrompt(ctxLines.join('\n'), { kind: 'hourly', recap, recentOpeners, kindOpeners: { of: 'hourly-check', label: 'time checks' } }),
     temperature: 0.9, topP: 0.95, repeatPenalty: 1.15, seed: randomSeed(),
     kind: 'generateHourlyTime',
     speaker: persona || settings.getEffectivePersona(),

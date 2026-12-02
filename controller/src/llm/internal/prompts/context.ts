@@ -4,6 +4,7 @@
 import { CONTEXT_FIELDS, type ContextField } from '../../../schemas/skill.js';
 import { steerClause } from '../../../schemas/steer.js';
 import { activeSteer } from '../../../settings/persona.js';
+import { kindOpenersFor } from '../../../broadcast/kind-openers.js';
 
 import { speakClockAllowed } from '../../../broadcast/clock-policy.js';
 import { getEffectivePersona, personaLanguages, spokenContext } from '../../../settings.js';
@@ -231,7 +232,9 @@ export function buildContextLines(
   let darkShown = false;
   if (on('clock') && context?.clock) {
     const tags: string[] = [];
-    if (context.clock.isDark) tags.push('after dark');
+    // "before dawn" in the small hours ahead of first light, else "after dark"
+    // (util/daylight-policy.ts); a clock without the word is an older reading.
+    if (context.clock.isDark) tags.push(context.clock.darkness === 'before dawn' ? 'before dawn' : 'after dark');
     if (context.clock.isWeekend) tags.push('weekend');
     if (context.clock.isLateNight) tags.push('late night');
     // No 'commute hour' tag: stapling it to every spoken segment (alongside the
@@ -257,21 +260,28 @@ export function buildContextLines(
     darkShown = typeof context.clock.isDark === 'boolean';
   }
   if (on('time') && context?.time) {
+    // The internal period key ("early-morning", "drive-time") never reaches a
+    // model: it is a mood-schedule bucket with fixed hours, and the DJ spoke it
+    // ("early" at 08:00, #2410). The time of day comes from the same coarse
+    // phrase a station ident uses, with "late at night" before 05:00 so the
+    // small hours don't read as morning.
+    //
     // A show's pinned mood overrides the autonomous mood chain (context.ts),
     // but the daypart vibe ("wind down") was still riding into every script
     // prompt and pulling the talk against the show's brief — a high-energy
-    // evening show kept mellowing out. With a mood pinned, keep the period
-    // label (the clock is real) and stand the vibe down; the show line below
+    // evening show kept mellowing out. With a mood pinned, keep the time of
+    // day (the clock is real) and stand the vibe down; the show line below
     // carries the tone instead.
-    lines.push(context?.activeShow?.moods?.length
-      ? `Period: ${context.time.period}`
-      : `Period: ${context.time.period} (${context.time.vibe})`);
-    daypartShown = true;
+    const daypart = context?.clock?.isLateNight ? 'late at night' : context?.clock?.spokenDaypart;
+    const vibe = context?.activeShow?.moods?.length ? null : context.time.vibe;
+    if (daypart) lines.push(`Time of day: ${daypart}${vibe ? ` (${vibe})` : ''}`);
+    else if (vibe) lines.push(`Time of day: ${vibe}`);
+    if (daypart) daypartShown = true;
   }
-  const daypart = daypartShown ? null : coarseDaypart(context?.clock);
-  if (daypart) {
-    const dark = !darkShown && daypart.dark != null ? (daypart.dark ? ' · after dark' : ' · daylight') : '';
-    lines.push(`Part of day: ${daypart.part}${dark}`);
+  const coarse = daypartShown ? null : coarseDaypart(context?.clock);
+  if (coarse) {
+    const dark = !darkShown && coarse.dark != null ? (coarse.dark ? ' · after dark' : ' · daylight') : '';
+    lines.push(`Part of day: ${coarse.part}${dark}`);
   }
   // A place the operator withholds (#2099) leaves the reading unattributed.
   const weather = spokenContext(context)?.weather;
@@ -320,11 +330,14 @@ export function buildContextLines(
 }
 
 // Append rotating angle + recap + opener blocklist to the user prompt.
-// `kindOpeners` is the same-kind list (queue.getRecentKindOpeners): the
-// short frames the last few lines of THIS segment opened on, kept however much
-// other speech aired since. `label` names the segment ("station IDs"), `note`
-// is the segment's own reminder (an ident must still carry the station name).
-export interface KindOpeners { label: string; openers?: string[] | null; note?: string }
+// `kindOpeners` asks for the same-kind list too (broadcast/kind-openers.ts):
+// the short frames the last few lines of THIS segment kind (`of`, a session
+// kind such as 'station-id') opened on, kept however much other speech aired
+// since. `label` names the segment ("station IDs"), `note` is its own reminder
+// (an ident must still carry the station name); `openers` overrides the
+// session's frames and is used as given (kindOpenersFor() filters and caps the
+// session's). No frames, no section.
+export interface KindOpeners { of: string; label: string; openers?: readonly string[] | null; note?: string }
 
 export function decoratePrompt(
   prompt: string,
@@ -338,9 +351,9 @@ export function decoratePrompt(
     const list = recentOpeners.slice(0, 6).map((o: string) => `"${o}…"`).join(', ');
     out.push(`\nDo not start your line with any of these openers (vary the first words): ${list}`);
   }
-  const frames = kindOpeners?.openers?.filter((o) => typeof o === 'string' && o.trim()) ?? [];
+  const frames = kindOpeners ? (kindOpeners.openers ?? kindOpenersFor(kindOpeners.of)) : [];
   if (kindOpeners && frames.length) {
-    const list = frames.slice(0, 6).map((o: string) => `"${o.trim()}…"`).join(', ');
+    const list = frames.map((o) => `"${o}…"`).join(', ');
     out.push(`\nRecent ${kindOpeners.label} opened like this — start differently and don't reuse their frame: ${list}${kindOpeners.note ? ` ${kindOpeners.note}` : ''}`);
   }
   return out.join('\n');

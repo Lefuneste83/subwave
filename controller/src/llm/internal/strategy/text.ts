@@ -10,7 +10,8 @@ import { withTransientRetry } from '../core/retry.js';
 import { stripThinking, truncationError, usageOf, perfOf, warningsOf, failureDiagnostics } from '../core/pure.js';
 import { llmCallOptions, repeatPenaltyApplies, samplingWithLocalKnobs } from '../provider/capabilities.js';
 import { personaLanguages, resolveMaxOutputTokens } from '../../../settings.js';
-import { scriptLeakVerdict, type ScriptLeak } from '../../../util/script-leak-policy.js';
+import { foldLabels, scriptLeakVerdict, type ScriptLeak } from '../../../util/script-leak-policy.js';
+import { rememberWriterSources } from '../../../util/script-leak-sources.js';
 import { logEvent } from '../../../observability/events.js';
 import { judgeHostNames } from '../../../broadcast/host-name-guard.js';
 import type { WrongHost } from '../../../util/host-name-policy.js';
@@ -30,51 +31,60 @@ const MAX_TOKENS_TEXT = 4000;
 // is regenerated ONCE, with a note naming the stray letters. The homelab
 // default is slow, so never more than once. Look-alike letters alone (a
 // Cyrillic а inside a Greek word) are folded into the word's script and the
-// mended line comes back with no retry (the policy's `fold`). The retry's own answer is returned
-// whatever it holds: queue.speakable is the gate that drops a line still
-// leaking, so a dropped line is never recorded as said. Without `speaker` the
-// call is unchanged.
+// mended line comes back with no retry (the policy's `fold`). The retry's own
+// answer is returned whatever it holds: queue.speakable is the gate that drops
+// a line still leaking, so a dropped line is never recorded as said. Whatever
+// comes back is remembered with the system prompt and prompt it was judged
+// against (util/script-leak-sources.ts), never the retry's note, so the gate
+// exempts the same names and only a line still leaking goes. Without
+// `speaker` the call is unchanged.
 //
 // The same one regeneration also answers a line that names another station
 // presenter who is not on the air (util/host-name-policy.ts, asked through
-// broadcast/host-name-guard.ts): an ident by one host once aired "with Tom
-// Avro", another persona, seven times. Both checks share the single retry, so
-// a line is never generated more than twice.
+// broadcast/host-name-guard.ts): after an operator moved a live show to
+// another host, every ident by the new host named the previous one as the
+// voice on air. Both checks share the single retry, so a line is never
+// generated more than twice. `handover` is the next-show nod the writer's
+// prompt carried (undefined: the live one), so a presenter the prompt offered
+// is never judged off the air.
 export async function djText(args: any): Promise<string> {
   const out = await djTextOnce(args);
   if (args?.speaker === undefined) return out;
+  const sources = [args.system, args.prompt];
+  const answer = (line: string) => {
+    rememberWriterSources(line, sources);
+    return line;
+  };
   const languages = personaLanguages(args.speaker);
   const kind = args.kind || 'sdk.djText';
-  const verdict = scriptLeakVerdict(out, { languages, names: [args.system, args.prompt], surface: 'speech', retry: true });
+  const verdict = scriptLeakVerdict(out, { languages, names: sources, surface: 'speech', retry: true });
   let text = out;
   let note = '';
   // Look-alike letters, or a space missing before a name, are mended in
   // place: the line is right once they are, so it costs no second call.
   if (verdict.action === 'fold') {
-    logEvent('speech.scriptLeak', { kind, stage: 'writer', outcome: 'folded', language: languages.primary, folded: verdict.folds.map((f) => `${f.from}→${f.to}`) });
+    logEvent('speech.scriptLeak', { kind, stage: 'writer', outcome: 'folded', language: languages.primary, folded: foldLabels(verdict.folds) });
     text = verdict.text;
   } else if (verdict.action === 'regenerate') {
     const { leak } = verdict;
     logEvent('speech.scriptLeak', { kind, stage: 'retry', language: languages.primary, runs: leak.runs, scripts: leak.scripts });
     note += scriptLeakRetryNote(languages.primary, leak);
   }
-  // `handover` is the next-show nod the writer's prompt carried (undefined:
-  // the live one), so a presenter the prompt offered is never judged off air.
   const host = judgeHostNames(text, { speaker: args.speaker, kind, retry: true, handover: args.handover });
   if (host.action === 'regenerate') {
     logEvent('speech.wrongHost', { kind, stage: 'retry', personaId: args.speaker?.id ?? null, named: host.named.map(n => n.personaId), said: host.named.map(n => n.said) });
     note += wrongHostRetryNote(args.speaker, host.named);
   }
-  if (!note) return text;
+  if (!note) return answer(text);
   try {
-    return await djTextOnce({
+    return answer(await djTextOnce({
       ...args,
       prompt: `${args.prompt}${note}`,
       seed: typeof args.seed === 'number' ? (args.seed + 1) % 2147483647 : args.seed,
-    });
+    }));
   } catch {
     // The first answer goes on to the gate, which drops it.
-    return out;
+    return answer(out);
   }
 }
 

@@ -52,10 +52,11 @@ import * as beds from './beds.js';
 import * as bedPolicy from './bed-policy.js';
 import * as jingleShowSync from './jingle-show-sync.js';
 import { allowedForShow } from './show-allowlist.js';
+import { recentKindFrames, setKindOpenersSource } from './kind-openers.js';
 import { vocalRunwayMs, segmentFitsRunway } from './vocal-runway.js';
 import * as session from './session.js';
 import type { HostSpeechStamp, TurnMeta } from './session.js';
-import { promptMemoryText, promptRecapEntries, VERBATIM_META } from './prompt-memory.js';
+import { promptRecapEntries, VERBATIM_META } from './prompt-memory.js';
 import { getFullContext, getClockContext, energyForDaypart, previewedShowHandover } from '../context.js';
 import * as settings from '../settings.js';
 import { showKeyAt } from './show-boundary.js';
@@ -68,7 +69,8 @@ import { djCallsAllowed, presentListeners } from './listeners.js';
 import { trackLineVoiceAllowed } from './voice-policy.js';
 import { speakClockAllowed, stationIdDaypartDrifted, stationIdDaypartStamp } from './clock-policy.js';
 import { standInToken, withoutStrayNullTokens } from './stand-in-policy.js';
-import { scriptLeakVerdict } from '../util/script-leak-policy.js';
+import { foldLabels, scriptLeakVerdict } from '../util/script-leak-policy.js';
+import { writerSources } from '../util/script-leak-sources.js';
 import { judgeHostNames, setHostNameScene, type PromptHandover } from './host-name-guard.js';
 import { CLOCK_CHECK_EXEMPT_KINDS, dropClockSentences, reconcileClockPhrases, spokenClockRule } from './clock-phrases.js';
 import { fuzzyAirTime } from '../llm/internal/prompts/scripts.js';
@@ -89,6 +91,7 @@ import {
   releaseDelayMs,
   resolveTalkPlacement,
   silenceDurationMs,
+  unarmedBreakAtBoundary,
   wantsPauseTalk,
 } from './pause-talk.js';
 import {
@@ -251,6 +254,9 @@ interface PendingVoice {
   t: number;
   /** A show opted this long skill segment into a real silent break. */
   pauseTalk?: boolean;
+  /** Track boundaries this wanted break has held through with no silence armed
+   *  (unarmedBreakAtBoundary). */
+  pauseUnarmedBoundaries?: number;
   /** Set only once the drain has handed its silence item to Liquidsoap. Its
    *  presence means COMMITTED: the mixer holds a real gap that only this clip
    *  can fill, so no other path may air, drop or replace the segment. */
@@ -353,12 +359,19 @@ export interface ExchangeOutcome {
   reason?: 'boundary-taken';
 }
 
+/** Why model-written speech was dropped before TTS: 'stand-in' = the line was a
+ *  stand-in (stand-in-policy); 'script-leak' = it carried a word from a
+ *  writing system its speaker's languages do not use (script-leak-policy);
+ *  'wrong-host' = it named a station presenter who is not on the air
+ *  (host-name-policy). */
+export type SpeechDrop = 'stand-in' | 'script-leak' | 'wrong-host';
+
 export interface AnnounceOutcome {
   accepted: boolean;
   deferred: boolean;
-  /** Why it was not accepted, when the caller acts on the cause: 'stand-in' =
-   *  the line was a stand-in (stand-in-policy), dropped before TTS. */
-  reason?: 'stand-in';
+  /** Why it was not accepted, when the caller acts on the cause: see
+   *  SpeechDrop. */
+  reason?: SpeechDrop;
   /** Resolves true after ordinary post-air bookkeeping runs, false if the held
    *  segment is displaced or cannot be handed over. */
   completed: Promise<boolean>;
@@ -485,25 +498,34 @@ function phraseWindowOf(
 }
 
 // The names a pushed intro was written around: its track's credits, the
-// requester it greets and the track it back-announces (speakable's `names`).
-function introNames(track: any, requestedBy: unknown, linkPrev: any): unknown[] {
+// requester it greets, the track it back-announces and whatever its writer was
+// handed for it (speakable's `names`).
+function introNames(script: unknown, track: any, requestedBy: unknown, linkPrev: any): unknown[] {
+  return [...introCredits(track, requestedBy, linkPrev), ...writerSources(script)];
+}
+
+// The credits alone (speakable's `credits`): what the off-air-presenter rule
+// may take a persona-like word for. Never the writer's prompt, which can carry
+// the previous host in its recap or the next one in its handover.
+function introCredits(track: any, requestedBy: unknown, linkPrev: any): unknown[] {
   return [track?.title, track?.artist, track?.album, track?.albumArtist, requestedBy, linkPrev?.title, linkPrev?.artist];
 }
 
-
-// The opening words of an aired line, as the openers lists quote them. Same
-// reason as the recap (prompt-memory): an opener that names the time or the
-// date hands the next prompt a stale clock or a withheld date to copy, so
-// those sentences go first.
-function openerWords(message: string | null | undefined, words: number): string {
-  const msg = promptMemoryText((message || '').replace(/^["'\s]+/, '').replace(/\s+/g, ' ').trim());
-  return msg ? msg.split(/\s+/).slice(0, words).join(' ') : '';
+interface SpeakableOpts {
+  verbatim?: boolean;
+  persona?: Persona | null;
+  names?: readonly unknown[];
+  scriptChecked?: boolean;
+  /** Names the off-air-presenter rule takes a persona-like word for (a track's
+   *  credits): never `names`, which carries what the writer was handed. */
+  credits?: readonly unknown[];
+  /** The other voices of the exchange the line belongs to (on the air for it). */
+  cast?: readonly (Persona | null | undefined)[];
+  /** The next-show nod the line's prompt carried (host-name-guard.ts); undefined reads the live one. */
+  handover?: PromptHandover;
 }
 
-// Case, accents and punctuation off: two openers with the same words are one.
-function openerKey(opener: string): string {
-  return opener.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim();
-}
+
 class Queue {
   upcoming: QueueItem[] = [];  // request items pushed by listeners, not yet playing
   current: QueueItem | null = null;    // what's broadcasting right now (request or auto)
@@ -612,7 +634,13 @@ class Queue {
     const written = item.introLabelChecked
       ? item.introScript
       : stripSpeakerLabel(item.introScript, speaker?.name ? [speaker.name] : []);
-    const spoken = this.speakable(written, item.introKind || 'dj-speak', { persona: speaker, names: introNames(item.track, item.requestedBy, item.linkPrev), handover: this.promptHandoverAt(item.selectionShowAt) });
+    const spoken = this.speakable(written, item.introKind || 'dj-speak', {
+      persona: speaker,
+      names: introNames(item.introScript, item.track, item.requestedBy, item.linkPrev),
+      credits: introCredits(item.track, item.requestedBy, item.linkPrev),
+      scriptChecked: item.introScriptChecked === true,
+      handover: this.promptHandoverAt(item.selectionShowAt),
+    });
     if (!spoken) {
       item.introScript = null;
       item.introPersona = null;
@@ -621,6 +649,7 @@ class Queue {
       item.introScript = spoken;
     }
     item.introLabelChecked = true;
+    if (item.introScript) item.introScriptChecked = true;
   }
 
   // Drop only uncommitted ordinary host speech. The music item remains in the
@@ -1017,8 +1046,10 @@ class Queue {
     const out: string[] = [];
     for (const entry of prior ? session.priorPromptMemory() : session.promptMemory()) {
       if (!VOICE_KINDS.has(entry.kind)) continue;
-      const opener = openerWords(entry.message, 5);
-      if (!opener) continue;
+      if (entry.standIn) continue;  // no words aired to open with (prompt-memory.ts)
+      const msg = (entry.message || '').replace(/^["'\s]+/, '').replace(/\s+/g, ' ').trim();
+      if (!msg) continue;
+      const opener = msg.split(/\s+/).slice(0, 5).join(' ');
       if (seen.has(opener.toLowerCase())) continue;
       seen.add(opener.toLowerCase());
       out.push(opener);
@@ -1027,30 +1058,12 @@ class Queue {
     return out;
   }
 
-  // The first `words` words of the last `n` distinct lines of ONE kind in the
-  // session's prompt memory, however much other speech aired in between.
-  // Idents come every ~20 minutes with links between them, so the six-line
-  // mixed list above had already pushed the previous ident out by the time the
-  // next one was written, and its five-word openers never caught a repeated
-  // two- or three-word frame: one Greek station aired 9 of 48 idents opening on
-  // its own name and 5 more on one phrase. Same source and rules as above:
-  // `session.promptMemory()` (verbatim and pre-host-change lines already
-  // withheld), clock phrases stripped; a guest's line counts by its words, not
-  // its attribution label. Compared on a short frame, accents and punctuation
-  // folded, so "Ένα δωμάτιο, μια" and "Ένα δωμάτιο μία" are one opener.
-  getRecentKindOpeners(kind: string, { n = 6, words = 3, prior = false }: { n?: number; words?: number; prior?: boolean } = {}): string[] {
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const entry of prior ? session.priorPromptMemory() : session.promptMemory()) {
-      if (entry.kind !== kind) continue;
-      const opener = openerWords(entry.line ?? entry.message, words);
-      const key = openerKey(opener);
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      out.push(opener);
-      if (out.length >= n) break;
-    }
-    return out;
+  // Up to six distinct openings (frames) of ONE kind ('station-id',
+  // 'hourly-check'), from the same session prompt memory as the list above,
+  // however much other speech aired in between (broadcast/kind-openers.ts).
+  // Newest first.
+  getRecentKindOpeners(kind: string, { n }: { n?: number } = {}): string[] {
+    return recentKindFrames(session.promptMemory(), kind, { n });
   }
 
   // Return the most recent link that aired, or null. Dropped compositions never affect
@@ -1109,10 +1122,11 @@ class Queue {
   // the on-air track's remaining play and goes badly wrong when the pick misses
   // that seam and auto.m3u fills the slot.
   //
-  // `onStandInDropped` fires when the intro is a stand-in and the track will
-  // play without it. The gate lives here, so this is how a caller that records
+  // `onIntroDropped` fires when the intro is dropped before TTS (a stand-in, or
+  // a word from another writing system: the reason says which) and the track
+  // will play without it. The gate lives here, so this is how a caller that records
   // its own copy of the line learns it was never said.
-  async push({ track, requestedBy = null, operator = false, block = null, steer = null, introByOperator = false, intent = null, introScript = null, introLabelChecked = false, introKind = 'dj-speak', introPersona = null, introHostSpeech = null, aiPicked = false, allowDuplicate = false, linkPrev = null, linkClockAt = null, selectionShowAt = null, onStandInDropped }: {
+  async push({ track, requestedBy = null, operator = false, block = null, steer = null, introByOperator = false, intent = null, introScript = null, introLabelChecked = false, introKind = 'dj-speak', introPersona = null, introHostSpeech = null, aiPicked = false, allowDuplicate = false, linkPrev = null, linkClockAt = null, selectionShowAt = null, onIntroDropped }: {
     track: Track;
     requestedBy?: string | null;
     operator?: boolean;
@@ -1130,7 +1144,7 @@ class Queue {
     linkPrev?: { id?: string | null; title?: string | null; artist?: string | null } | null;
     linkClockAt?: Date | number | null;
     selectionShowAt?: Date | number | null;
-    onStandInDropped?: () => void;
+    onIntroDropped?: (reason: SpeechDrop) => void;
   }) {
     // The blocklist is absolute — even explicit manual queueing is refused
     // until the entry is unblocked — so it sits above `allowDuplicate`. Every
@@ -1185,9 +1199,9 @@ class Queue {
       const written = introLabelChecked
         ? introScript
         : stripSpeakerLabel(introScript, speaker?.name ? [speaker.name] : []);
-      const spoken = this.speakable(written, introKind, { persona: speaker, names: introNames(track, requestedBy, linkPrev), handover: this.promptHandoverAt(selectionAt) });
+      const { text: spoken, dropped } = this.speakableLine(written, introKind, { persona: speaker, names: introNames(introScript, track, requestedBy, linkPrev), credits: introCredits(track, requestedBy, linkPrev), handover: this.promptHandoverAt(selectionAt) });
       if (!spoken) {
-        if (written.trim()) onStandInDropped?.();
+        if (dropped) onIntroDropped?.(dropped);
         introScript = null;
         introPersona = null;
         introHostSpeech = null;
@@ -1196,7 +1210,7 @@ class Queue {
       }
     }
     const item = {
-      track, requestedBy, operator, intent, introScript, introLabelChecked: true, introKind, introPersona, introHostSpeech,
+      track, requestedBy, operator, intent, introScript, introLabelChecked: true, ...(introScript ? { introScriptChecked: true } : {}), introKind, introPersona, introHostSpeech,
       // Links are editorially scoped to the session that wrote them. Preserve
       // the key alongside the persona: persona alone cannot distinguish two
       // adjacent shows hosted by the same DJ.
@@ -3142,15 +3156,33 @@ class Queue {
   // not use (util/script-leak-policy.ts) is dropped the same way, judged on the
   // display form against the speaker's languages (`persona`, else the on-air
   // one, the same resolution announce() makes) and the names the line may
-  // carry (spokenNames, plus the caller's `names`). The free-text writers have
+  // carry (spokenNames, plus the caller's `names`; announce(),
+  // announceAtNextTrack() and push() add whatever the line's writer was handed,
+  // util/script-leak-sources.ts, so a name the writer accepted from its prompt
+  // is accepted here too). The free-text writers have
   // already had their one retry (llm djText `speaker`); what reaches here
   // still leaking goes.
   //
-  // So is a line naming another station presenter who is not on the air
-  // (util/host-name-policy.ts via withoutWrongHost): an ident once aired "with
-  // Tom Avro" in another host's voice. `cast` is the other voices of the
-  // exchange the line belongs to, who are on the air for it.
-  speakable(text: string, kind: string, { verbatim = false, persona = null, names = [], cast = [], handover = undefined }: { verbatim?: boolean; persona?: Persona | null; names?: readonly unknown[]; cast?: readonly (Persona | null | undefined)[]; handover?: PromptHandover } = {}): string {
+  // `scriptChecked` skips that second judgement, and the off-air-presenter one
+  // below, for a line this gate already passed (a queued intro push() judged
+  // with its writer's names, which a later render no longer has); the stand-in
+  // test still runs.
+  //
+  // A line naming another station presenter who is not on the air
+  // (util/host-name-policy.ts via withoutWrongHost) is dropped the same way,
+  // under its own reason: an ident once aired "with" the previous show's host
+  // in the new host's voice. `cast` is the other voices of the exchange the
+  // line belongs to, who are on the air for it; `handover` is the next-show
+  // nod the line's prompt carried (host-name-guard.ts). It takes a word for a
+  // supplied name only from `credits` (and the scene's tracks), never from
+  // `names`: what a writer or a skill was handed can carry the previous host
+  // in a recap, which is how the wrong ident got written in the first place.
+  speakable(text: string, kind: string, opts: SpeakableOpts = {}): string {
+    return this.speakableLine(text, kind, opts).text;
+  }
+
+  // speakable(), with why a non-empty line was dropped (null when it was not).
+  speakableLine(text: string, kind: string, { verbatim = false, persona = null, names = [], scriptChecked = false, credits = [], cast = [], handover = undefined }: SpeakableOpts = {}): { text: string; dropped: SpeechDrop | null } {
     // Judged on the display form, where a leaked tag around the token is gone,
     // and then judged as that form, so the render's second pass agrees.
     if (!verbatim) {
@@ -3161,13 +3193,15 @@ class Queue {
     const token = verbatim ? null : standInToken(text);
     if (!token) {
       const shown = normalizeForDisplay(text);
-      if (verbatim) return shown;
+      if (verbatim || scriptChecked) return { text: shown, dropped: null };
       const kept = this.withoutScriptLeak(shown, kind, { persona, names });
-      return kept ? this.withoutWrongHost(kept, kind, { persona, names, cast, handover }) : kept;
+      if (!kept) return { text: kept, dropped: shown.trim() ? 'script-leak' : null };
+      const onAir = this.withoutWrongHost(kept, kind, { persona, names: credits, cast, handover });
+      return { text: onAir, dropped: onAir ? null : 'wrong-host' };
     }
     this.log('scheduler', `${kind}: dropped a stand-in line ("${token}") instead of airing it`);
     logEvent('speech.standInDropped', { kind, token });
-    return '';
+    return { text: '', dropped: 'stand-in' };
   }
 
   // The names a spoken line may legitimately write in another script: the
@@ -3249,7 +3283,7 @@ class Queue {
     const languages = settings.personaLanguages(persona ?? settings.getEffectivePersona());
     const verdict = scriptLeakVerdict(text, { languages, names: this.spokenNames(names), surface: 'speech' });
     if (verdict.action === 'fold') {
-      const folded = verdict.folds.map((f) => `${f.from}→${f.to}`);
+      const folded = foldLabels(verdict.folds);
       this.log('scheduler', `${kind}: mended look-alike letters in a ${languages.primary} line (${folded.map((f) => `"${f}"`).join(', ')})`);
       logEvent('speech.scriptLeak', { kind, stage: 'gate', outcome: 'folded', language: languages.primary, folded });
       return verdict.text;
@@ -3333,8 +3367,8 @@ class Queue {
   async announce(
     text,
     kind = 'announcement',
-    { persona = null, meta = {}, pauseTalkEligible = false, sfx: selectedSfx = null, hostSpeech = null, verbatim = false, noClockClaim = false }:
-      { persona?: Persona | null; meta?: TurnMeta; pauseTalkEligible?: boolean; sfx?: string | null; hostSpeech?: HostSpeechStamp | null; verbatim?: boolean; noClockClaim?: boolean } = {},
+    { persona = null, meta = {}, pauseTalkEligible = false, sfx: selectedSfx = null, hostSpeech = null, verbatim = false, noClockClaim = false, names = [] }:
+      { persona?: Persona | null; meta?: TurnMeta; pauseTalkEligible?: boolean; sfx?: string | null; hostSpeech?: HostSpeechStamp | null; verbatim?: boolean; noClockClaim?: boolean; names?: readonly unknown[] } = {},
   ): Promise<AnnounceOutcome> {
     // Single-voice paths leak the label too — a styled POST /dj/say came back as
     // "Iris : Bonsoir…" with one persona and one voice (#1707).
@@ -3350,12 +3384,12 @@ class Queue {
     // The stand-in gate exempts only RAW operator text (meta.verbatim); the
     // clock check (M1) also spares a styled /dj/say (`verbatim`), a manual action.
     const standInExempt = meta?.verbatim === true;
-    const checked = this.speakable(written, kind, { verbatim: standInExempt, persona: speaker });
+    const { text: checked, dropped } = this.speakableLine(written, kind, { verbatim: standInExempt, persona: speaker, names: [...names, ...writerSources(text)] });
     const safeText = this.clockChecked(checked, kind, speaker, { verbatim: verbatim || standInExempt });
     if (!safeText) {
       return {
         accepted: false, deferred: false, completed: Promise.resolve(false),
-        ...(!standInExempt && written.trim() && !checked ? { reason: 'stand-in' as const } : {}),
+        ...(dropped ? { reason: dropped } : {}),
       };
     }
     if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
@@ -3700,7 +3734,7 @@ class Queue {
   // here. All bookkeeping (djLog → recap/opener anti-repeat, session turn,
   // webhook) happens at AIR time, so the DJ's memory reflects what reached the
   // stream, not what was merely scheduled.
-  async announceAtNextTrack(text, kind = 'announcement', { persona = null, meta = {}, daypart = null, hostSpeech = null, noClockClaim = false }: { persona?: Persona | null; meta?: TurnMeta; daypart?: string | null; hostSpeech?: HostSpeechStamp | null; noClockClaim?: boolean } = {}) {
+  async announceAtNextTrack(text, kind = 'announcement', { persona = null, meta = {}, daypart = null, hostSpeech = null, noClockClaim = false, names = [] }: { persona?: Persona | null; meta?: TurnMeta; daypart?: string | null; hostSpeech?: HostSpeechStamp | null; noClockClaim?: boolean; names?: readonly unknown[] } = {}) {
     // Scheduled segments reach _speak through here too, so they need the same
     // guard as announce(): a label the model prefixed would otherwise be read
     // aloud. Same speaker resolution, for the same reason.
@@ -3708,7 +3742,7 @@ class Queue {
     const safeText = this.clockChecked(this.speakable(
       scheduledSpeaker?.name ? stripSpeakerLabel(text || '', [scheduledSpeaker.name]) : (text || ''),
       kind,
-      { verbatim: meta?.verbatim === true, persona: scheduledSpeaker },
+      { verbatim: meta?.verbatim === true, persona: scheduledSpeaker, names: [...names, ...writerSources(text)] },
     ), kind, scheduledSpeaker, { verbatim: meta?.verbatim === true });
     if (!safeText) return false;
     if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) return false;
@@ -4051,6 +4085,25 @@ class Queue {
     if (stationIdDaypartDrifted(p.daypart, liveDaypart)) {
       this.dropPendingVoice(`daypart changed from "${p.daypart}" to "${liveDaypart}" before air`);
       return;
+    }
+    // A wanted break with no silence armed (#2440). Breaks are armed only when
+    // the next track is pushed (maybePushPauseTalk), so a segment held after
+    // that track was already sent reaches its start unarmed; airing it here
+    // would put the whole segment ducked over the song's head. Keep the slot
+    // for the next push to arm, and nudge the drain in case a pick is waiting.
+    // Bounded (pause-talk.ts): past it the break is given up out loud and the
+    // clip falls through to ordinary boundary delivery below.
+    if (p.pauseTalk && !p.pauseId) {
+      if (unarmedBreakAtBoundary(p.pauseUnarmedBoundaries) === 'hold') {
+        p.pauseUnarmedBoundaries = (p.pauseUnarmedBoundaries ?? 0) + 1;
+        this.log('scheduler',
+          `Holding ${p.kind} — its pause-and-talk break has no silence ahead of this track yet; the next pushed track can arm it`);
+        void this.drainToLiquidsoap();
+        return;
+      }
+      p.pauseTalk = false;
+      this.log('scheduler',
+        `Pause-and-talk ${p.kind} falling back to ducked boundary speech — no track was pushed to arm its silence`);
     }
     // This boundary already speaks. The track's own line is tied to THIS song
     // and can't be moved; the ident is generic, so it keeps its slot and takes
@@ -6328,3 +6381,7 @@ settings.onCacheChange(() => {
 onJingleRotateOwnerChange(owner => {
   if (owner === 'controller') queue.resetRotateJingleCount();
 });
+
+// The station-ID and hourly prompts read their kind's recent frames through
+// broadcast/kind-openers.ts, which never imports the queue.
+setKindOpenersSource((kind) => queue.getRecentKindOpeners(kind));

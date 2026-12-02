@@ -79,22 +79,19 @@ export function heldByHostChange(
   };
 }
 
-// An aired line as prompt memory may replay it: every sentence that states a
-// clock time (clock-phrases.ts, M1) or a calendar date (date-phrases.ts) gone,
-// because both are stale or withheld by the next prompt and a model copies
-// them word for word. The one place the recap, the openers lists and the
-// replayed session turns strip a line; '' when nothing is left.
-export function promptMemoryText(text: string): string {
-  return stripDateSentences(stripClockPhrases(text));
-}
-
 export interface PromptMemoryEntry {
   t: string;
   kind: string;
   message: string;
   /** The words as aired, without a guest's attribution label (`message` carries it). */
   line?: string;
+  // Not words that aired: HOURLY_CHECK_STRIPPED in place of a line memory
+  // withheld whole. A recap shows it; the openers lists skip it.
+  standIn?: true;
 }
+
+// The recap's line for an hourly check whose every sentence stated the date.
+export const HOURLY_CHECK_STRIPPED = '(the top-of-the-hour time check aired here; its words are withheld)';
 
 // `personaId` is the session's OWN persona. A foreign speaker is either the
 // mic-pass sign-off or a guest co-host, treated differently below.
@@ -112,7 +109,14 @@ export function promptMemoryEntries(
     // recover() validates the array but not each turn, and getDjRecap() runs
     // synchronously inside request/DJ routes: a hand-edited state file must
     // not turn into a 500.
-    const text = typeof turn.text === 'string' ? turn.text.trim() : '';
+    const aired = typeof turn.text === 'string' ? turn.text.trim() : '';
+    let text = promptMemoryText(aired);
+    // An hourly check that only stated the date (or, in the fork, the time)
+    // strips to nothing, but that it aired is still news to the next prompt
+    // (the recap's "[hourly]" line says the time check is done). A stand-in line keeps that, marked so the
+    // openers list never offers it as a way a line began.
+    const stoodIn = !text && Boolean(aired) && turn.kind === 'hourly-check';
+    if (stoodIn) text = HOURLY_CHECK_STRIPPED;
     if (!text) continue;
     const speakerId = turn.meta?.personaId;
     const foreign = Boolean(speakerId) && speakerId !== personaId;
@@ -123,9 +127,10 @@ export function promptMemoryEntries(
     // Everything else foreign is a guest co-host. Carry the attribution so the
     // recap doesn't hand the host a guest's words as their own.
     const speaker = foreign ? (turn.meta?.personaName || 'another host') : null;
+    const standIn = stoodIn ? { standIn: true as const } : {};
     out.push(speaker
-      ? { t: turn.t, kind: turn.kind, message: `${speaker}: ${text}`, line: text }
-      : { t: turn.t, kind: turn.kind, message: text });
+      ? { t: turn.t, kind: turn.kind, message: `${speaker}: ${text}`, line: text, ...standIn }
+      : { t: turn.t, kind: turn.kind, message: text, ...standIn });
   }
   return out.reverse();
 }
@@ -150,16 +155,22 @@ export function promptRecapEntries(
       if (kinds.has(entry.kind)) continue;
       kinds.add(entry.kind);
     }
-    // A stated clock in an aired line is stale by the next prompt, and small
-    // models copy it word for word (M1: "just after ten" airing at 11:48);
-    // a stated date is withheld from every prompt but the hourly check's.
-    // The recap exists to prevent repetition, so it never needs either.
-    const message = typeof entry.message === 'string'
-      ? promptMemoryText(entry.message.replace(/\s+/g, ' ').trim())
-      : '';
+    const message = typeof entry.message === 'string' ? entry.message.replace(/\s+/g, ' ').trim() : '';
     if (!message) continue;
     picked.push({ ...entry, message: message.length > maxChars ? message.slice(0, maxChars - 1) + '…' : message });
     if (picked.length >= limit) break;
   }
   return picked;
+}
+
+// An aired line as prompt memory may replay it: every sentence that states a
+// calendar date gone (date-phrases.ts), because only the hourly check is
+// handed the date (date-policy.ts) and a model copies a date it is shown word
+// for word. Fork: every sentence that states a clock time goes too
+// (clock-phrases.ts, M1), since it is stale by the next prompt ("just after
+// ten" airing at 11:48). The one strip both prompt readers apply:
+// promptMemoryEntries() above (so the recap and the openers lists) and
+// session.windowMessages(). '' when nothing is left; the caller drops the line.
+export function promptMemoryText(text: string): string {
+  return stripDateSentences(stripClockPhrases(text));
 }

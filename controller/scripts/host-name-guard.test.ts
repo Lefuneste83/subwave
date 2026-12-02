@@ -1,12 +1,12 @@
 // A DJ never introduces another station presenter as himself on air.
 //
-// Noticed on air (Greek-speaking personas): the operator moved the live show
-// "Friday Drive" from Manolo X to Esteban Tikanis mid-show. From then on every
-// station ident by Esteban said "Southern Star Plakias Radio με τον Τομ Άβρο"
-// ("with Tom Avro", a third persona, the previous show's host), seven times,
-// on two models. The ident prompt's "You said these things on-air recently"
-// block still carried Manolo X's greeting naming Tom Avro, and each wrong ident
-// fed the next prompt as Esteban's own words. Two fixes, pinned here:
+// Noticed on air (Greek-speaking personas, names invented here): the operator
+// moved the live show "Friday Drive" from Dario X to Lambros Karidis mid-show.
+// From then on every station ident by Lambros said "Radio Example με τον Τομ
+// Πέλαγο" ("with Tom Pelagos", a third persona, the previous show's host),
+// seven times, on two models. The ident prompt's "You said these things
+// on-air recently" block still carried Dario X's greeting naming Tom Pelagos,
+// and each wrong ident fed the next prompt as Lambros's own words. Two fixes, pinned here:
 //
 // (a) a mid-show host change is a prompt-memory boundary: the previous host's
 //     lines leave every prompt (prompt-memory.ts heldByHostChange), and stay on
@@ -40,90 +40,90 @@ const { generateStationId } = await import('../src/llm/internal/prompts/scripts.
 const { writeSilentWav } = await import('../src/audio/wav-silence.js');
 
 const template = settings.get().personas[0];
-const TOM = { ...template, id: 'p_tom', name: 'Tom Avro', language: 'Greek' };
-const MANOLO = { ...template, id: 'p_default0', name: 'Manolo X', language: 'Greek' };
-const ESTEBAN = { ...template, id: 'p_2484d1', name: 'Esteban Tikanis', language: 'Greek' };
+const TOM = { ...template, id: 'p_tom', name: 'Tom Pelagos', language: 'Greek' };
+const DARIO = { ...template, id: 'p_default0', name: 'Dario X', language: 'Greek' };
+const LAMBROS = { ...template, id: 'p_2484d1', name: 'Lambros Karidis', language: 'Greek' };
 const NOVA = { ...template, id: 'p_nova', name: 'Nova', language: 'English' };
 const PROFESSOR = { ...template, id: 'p_prof', name: 'The Dead Professor', language: 'English' };
 const COMPUTER = { ...template, id: 'p_mk', name: 'Main Computer MK-69', language: 'English' };
 const UBER = { ...template, id: 'p_uber', name: 'Übermensch', language: 'German' };
-const PERSONAS = [TOM, MANOLO, ESTEBAN, NOVA, PROFESSOR, COMPUTER, UBER];
+const PERSONAS = [TOM, DARIO, LAMBROS, NOVA, PROFESSOR, COMPUTER, UBER];
 const SHOW = 's_drive';
-const AIRED = 'Southern Star Plakias Radio με τον Τομ Άβρο.';
+const AIRED = 'Radio Example με τον Τομ Πέλαγο.';
 
 const policy = (text: string, speaker: { id: string; name: string }, extra: Record<string, unknown> = {}) =>
   hostNameVerdict(text, { personas: PERSONAS, speaker, onAir: [speaker.id], kind: 'station-id', ...extra });
 
 // ── (b) the policy ───────────────────────────────────────────────────────────
 
-test('the ident that aired is rejected: Esteban "with Tom Avro", in Greek', () => {
-  const v = policy(AIRED, ESTEBAN);
+test('the ident that aired is rejected: Lambros "with Tom Pelagos", in Greek', () => {
+  const v = policy(AIRED, LAMBROS);
   assert.equal(v.action, 'drop');
-  assert.deepEqual((v as any).named.map((n: any) => [n.personaId, n.said]), [['p_tom', 'Τομ Άβρο']]);
-  assert.equal(policy(AIRED, ESTEBAN, { retry: true }).action, 'regenerate', 'a writer gets its one retry');
+  assert.deepEqual((v as any).named.map((n: any) => [n.personaId, n.said]), [['p_tom', 'Τομ Πέλαγο']]);
+  assert.equal(policy(AIRED, LAMBROS, { retry: true }).action, 'regenerate', 'a writer gets its one retry');
   // Inflected and other scripts are the same name.
-  assert.equal(policy('Απόψε η εκπομπή του Τομ Άβρου συνεχίζεται.', ESTEBAN).action, 'drop');
-  assert.equal(policy('Это Southern Star, с вами Том Авро.', ESTEBAN).action, 'drop');
-  assert.equal(policy('Southern Star Plakias Radio with Tom Avro.', ESTEBAN).action, 'drop');
-  assert.equal(policy('Καλησπέρα από τον Τικάνη, στον Πλακιά.', MANOLO).action, 'drop', 'an inflected surname');
-  assert.equal(policy('Με τον Εστεμπάν Τικάνη απόψε.', MANOLO).action, 'drop', 'an inflected whole name');
+  assert.equal(policy('Απόψε η εκπομπή του Τομ Πέλαγου συνεχίζεται.', LAMBROS).action, 'drop');
+  assert.equal(policy('Это Radio Example, с вами Том Пелагос.', LAMBROS).action, 'drop');
+  assert.equal(policy('Radio Example with Tom Pelagos.', LAMBROS).action, 'drop');
+  assert.equal(policy('Καλησπέρα από τον Καρίδη, στο λιμάνι.', DARIO).action, 'drop', 'an inflected surname');
+  assert.equal(policy('Με τον Λάμπρο Καρίδη απόψε.', DARIO).action, 'drop', 'an inflected whole name');
   assert.equal(policy('Εδώ ο Ούμπερμενς, η νύχτα μας ανήκει.', NOVA).action, 'drop', 'Greek digraphs (ου, μπ)');
-  assert.equal(nameKey('Άβρο'), nameKey('Avro'));
-  assert.equal(nameKey('Εστεμπάν'), nameKey('Esteban'));
+  assert.equal(nameKey('Πέλαγος'), nameKey('Pelagos'));
+  assert.equal(nameKey('Λάμπρος'), nameKey('Lambros'));
 });
 
 test('the speaker naming himself, in Greek or in Latin, airs', () => {
   for (const line of [
-    'Southern Star Plakias Radio με τον Εστεμπάν Τικάνη.',
-    'Είμαι ο Εστεμπάν Τικάνις, και συνεχίζουμε.',
-    'Southern Star Plakias Radio with Esteban Tikanis.',
-    'Ο Τικάνις εδώ, στον Πλακιά.',
-  ]) assert.equal(policy(line, ESTEBAN).action, 'keep', line);
+    'Radio Example με τον Λάμπρο Καρίδη.',
+    'Είμαι ο Λάμπρος Καρίδης, και συνεχίζουμε.',
+    'Radio Example with Lambros Karidis.',
+    'Ο Καρίδης εδώ, στο λιμάνι.',
+  ]) assert.equal(policy(line, LAMBROS).action, 'keep', line);
   // By id, whatever the name the caller holds; and a surname he shares with
   // another persona is his own.
-  assert.equal(hostNameVerdict('Εστεμπάν Τικάνις εδώ.', { personas: PERSONAS, speaker: { id: ESTEBAN.id, name: 'Esteban' } }).action, 'keep');
-  const MARIA = { id: 'p_maria', name: 'Maria Tikanis' };
-  assert.equal(hostNameVerdict('Ο Τικάνις εδώ, στον Πλακιά.', { personas: [...PERSONAS, MARIA], speaker: ESTEBAN, onAir: [ESTEBAN.id] }).action, 'keep');
+  assert.equal(hostNameVerdict('Λάμπρος Καρίδης εδώ.', { personas: PERSONAS, speaker: { id: LAMBROS.id, name: 'Lambros' } }).action, 'keep');
+  const MARIA = { id: 'p_maria', name: 'Maria Karidis' };
+  assert.equal(hostNameVerdict('Ο Καρίδης εδώ, στο λιμάνι.', { personas: [...PERSONAS, MARIA], speaker: LAMBROS, onAir: [LAMBROS.id] }).action, 'keep');
 });
 
 test('an English persona introducing another persona as the voice is rejected', () => {
-  assert.equal(policy('This is Nova Radio with Tom Avro, stay close.', NOVA).action, 'drop');
-  assert.equal(policy("I'm Esteban Tikanis and this is the late shift.", NOVA).action, 'drop');
+  assert.equal(policy('This is Nova Radio with Tom Pelagos, stay close.', NOVA).action, 'drop');
+  assert.equal(policy("I'm Lambros Karidis and this is the late shift.", NOVA).action, 'drop');
   assert.equal(policy('You are listening to The Dead Professor on the night shift.', NOVA).action, 'drop');
   assert.equal(policy('Main Computer MK-69 here, keeping you company.', NOVA).action, 'drop');
   assert.equal(policy('Hier ist Übermensch, die Nacht gehört uns.', NOVA).action, 'drop');
-  assert.equal(policy('Avro here, with the late records.', NOVA).action, 'drop', 'a two-token name by its surname');
+  assert.equal(policy('Pelagos here, with the late records.', NOVA).action, 'drop', 'a two-token name by its surname');
 });
 
 test('the show handoff, the roster and the exchange cast may name the other host', () => {
   for (const kind of ['handoff', 'generateSignoff', 'generateHandoffGreeting']) {
-    assert.equal(policy('Ευχαριστώ, Τομ Άβρο, για την εκπομπή σου.', ESTEBAN, { kind }).action, 'keep', kind);
+    assert.equal(policy('Ευχαριστώ, Τομ Πέλαγο, για την εκπομπή σου.', LAMBROS, { kind }).action, 'keep', kind);
   }
-  assert.equal(policy('Μαζί μου απόψε ο Τομ Άβρο.', ESTEBAN, { onAir: [ESTEBAN.id, TOM.id] }).action, 'keep', 'an on-air guest');
+  assert.equal(policy('Μαζί μου απόψε ο Τομ Πέλαγο.', LAMBROS, { onAir: [LAMBROS.id, TOM.id] }).action, 'keep', 'an on-air guest');
 });
 
-test('a name supplied for the line is that name: an artist "Avro" airs, "Tom Avro" still does not', () => {
-  const names = ['Avro', 'Lancaster Nights'];
-  assert.equal(policy('Και τώρα οι Avro με το Lancaster Nights.', ESTEBAN, { names }).action, 'keep');
-  assert.equal(policy('Και τώρα οι Άβρο, ζεστά και αργά.', ESTEBAN, { names }).action, 'keep', 'transliterated too');
-  assert.equal(policy(AIRED, ESTEBAN, { names }).action, 'drop', 'only the words a supplied name holds are exempt');
+test('a name supplied for the line is that name: an artist "Pelagos" airs, "Tom Pelagos" still does not', () => {
+  const names = ['Pelagos', 'Lancaster Nights'];
+  assert.equal(policy('Και τώρα οι Pelagos με το Lancaster Nights.', LAMBROS, { names }).action, 'keep');
+  assert.equal(policy('Και τώρα οι Πέλαγο, ζεστά και αργά.', LAMBROS, { names }).action, 'keep', 'transliterated too');
+  assert.equal(policy(AIRED, LAMBROS, { names }).action, 'drop', 'only the words a supplied name holds are exempt');
 });
 
 test('scripts the tables cannot transliterate fail open', () => {
-  assert.equal(policy('南方之星电台，和汤姆·阿夫罗一起。', ESTEBAN).action, 'keep');
-  assert.equal(policy('راديو النجم الجنوبي مع توم أفرو', ESTEBAN).action, 'keep');
-  assert.equal(policy('サザンスターラジオ、トム・アブロと一緒に。', ESTEBAN).action, 'keep');
+  assert.equal(policy('示例电台，和汤姆·佩拉戈斯一起。', LAMBROS).action, 'keep');
+  assert.equal(policy('راديو المثال مع توم بيلاغوس', LAMBROS).action, 'keep');
+  assert.equal(policy('エグザンプルラジオ、トム・ペラゴスと一緒に。', LAMBROS).action, 'keep');
   assert.equal(nameKey('東京'), null);
 });
 
 test('no false positive on ordinary Greek and English lines', () => {
   const greek = [
-    'Αύριο θα έχει ήλιο, η αύρα του Νότου φτάνει ως τον Πλακιά.',
-    'Μετά τις οχτώ, ο Πλακιάς ζεσταίνεται σιγά-σιγά με ένα νυχτερινό ποτό στα χέρια.',
-    'Στον Πλακιά, ο Νεκρός Καθηγητής του τζαζ βάζει το επόμενο κομμάτι.',
+    'Αύριο θα έχει ήλιο, η αύρα του Νότου φτάνει ως το λιμάνι.',
+    'Μετά τις οχτώ, το λιμάνι ζεσταίνεται σιγά-σιγά με ένα νυχτερινό ποτό στα χέρια.',
+    'Στο λιμάνι, ο Νεκρός Καθηγητής του τζαζ βάζει το επόμενο κομμάτι.',
     'Τον Τόμο αυτόν τον διαβάσαμε όλοι, και τώρα μουσική.',
     'Το τρίτο μέρος της νύχτας, με ένα τραγούδι για τον Μάνο.',
-    'Είμαστε εδώ, στην καρδιά της νύχτας, με το Southern Star Plakias Radio.',
+    'Είμαστε εδώ, στην καρδιά της νύχτας, με το Radio Example.',
   ];
   const english = [
     'The professor of jazz is back, and the computer hums along in the main room.',
@@ -135,8 +135,8 @@ test('no false positive on ordinary Greek and English lines', () => {
     'Next, Professor Longhair on the piano.',
     'Computer love, the way Kraftwerk meant it.',
   ];
-  greek.push('Ένα αβρό τραγούδι για το βράδυ.');
-  for (const line of greek) assert.equal(policy(line, ESTEBAN).action, 'keep', line);
+  greek.push('Ένα γαλάζιο πέλαγος για το βράδυ.');
+  for (const line of greek) assert.equal(policy(line, LAMBROS).action, 'keep', line);
   for (const line of english) assert.equal(policy(line, NOVA).action, 'keep', line);
   assert.deepEqual(wrongHostNames('', { personas: PERSONAS, speaker: NOVA }), []);
 });
@@ -157,10 +157,10 @@ function show(personaId: string, guests: string[] = []) {
 }
 
 await settings.update({
-  personas: PERSONAS, activePersonaId: MANOLO.id,
-  shows: [show(ESTEBAN.id)],
+  personas: PERSONAS, activePersonaId: DARIO.id,
+  shows: [show(LAMBROS.id)],
   schedule: weekFor(SHOW), scheduleOverride: null,
-  station: 'Southern Star Plakias Radio',
+  station: 'Radio Example',
   tts: { enabled: true },
   llm: { provider: 'openai-compatible', model: 'fixture-model', baseUrl: 'http://127.0.0.1:9/v1', pickerAgent: false, fallback: { enabled: false } },
 } as never);
@@ -186,44 +186,44 @@ after(async () => {
   await removeTempDir(root);
 });
 
-test('announce drops the aired ident before TTS, reports it as a stand-in drop, and logs the words once', async () => {
-  const out = await queue.announce(AIRED, 'station-id', { persona: ESTEBAN as never });
+test('announce drops the aired ident before TTS, under its own reason, and logs the words once', async () => {
+  const out = await queue.announce(AIRED, 'station-id', { persona: LAMBROS as never });
   assert.equal(out.accepted, false);
-  assert.equal(out.reason, 'stand-in', 'callers stand down exactly as for a stand-in');
+  assert.equal(out.reason, 'wrong-host', 'its own reason, not a stand-in');
   assert.deepEqual(spoken, []);
   assert.equal(dropLogged().length, 1);
-  assert.match(dropLogged()[0].message, /"Τομ Άβρο"/);
-  await queue.announceAtNextTrack(AIRED, 'station-id', { persona: ESTEBAN as never });
+  assert.match(dropLogged()[0].message, /"Τομ Πέλαγο"/);
+  await queue.announceAtNextTrack(AIRED, 'station-id', { persona: LAMBROS as never });
   assert.deepEqual(spoken, [], 'the deferred path too');
 });
 
 test('a clean line airs byte-identical, and a track artist sharing a name airs with it', async () => {
-  const own = 'Southern Star Plakias Radio με τον Εστεμπάν Τικάνη.';
-  assert.equal((await queue.announce(own, 'station-id', { persona: ESTEBAN as never })).accepted, true);
-  queue.current = { track: { id: 'a', title: 'Lancaster Nights', artist: 'Avro' } } as never;
-  const artist = 'Ακούμε τους Άβρο, με το Lancaster Nights.';
-  assert.equal((await queue.announce(artist, 'link', { persona: ESTEBAN as never })).accepted, true);
+  const own = 'Radio Example με τον Λάμπρο Καρίδη.';
+  assert.equal((await queue.announce(own, 'station-id', { persona: LAMBROS as never })).accepted, true);
+  queue.current = { track: { id: 'a', title: 'Lancaster Nights', artist: 'Pelagos' } } as never;
+  const artist = 'Ακούμε τους Πέλαγο, με το Lancaster Nights.';
+  assert.equal((await queue.announce(artist, 'link', { persona: LAMBROS as never })).accepted, true);
   assert.deepEqual(spoken, [own, artist]);
   assert.equal(dropLogged().length, 0);
 });
 
 test('operator text is never judged', async () => {
-  const out = await queue.announce('Με τον Τομ Άβρο, απόψε στις δέκα.', 'dj-say', { persona: ESTEBAN as never, meta: { verbatim: true } as never });
+  const out = await queue.announce('Με τον Τομ Πέλαγο, απόψε στις δέκα.', 'dj-say', { persona: LAMBROS as never, meta: { verbatim: true } as never });
   assert.equal(out.accepted, true);
   assert.equal(dropLogged().length, 0);
 });
 
 test('an exchange may name its own voices, and a rostered guest may be named', async () => {
   await queue.announceExchange([
-    { persona: NOVA as never, text: 'Thanks, Tom Avro, great pick.' },
+    { persona: NOVA as never, text: 'Thanks, Tom Pelagos, great pick.' },
     { persona: TOM as never, text: 'Cheers, Nova, here is another.' },
   ], 'banter', { castNames: [NOVA.name, TOM.name] });
-  assert.deepEqual(spoken, ['Thanks, Tom Avro, great pick.', 'Cheers, Nova, here is another.']);
-  await settings.update({ shows: [show(ESTEBAN.id, [TOM.id])] } as never);
+  assert.deepEqual(spoken, ['Thanks, Tom Pelagos, great pick.', 'Cheers, Nova, here is another.']);
+  await settings.update({ shows: [show(LAMBROS.id, [TOM.id])] } as never);
   try {
-    assert.equal((await queue.announce('Μαζί μου απόψε ο Τομ Άβρο.', 'station-id', { persona: ESTEBAN as never })).accepted, true);
+    assert.equal((await queue.announce('Μαζί μου απόψε ο Τομ Πέλαγο.', 'station-id', { persona: LAMBROS as never })).accepted, true);
   } finally {
-    await settings.update({ shows: [show(ESTEBAN.id)] } as never);
+    await settings.update({ shows: [show(LAMBROS.id)] } as never);
   }
   assert.equal(dropLogged().length, 0);
 });
@@ -234,27 +234,27 @@ test('the session\'s host counts as on the air while it leads the grid (a look-a
   const was = live.persona;
   live.persona = { id: TOM.id, name: TOM.name };
   try {
-    assert.equal((await queue.announce('Στη συνέχεια ο Τομ Άβρο.', 'station-id', { persona: ESTEBAN as never })).accepted, true);
+    assert.equal((await queue.announce('Στη συνέχεια ο Τομ Πέλαγο.', 'station-id', { persona: LAMBROS as never })).accepted, true);
   } finally {
     live.persona = was;
   }
 });
 
 test('push() queues the track without the intro and says so; the pick link trim drops it too', async () => {
-  let dropped = 0;
+  const dropped: string[] = [];
   await queue.push({
     track: { id: 'pushed', title: 'Θάλασσα', artist: 'Some Band' } as never,
-    introScript: 'Το Θάλασσα από τους Some Band, εδώ με τον Τομ Άβρο.',
-    introPersona: ESTEBAN as never,
-    onStandInDropped: () => { dropped++; },
+    introScript: 'Το Θάλασσα από τους Some Band, εδώ με τον Τομ Πέλαγο.',
+    introPersona: LAMBROS as never,
+    onIntroDropped: (reason) => { dropped.push(reason); },
   });
   const item = queue.upcoming.find(i => i.track.id === 'pushed')!;
   assert.ok(item, 'the track is still queued: music never stops for this');
   assert.equal(item.introScript, null);
-  assert.equal(dropped, 1);
+  assert.deepEqual(dropped, ['wrong-host']);
   const song = { id: 'l', title: 'Porcelain', artist: 'Moby' };
-  assert.equal(trimLinkToIntro('Το Porcelain του Moby, με τον Τομ Άβρο.', song, ESTEBAN as never, queue as never), null);
-  assert.equal(trimLinkToIntro('Το Porcelain του Moby, ζεστό και αργό.', song, ESTEBAN as never, queue as never), 'Το Porcelain του Moby, ζεστό και αργό.');
+  assert.equal(trimLinkToIntro('Το Porcelain του Moby, με τον Τομ Πέλαγο.', song, LAMBROS as never, queue as never), null);
+  assert.equal(trimLinkToIntro('Το Porcelain του Moby, ζεστό και αργό.', song, LAMBROS as never, queue as never), 'Το Porcelain του Moby, ζεστό και αργό.');
 });
 
 // ── (b) the writer's one retry ───────────────────────────────────────────────
@@ -271,21 +271,34 @@ globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
 }) as typeof fetch;
 
 test('an ident naming an off-air presenter is regenerated once, and the clean retry comes back', async () => {
-  replies = [AIRED, 'Southern Star Plakias Radio, με τον Εστεμπάν.'];
+  replies = [AIRED, 'Radio Example, με τον Λάμπρο.'];
   prompts = [];
-  const line = await generateStationId({ persona: ESTEBAN, context: {} });
-  assert.equal(line, 'Southern Star Plakias Radio, με τον Εστεμπάν.');
+  const line = await generateStationId({ persona: LAMBROS, context: {} });
+  assert.equal(line, 'Radio Example, με τον Λάμπρο.');
   assert.equal(prompts.length, 2);
   assert.match(prompts[1], /PRESENTER: a draft of this line named/);
 });
 
 test('a retry that names one again is not retried, and the gate drops it unrecorded', async () => {
-  replies = [AIRED, 'Southern Star Plakias Radio, ο Τομ Άβρο εδώ.'];
+  replies = [AIRED, 'Radio Example, ο Τομ Πέλαγο εδώ.'];
   prompts = [];
-  const line = await generateStationId({ persona: ESTEBAN, context: {} });
+  const line = await generateStationId({ persona: LAMBROS, context: {} });
   assert.equal(prompts.length, 2, 'at most one retry: the default model is a slow homelab server');
-  const out = await queue.announce(line, 'station-id', { persona: ESTEBAN as never });
+  const out = await queue.announce(line, 'station-id', { persona: LAMBROS as never });
   assert.equal(out.accepted, false);
+  assert.deepEqual(spoken, []);
+});
+
+test('what the writer was handed never exempts a presenter: the recap that carried the previous host', async () => {
+  // The aired case: the ident prompt's recap held the previous host's greeting,
+  // so its words are among the names the writer was handed for the line.
+  replies = [AIRED, AIRED];
+  prompts = [];
+  const line = await generateStationId({ persona: LAMBROS, context: {}, recap: 'Το σκυλάκι αυτό του Τομ Πέλαγο μας άφησε ωραία μουσική.' });
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[0], /Τομ Πέλαγο μας άφησε/, 'the recap reached the writer');
+  const out = await queue.announce(line, 'station-id', { persona: LAMBROS as never });
+  assert.equal(out.reason, 'wrong-host');
   assert.deepEqual(spoken, []);
 });
 
@@ -307,10 +320,10 @@ function context(at = new Date()) {
   } as any;
 }
 
-const GREETING = 'Το σκυλάκι αυτό του Τομ Άβρο μας άφησε ωραία μουσική.';
-const MANOLO_IDENT = 'Southern Star Plakias Radio με τον Μανόλο.';
+const GREETING = 'Το σκυλάκι αυτό του Τομ Πέλαγο μας άφησε ωραία μουσική.';
+const DARIO_IDENT = 'Radio Example με τον Ντάριο.';
 const UNATTRIBUTED = 'Ένα τραγούδι για τη Θάλασσα, απόψε.';
-const ESTEBAN_IDENT = 'Southern Star Plakias Radio με τον Εστεμπάν, βράδυ Παρασκευής.';
+const LAMBROS_IDENT = 'Radio Example με τον Λάμπρο, βράδυ Παρασκευής.';
 
 function recapAndWindow() {
   const recap = queue.getDjRecap({ limit: 20, withinMinutes: 60, maxChars: 400 }) || '';
@@ -320,39 +333,39 @@ function recapAndWindow() {
 }
 
 test('after a mid-show host change the previous host\'s lines leave every prompt, and stay in the session', async () => {
-  await settings.update({ shows: [show(MANOLO.id)] } as never);
+  await settings.update({ shows: [show(DARIO.id)] } as never);
   session.start(context());
   // The agent window opens on the user's side; a pick ask is that turn.
   session.appendTurn({ role: 'event', kind: 'pick', text: 'Pick the next track.' });
-  session.appendTurn({ role: 'segment', kind: 'link', text: GREETING, meta: { personaId: MANOLO.id, personaName: MANOLO.name } });
-  session.appendTurn({ role: 'segment', kind: 'station-id', text: MANOLO_IDENT, meta: { personaId: MANOLO.id, personaName: MANOLO.name } });
+  session.appendTurn({ role: 'segment', kind: 'link', text: GREETING, meta: { personaId: DARIO.id, personaName: DARIO.name } });
+  session.appendTurn({ role: 'segment', kind: 'station-id', text: DARIO_IDENT, meta: { personaId: DARIO.id, personaName: DARIO.name } });
   session.appendTurn({ role: 'segment', kind: 'link', text: UNATTRIBUTED });
-  await settings.update({ shows: [show(ESTEBAN.id)] } as never);
-  assert.equal(session.getSession()?.persona?.id, ESTEBAN.id, 'the session refreshed its host');
-  session.appendTurn({ role: 'segment', kind: 'station-id', text: ESTEBAN_IDENT, meta: { personaId: ESTEBAN.id, personaName: ESTEBAN.name } });
+  await settings.update({ shows: [show(LAMBROS.id)] } as never);
+  assert.equal(session.getSession()?.persona?.id, LAMBROS.id, 'the session refreshed its host');
+  session.appendTurn({ role: 'segment', kind: 'station-id', text: LAMBROS_IDENT, meta: { personaId: LAMBROS.id, personaName: LAMBROS.name } });
 
   const { recap, window, openers } = recapAndWindow();
-  assert.ok(recap.includes(ESTEBAN_IDENT.slice(0, 30)), 'the new host\'s own line stays');
-  assert.ok(window.includes(ESTEBAN_IDENT));
+  assert.ok(recap.includes(LAMBROS_IDENT.slice(0, 30)), 'the new host\'s own line stays');
+  assert.ok(window.includes(LAMBROS_IDENT));
   for (const text of [recap, window, openers]) {
-    assert.ok(!text.includes('Άβρο'), 'the previous host\'s greeting is gone');
-    assert.ok(!text.includes('Μανόλο'), 'every line he is credited with');
+    assert.ok(!text.includes('Πέλαγο'), 'the previous host\'s greeting is gone');
+    assert.ok(!text.includes('Ντάριο'), 'every line he is credited with');
   }
   assert.ok(recap.includes('Θάλασσα'), 'an unattributed line stays: nothing says whose it was');
   const messages = session.getSession()!.messages.map(m => m.text);
-  assert.ok(messages.includes(GREETING) && messages.includes(MANOLO_IDENT), 'the turns stay in the session (booth, GET /session)');
+  assert.ok(messages.includes(GREETING) && messages.includes(DARIO_IDENT), 'the turns stay in the session (booth, GET /session)');
 });
 
 test('with no host change the session\'s memory is unchanged', async () => {
-  await settings.update({ shows: [show(MANOLO.id)] } as never);
+  await settings.update({ shows: [show(DARIO.id)] } as never);
   session.start(context());
   // The agent window opens on the user's side; a pick ask is that turn.
   session.appendTurn({ role: 'event', kind: 'pick', text: 'Pick the next track.' });
-  session.appendTurn({ role: 'segment', kind: 'link', text: GREETING, meta: { personaId: MANOLO.id, personaName: MANOLO.name } });
-  session.appendTurn({ role: 'segment', kind: 'station-id', text: MANOLO_IDENT });
+  session.appendTurn({ role: 'segment', kind: 'link', text: GREETING, meta: { personaId: DARIO.id, personaName: DARIO.name } });
+  session.appendTurn({ role: 'segment', kind: 'station-id', text: DARIO_IDENT });
   const { recap, window } = recapAndWindow();
-  assert.ok(recap.includes('Άβρο') && recap.includes('Μανόλο'));
-  assert.ok(window.includes(GREETING) && window.includes(MANOLO_IDENT));
+  assert.ok(recap.includes('Πέλαγο') && recap.includes('Ντάριο'));
+  assert.ok(window.includes(GREETING) && window.includes(DARIO_IDENT));
 });
 
 test('A -> B -> A keeps A\'s first lines and withholds B\'s; a legacy change turn counts too', () => {
@@ -387,14 +400,14 @@ const EVENING = 's_evening';
 
 async function nodGrid() {
   const week: Record<number, string[]> = {};
-  // Every day: the drive show until 12:00, Tom 12:00–18:00, Manolo after.
+  // Every day: the drive show until 12:00, Tom 12:00–18:00, Dario after.
   for (let day = 0; day < 7; day++) week[day] = Array.from({ length: 24 }, (_, h) => (h < 12 ? SHOW : h < 18 ? NOON : EVENING));
   await settings.update({
     timezone: 'Europe/Athens',
     shows: [
-      show(ESTEBAN.id),
+      show(LAMBROS.id),
       { id: NOON, name: 'Noon Tide', topic: 'midday music', personaId: TOM.id, energies: ['medium'], guestPersonaIds: [] },
-      { id: EVENING, name: 'Evening Swell', topic: 'evening music', personaId: MANOLO.id, energies: ['medium'], guestPersonaIds: [] },
+      { id: EVENING, name: 'Evening Swell', topic: 'evening music', personaId: DARIO.id, energies: ['medium'], guestPersonaIds: [] },
     ],
     schedule: week,
     djBehaviour: { previewNextShow: true },
@@ -412,7 +425,7 @@ async function atStationTime(iso: string, speaker: { id: string; name: string },
   } finally {
     if (live) live.persona = was as never;
     mock.timers.reset();
-    await settings.update({ timezone: '', shows: [show(ESTEBAN.id)], schedule: weekFor(SHOW) } as never);
+    await settings.update({ timezone: '', shows: [show(LAMBROS.id)], schedule: weekFor(SHOW) } as never);
   }
 }
 
@@ -454,21 +467,21 @@ async function offeredNodCase(iso: string, showAtIso: string, speaker: { id: str
 }
 
 test('a link written from the look-ahead nod naming the next host airs: 11:38:23, 22 minutes before the 12:00 show', async () => {
-  await offeredNodCase('2026-11-28T09:38:23.000Z', '2026-11-28T09:47:30.000Z', ESTEBAN, TOM,
-    'Το Porcelain του Moby, και σε λίγο έρχεται ο Τομ Άβρο με το Noon Tide.');
+  await offeredNodCase('2026-11-28T09:38:23.000Z', '2026-11-28T09:47:30.000Z', LAMBROS, TOM,
+    'Το Porcelain του Moby, και σε λίγο έρχεται ο Τομ Πέλαγο με το Noon Tide.');
 });
 
 test('the 12:00 host naming the 18:00 host from his link\'s nod airs: 17:34:33, 26 minutes out', async () => {
-  await offeredNodCase('2026-11-28T15:34:33.000Z', '2026-11-28T15:46:10.000Z', TOM, MANOLO,
-    'Το Porcelain του Moby. Μετά, ο Μανόλο σας κρατά συντροφιά στο Evening Swell.');
+  await offeredNodCase('2026-11-28T15:34:33.000Z', '2026-11-28T15:46:10.000Z', TOM, DARIO,
+    'Το Porcelain του Moby. Μετά, ο Ντάριο σας κρατά συντροφιά στο Evening Swell.');
 });
 
 test('the operator\'s preview switch is the same source: off, the next host is judged even inside the window', async () => {
-  await atStationTime('2026-11-28T09:50:00.000Z', ESTEBAN, async () => {
-    const line = 'Το Porcelain του Moby, και σε λίγο ο Τομ Άβρο.';
-    assert.equal(trimLinkToIntro(line, SONG, ESTEBAN as never, queue as never), line, 'live nod inside the final quarter hour');
+  await atStationTime('2026-11-28T09:50:00.000Z', LAMBROS, async () => {
+    const line = 'Το Porcelain του Moby, και σε λίγο ο Τομ Πέλαγο.';
+    assert.equal(trimLinkToIntro(line, SONG, LAMBROS as never, queue as never), line, 'live nod inside the final quarter hour');
     await settings.update({ djBehaviour: { previewNextShow: false } } as never);
     assert.equal(previewedShowHandover(), null);
-    assert.equal(trimLinkToIntro(line, SONG, ESTEBAN as never, queue as never), null);
+    assert.equal(trimLinkToIntro(line, SONG, LAMBROS as never, queue as never), null);
   });
 });

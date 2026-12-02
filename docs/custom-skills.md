@@ -309,6 +309,19 @@ break made the DJ comically weather-heavy ([#471](https://github.com/perminder-k
 Weather now reaches air through the dedicated **weather** skill, which is
 cooldown- and change-gated, rather than as filler everywhere.
 
+**The full date is kept for the hourly time check.** Every other spoken line,
+segments included, is handed the weekday but not the day of the month or the
+month, so the DJ stops reading the date out in every break. The built-in
+`curiosity` ("on this day") and `album-anniversary` skills are about the date
+and still get it. A skill of your own that needs it (a holidays or
+anniversaries segment) asks with a frontmatter line:
+
+```yaml
+fullDate: true
+```
+
+`fullDate: false` takes it away from a built-in.
+
 Tick `weather` back on for a skill where it's genuinely topical — e.g. a
 commute-conditions segment:
 
@@ -325,19 +338,6 @@ the hour. One sentence; skip it if nothing's notable.
 
 You can also set this from the admin UI: **/admin/skills → Edit** shows a
 tick-box per field. An empty selection resets the skill to the default profile.
-
-**The full date is kept for the hourly time check.** Every other spoken line,
-segments included, is handed the weekday but not the day of the month or the
-month, so the DJ stops reading the date out in every break. The built-in
-`curiosity` ("on this day") and `album-anniversary` skills are about the date
-and still get it. A skill of your own that needs it (a holidays or
-anniversaries segment) asks with a frontmatter line:
-
-```yaml
-fullDate: true
-```
-
-`fullDate: false` takes it away from a built-in.
 
 ### `cron:` — fire on a fixed schedule
 

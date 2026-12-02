@@ -35,7 +35,7 @@ await settings.load();
 const moment = () => ({
   at: '2026-11-26T19:31:00.000Z',
   date: { iso: '2026-11-26', dayOfWeek: 4, dayLabel: 'Thursday', dayOfMonth: 26, monthLabel: 'November', season: 'autumn' },
-  clock: { hhmm: '20:31', display: '20:31', isDark: true, isWeekend: false, isLateNight: false, isCommute: false },
+  clock: { hhmm: '20:31', display: '20:31', spokenDaypart: 'in the evening', isDark: true, isWeekend: false, isLateNight: false, isCommute: false },
   time: { period: 'evening', vibe: 'wind down' },
 });
 const DATE_FIELDS = ['date', 'clock', 'time'];
@@ -67,7 +67,7 @@ test('every prompt but the full-date ones names the weekday alone, in English an
 });
 
 test('an English, unset or unknown language keeps the context lines byte-identical', () => {
-  const expected = [ENGLISH_DAY, 'Local time: 20:31 · after dark', 'Period: evening (wind down)'];
+  const expected = [ENGLISH_DAY, 'Local time: 20:31 · after dark', 'Time of day: in the evening (wind down)'];
   for (const language of ['English', 'en-GB', '', 'Klingon']) {
     assert.deepEqual(buildContextLines(moment(), { contextFields: DATE_FIELDS, speaker: persona(language), date: FULL }), expected, language);
     assert.deepEqual(buildContextLines(moment(), { contextFields: DATE_FIELDS, speaker: persona(language) }), [ENGLISH_WEEKDAY, ...expected.slice(1)], language);
@@ -110,7 +110,7 @@ test('a skill whose context lacks the clock and the period still gets a coarse d
   assert.deepEqual(buildContextLines(small, { contextFields: ['show'], speaker: null }), ['Part of day: night · after dark']);
   // The time or the period already says it: nothing added.
   assert.deepEqual(buildContextLines(moment(), { contextFields: ['clock'], speaker: null }), ['Local time: 20:31 · after dark']);
-  assert.deepEqual(buildContextLines(moment(), { contextFields: ['time'], speaker: null }), ['Period: evening (wind down)']);
+  assert.deepEqual(buildContextLines(moment(), { contextFields: ['time'], speaker: null }), ['Time of day: in the evening (wind down)']);
 });
 
 test('a link carries the localized weekday and the daypart as facts, English links only the daypart', () => {

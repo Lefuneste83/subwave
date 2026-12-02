@@ -30,7 +30,8 @@ const session = await import('../src/broadcast/session.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { decoratePrompt } = await import('../src/llm/internal/prompts/context.js');
 const { generateStationId, generateHourlyTime, STATION_ID_OPENERS_NOTE } = await import('../src/llm/internal/prompts/scripts.js');
-const { VERBATIM_META } = await import('../src/broadcast/prompt-memory.js');
+const { setKindOpenersSource, kindOpenersFor, openerFrame, recentKindFrames } = await import('../src/broadcast/kind-openers.js');
+const { VERBATIM_META, HOURLY_CHECK_STRIPPED } = await import('../src/broadcast/prompt-memory.js');
 
 const template = settings.get().personas[0];
 const HOST = { ...template, id: 'p_host', name: 'Iris Vale', language: 'Greek' };
@@ -109,11 +110,30 @@ test('operator idents are withheld, clock sentences stripped, and a guest\'s ide
   assert.ok(queue.getRecentOpeners().some(o => o.startsWith(`${GUEST.name}:`)), 'the general list is unchanged (attribution kept)');
 });
 
+test('a leading delivery cue is not part of the frame, so a cued ident repeating a frame is caught', () => {
+  assert.equal(openerFrame('[warmly] Harbour Light Radio, still here.', 3), 'Harbour Light Radio,');
+  assert.equal(openerFrame('"[softly] [laughs] Όπου κι αν βρίσκεστε', 3), 'Όπου κι αν');
+  assert.equal(openerFrame('Harbour Light [short pause] Radio', 3), 'Harbour Light [short');
+  startSession();
+  ident('Harbour Light Radio, η νύχτα συνεχίζεται.');
+  ident('[warmly] Harbour Light Radio, ως το πρωί.');
+  assert.deepEqual(queue.getRecentKindOpeners('station-id'), ['Harbour Light Radio,']);
+});
+
+test('a withheld hourly check\'s stand-in line is not a frame', () => {
+  const t = new Date().toISOString();
+  assert.deepEqual(recentKindFrames([
+    { t, kind: 'hourly-check', message: HOURLY_CHECK_STRIPPED, standIn: true },
+    { t, kind: 'hourly-check', message: 'Μεσάνυχτα ακριβώς, καλή νύχτα.' },
+  ], 'hourly-check'), ['Μεσάνυχτα ακριβώς, καλή']);
+});
+
 test('the ident prompt names the recent frames in their own section, with the station-name note', async () => {
   startSession();
   IDENTS.forEach(text => ident(text));
   prompts = [];
-  await generateStationId({ persona: HOST, context: {}, recentOpeners: ['Καλησπέρα σε όλους'], recentKindOpeners: queue.getRecentKindOpeners('station-id') });
+  // The runner passes nothing new: the prompt reads the session's frames.
+  await generateStationId({ persona: HOST, context: {}, recentOpeners: ['Καλησπέρα σε όλους'] });
   const body = JSON.parse(prompts[0]);
   const user = body.messages.at(-1).content as string;
   assert.match(user, /Do not start your line with any of these openers \(vary the first words\): "Καλησπέρα σε όλους…"/, 'the general list stays');
@@ -123,10 +143,35 @@ test('the ident prompt names the recent frames in their own section, with the st
 
 test('the hourly time check gets the same section; no frames, no section, and other prompts are byte-identical', async () => {
   startSession();
+  session.appendTurn({ role: 'segment', kind: 'hourly-check', text: 'Μεσάνυχτα ακριβώς, καλή συνέχεια.', meta: own as never });
   prompts = [];
-  await generateHourlyTime({ persona: HOST, context: {}, recentKindOpeners: ['Μεσάνυχτα ακριβώς'] });
-  assert.match(JSON.parse(prompts[0]).messages.at(-1).content, /Recent time checks opened like this — start differently and don't reuse their frame: "Μεσάνυχτα ακριβώς…"$/m);
+  await generateHourlyTime({ persona: HOST, context: {} });
+  assert.match(JSON.parse(prompts[0]).messages.at(-1).content, /Recent time checks opened like this — start differently and don't reuse their frame: "Μεσάνυχτα ακριβώς, καλή…"$/m);
+  // The ident prompt reads only its own kind: the time check is not a frame there.
+  prompts = [];
+  await generateStationId({ persona: HOST, context: {} });
+  assert.equal(JSON.parse(prompts[0]).messages.at(-1).content.includes('Recent station IDs'), false);
   const plain = decoratePrompt('Task.', { kind: 'no-angle', recap: null, recentOpeners: ['A b c'] });
-  assert.equal(decoratePrompt('Task.', { kind: 'no-angle', recap: null, recentOpeners: ['A b c'], kindOpeners: { label: 'station IDs', openers: [] } }), plain);
+  assert.equal(decoratePrompt('Task.', { kind: 'no-angle', recap: null, recentOpeners: ['A b c'], kindOpeners: { of: 'station-id', label: 'station IDs', openers: [] } }), plain);
   assert.equal(plain.includes('Recent '), false);
+});
+
+test('a writer with no queue behind it gets no frames, and the prompt is unchanged', async () => {
+  startSession();
+  IDENTS.forEach(text => ident(text));
+  const withFrames = decoratePrompt('Task.', { kind: 'no-angle', kindOpeners: { of: 'station-id', label: 'station IDs' } });
+  assert.match(withFrames, /Recent station IDs opened like this/);
+  setKindOpenersSource(null);
+  try {
+    assert.equal(decoratePrompt('Task.', { kind: 'no-angle', kindOpeners: { of: 'station-id', label: 'station IDs' } }), decoratePrompt('Task.', { kind: 'no-angle' }));
+    // The source's frames reach the prompt trimmed, non-empty and at most six.
+    setKindOpenersSource(() => [' a b c ', '', '  ', 'd', 'e', 'f', 'g', 'h', 'i']);
+    assert.deepEqual(kindOpenersFor('station-id'), ['a b c', 'd', 'e', 'f', 'g', 'h']);
+    assert.ok(decoratePrompt('Task.', { kind: 'no-angle', kindOpeners: { of: 'station-id', label: 'station IDs' } })
+      .endsWith('don\'t reuse their frame: "a b c…", "d…", "e…", "f…", "g…", "h…"'));
+    setKindOpenersSource(() => { throw new Error('unreadable'); });
+    assert.equal(decoratePrompt('Task.', { kind: 'no-angle', kindOpeners: { of: 'station-id', label: 'station IDs' } }), decoratePrompt('Task.', { kind: 'no-angle' }), 'an unreadable source fails open');
+  } finally {
+    setKindOpenersSource((kind) => queue.getRecentKindOpeners(kind));
+  }
 });

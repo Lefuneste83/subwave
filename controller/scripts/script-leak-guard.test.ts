@@ -33,7 +33,7 @@ const { trimLinkToIntro } = await import('../src/broadcast/dj-agent/enqueue.js')
 const { groundPickNote } = await import('../src/broadcast/dj-agent/pick-note.js');
 const { agenticDiscoverySelectionReason } = await import('../src/broadcast/dj-agent/leanings-review.js');
 const { shortlistClauseSelectionReason } = await import('../src/broadcast/dj-agent/shortlist-pick.js');
-const { generateStationId } = await import('../src/llm/internal/prompts/scripts.js');
+const { generateStationId, generateAdLib } = await import('../src/llm/internal/prompts/scripts.js');
 const { writeSilentWav } = await import('../src/audio/wav-silence.js');
 
 const lang = (primary: string, mix: string[] = []) => ({ languages: { primary, mix } });
@@ -227,6 +227,32 @@ test('a word gluing the speaker\'s script to Latin is mended, or judged when it 
   assert.deepEqual(scriptLeakVerdict('Moby, Kruder & Dorfmeister, 124 BPM in 8A.', { ...lang('English'), surface: 'speech' }), { action: 'keep' });
 });
 
+test('a Hebrew or Arabic particle glued to a Latin name is grammar: kept as written, never split or dropped', () => {
+  const hebrew = lang('Hebrew');
+  for (const text of ['השיר הזה עלה היום בSpotify ונשמע מעולה.', 'עכשיו שיר חדש לRadiohead, תהנו.', 'וכשRadiohead עולים לבמה, כולם שרים.']) {
+    assert.deepEqual(scriptLeakVerdict(text, { ...hebrew, surface: 'speech', retry: true }), { action: 'keep' }, text);
+    // With the name supplied it is still not split into "ל Radiohead".
+    assert.deepEqual(scriptLeakVerdict(text, { ...hebrew, names: ['Radiohead', 'Spotify'], surface: 'speech' }), { action: 'keep' }, text);
+  }
+  const arabic = lang('Arabic');
+  for (const text of ['نستمع الآن إلى أغنية جديدة لRadiohead الليلة.', 'سهرة مع موسيقى بالjazz الهادئة.', 'هذه الأغنية على بالـSpotify اليوم.']) {
+    assert.deepEqual(scriptLeakVerdict(text, { ...arabic, surface: 'speech', retry: true }), { action: 'keep' }, text);
+  }
+  // Only particles: a Hebrew word glued to Latin is still a mixed word.
+  assert.equal(scriptLeakVerdict('שלוםhello לכולם הערב.', { ...hebrew, surface: 'speech' }).action, 'drop');
+});
+
+test('a Russian case ending on a Latin name stays Cyrillic, and is no leak', () => {
+  const russian = lang('Russian');
+  for (const text of ['Это новый трек от Radioheadа, слушаем.', 'Мы слушаем Mobyом весь вечер.', 'Ставим трек Portisheadу на ночь.']) {
+    assert.deepEqual(scriptLeakVerdict(text, { ...russian, surface: 'speech', retry: true }), { action: 'keep' }, text);
+    assert.deepEqual(scriptLeakVerdict(text, { ...russian, names: ['Radiohead'], surface: 'speech' }), { action: 'keep' }, text);
+  }
+  // A look-alike inside the Latin word still folds; a long tail is no ending.
+  assert.equal(verdictText(scriptLeakVerdict('Это настоящий Pоp, слушаем.', { ...russian, surface: 'speech' })), 'Это настоящий Pop, слушаем.');
+  assert.equal(scriptLeakVerdict('Это Radioheadовский звук.', { ...russian, surface: 'speech' }).action, 'drop');
+});
+
 test('punctuation a stripped run leaves behind is made ASCII, unless the speaker writes it', () => {
   // Seen on air: a note left with fullwidth commas once its Han words were out.
   const note = scriptLeakVerdict('125bpm/8A 124bpm/10B，驱动driving night instrumental，unaired-ish fresh，新鲜.', { ...greekOpts, surface: 'note' });
@@ -291,10 +317,10 @@ after(async () => {
   await removeTempDir(root);
 });
 
-test('announce drops a leaking line before TTS, reports it as a stand-in drop, and logs the letters once', async () => {
+test('announce drops a leaking line before TTS, reports it as a script-leak drop, and logs the letters once', async () => {
   const out = await queue.announce('Συνεχίζουμε απόψε με τηνAA自身 του ένταση.', 'programme-feature', { persona: GREEK as never });
   assert.equal(out.accepted, false);
-  assert.equal(out.reason, 'stand-in', 'callers stand down exactly as for a stand-in');
+  assert.equal(out.reason, 'script-leak', 'its own reason, not a stand-in');
   assert.deepEqual(spoken, []);
   assert.equal(leakLogged().length, 1);
   assert.match(leakLogged()[0].message, /"自身"/);
@@ -339,17 +365,17 @@ test('operator text is never judged', async () => {
 });
 
 test('push() queues the track without a leaking intro and says so, so no caller records it as said', async () => {
-  let dropped = 0;
+  const dropped: string[] = [];
   await queue.push({
     track: { id: 'pushed', title: 'Θάλασσα', artist: 'Some Band' } as never,
     introScript: 'Το Θάλασσα από τους Some Band, 124 BPM驱动 ρυθμός.',
     introPersona: GREEK as never,
-    onStandInDropped: () => { dropped++; },
+    onIntroDropped: (reason) => { dropped.push(reason); },
   });
   const item = queue.upcoming.find(i => i.track.id === 'pushed')!;
   assert.ok(item, 'the track is still queued: music never stops for this');
   assert.equal(item.introScript, null);
-  assert.equal(dropped, 1);
+  assert.deepEqual(dropped, ['script-leak']);
   // A Japanese title supplied with the pushed track is its name, and stays.
   await queue.push({
     track: { id: 'named', title: '東京', artist: 'Some Band' } as never,
@@ -407,6 +433,56 @@ test('a clean English line costs one call and comes back unchanged', async () =>
   assert.equal(await generateStationId({ persona: ENGLISH, context: {} }), 'This is the night shift, stay with us.');
   assert.equal(requests, 1);
 });
+
+// ── the gate exempts what the writer was handed ───────────────────────────
+
+test('a styled line naming what its instruction named airs: the gate exempts the writer\'s own names', async () => {
+  // An operator's styled /dj/say: the instruction is in the writer's prompt.
+  replies = ['Ένα μεγάλο ευχαριστώ στο 東京 Records απόψε!'];
+  requests = 0;
+  const line = await generateAdLib({ instruction: 'Thank our sponsor 東京 Records', context: {} });
+  assert.equal(requests, 1, 'the writer judged it against its prompt and kept it');
+  const out = await queue.announce(line, 'dj-say', { persona: GREEK as never });
+  assert.equal(out.accepted, true);
+  assert.deepEqual(spoken, [line]);
+  assert.equal(leakLogged().length, 0);
+  // The same words from no writer are judged on the station's names alone.
+  const stray = await queue.announce('Ένα μεγάλο ευχαριστώ στο 大阪 Records απόψε!', 'dj-say', { persona: GREEK as never });
+  assert.equal(stray.reason, 'script-leak');
+});
+
+test('a retried line that still leaks is dropped: the retry\'s note never exempts its own letters', async () => {
+  replies = ['Καλησπέρα 自身 σταθμός μας απόψε.', 'Καλησπέρα 自身 σταθμός μας απόψε.'];
+  const line = await generateStationId({ persona: GREEK, context: {} });
+  const out = await queue.announce(line, 'station-id', { persona: GREEK as never });
+  assert.equal(out.reason, 'script-leak');
+});
+
+test('a skill segment passes what its tools returned, and a name from that data airs', async () => {
+  const text = 'Στα νέα απόψε, οι Ουλφρουλζ στο 武道館 για μια συναυλία.';
+  const without = await queue.announce(text, 'news', { persona: GREEK as never });
+  assert.equal(without.reason, 'script-leak');
+  const data = JSON.stringify({ headlines: [{ title: 'Ulfuls play 武道館 tonight' }] });
+  const out = await queue.announce(text, 'news', { persona: GREEK as never, names: [data] });
+  assert.equal(out.accepted, true);
+  assert.deepEqual(spoken, [text]);
+});
+
+test('a queued intro push() judged with its writer\'s names keeps them at render, and a legacy one is judged', async () => {
+  replies = ['Για τον Ζωή, το 東京 από τους Some Band.'];
+  const intro = await generateAdLib({ instruction: 'Dedicate the next one from 東京', context: {} });
+  await queue.push({ track: { id: 'ok', title: 'Night', artist: 'Some Band' } as never, introScript: intro, introPersona: GREEK as never });
+  const item = queue.upcoming.find(i => i.track.id === 'ok')!;
+  assert.equal(item.introScript, intro, 'push() exempted the writer\'s names');
+  assert.equal(item.introScriptChecked, true);
+  queue.cleanUnrenderedIntro(item);
+  assert.equal(item.introScript, intro, 'a render keeps a line the gate already passed');
+  const legacy = { track: { id: 'old', title: 'Night', artist: 'Some Band' }, introScript: 'Για σένα, το 大阪 απόψε.', introPersona: GREEK, introLabelChecked: true } as never as QueueItemLike;
+  queue.cleanUnrenderedIntro(legacy as never);
+  assert.equal(legacy.introScript, null, 'a snapshot from before the guard is judged on the station\'s names');
+});
+
+type QueueItemLike = { introScript: string | null; introScriptChecked?: boolean };
 
 // ── pick notes ───────────────────────────────────────────────────────────────
 

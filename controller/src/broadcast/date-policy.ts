@@ -19,7 +19,8 @@
 //   settles it per skill with a `fullDate: true|false` frontmatter line, which
 //   wins. The autonomous director, which offers many skills in one prompt,
 //   gets the weekday; a date-subject skill's own tool data carries the date
-//   (`skillToolDate`), so the date arrives only when that skill is used.
+//   (segment-tools.ts withSkillDate), so the date arrives only when that skill
+//   is used.
 // - operator-facing prompts nobody hears (`operator`: the say suggestions).
 //
 // Tool data keeps its own dates (a feed item's `published` day, the weather

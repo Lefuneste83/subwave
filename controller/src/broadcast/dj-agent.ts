@@ -11,7 +11,7 @@ import { resolveShowPlaylistPool, resolveExcludedPlaylistIds } from '../music/sh
 import * as library from '../music/library.js';
 import * as subsonic from '../music/subsonic.js';
 import * as dj from '../llm/dj.js';
-import { energyForDaypart, getClockContext, getDateContext, getTimeContext } from '../context.js';
+import { clockDaylight, energyForDaypart, getClockContext, getDateContext, getTimeContext } from '../context.js';
 import { linkClockAt, linkClockStampFor } from './queue/pure.js';
 import { djObject, nearestId, modelTolerant } from '../llm/sdk.js';
 import * as budget from './dj-budget.js';
@@ -1347,9 +1347,10 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
 // resolved at showAt is right for show IDENTITY but its clock runs PICK_SHOW_LOOKAHEAD_SEC fast, and every pick-attached link spoke
 // that padded time — "Local time eight fifty" logged at 08:48 (#1282). So the
 // same identity/clock split runPickCycle's handoff makes: show/mood/festival
-// stay on showAt, only the clock-derived fields move to air time. `isDark` rides
-// over from ctx — it comes from the weather fetch, and a two-minute shift can't
-// flip it.
+// stay on showAt, only the clock-derived fields move to air time. Darkness is
+// worked out again for `at` when ctx carried it (a boundary can be far enough
+// off to cross dawn or dusk, #2433), and rides over unchanged only when the
+// coordinates can't place the station.
 //
 // `airAt` null means the air moment isn't forecastable well enough to speak (no
 // look-ahead, or too little runway — #1314): ctx comes back untouched and the
@@ -1359,7 +1360,9 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
 function speechClockContext(ctx: any, at: Date | null) {
   if (!at || !ctx) return ctx;
   const clock: any = getClockContext(at);
-  if (typeof ctx.clock?.isDark === 'boolean') clock.isDark = ctx.clock.isDark;
+  if (typeof ctx.clock?.isDark === 'boolean') {
+    Object.assign(clock, clockDaylight(at) ?? { isDark: ctx.clock.isDark, darkness: ctx.clock.darkness });
+  }
   return { ...ctx, at: at.toISOString(), date: getDateContext(at), clock, time: getTimeContext(at) };
 }
 
@@ -2160,7 +2163,7 @@ async function runRequestViaAgent(queue: any, { requester, text }: { requester: 
       // Voice the intro as whoever wrote it (see the pool-pick push above).
       introPersona: currentSpeech.persona,
       introHostSpeech: currentSpeech.hostSpeech,
-      onStandInDropped: () => { introDropped = true; },
+      onIntroDropped: () => { introDropped = true; },
     });
     // Never-play blocklist refused the pick — throw so the route's stateless
     // fallback cascade runs; its own resolution is blocklist-filtered, so the
