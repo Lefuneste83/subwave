@@ -2,10 +2,10 @@
 
 Both the broadcast and AIO images run a stock upstream 2.5 image, pinned by
 its multi-platform manifest digest. Today that is a TEST TARGET, not a
-release: `savonet/liquidsoap:rolling-release-v2.5.x` as rebuilt on 30 Nov 2026
-(`sha256:1dad3c56b987fe19e11db21b10a42c74f9fc2b9fc861b75eca12f1e47e0af6e4`,
-`liquidsoap --version`: `2.5.0+git@c67242d`, savonet/liquidsoap main 102
-commits past 2.5.0-rc2). The 2.5.0 final replaces it, pinned the same way,
+release: `savonet/liquidsoap:rolling-release-v2.5.x` as rebuilt on 2 Dec 2026
+(`sha256:a1b28eefbf2e4843167368d0ede4529d9c0a8fc2cebd989484d16b01ee219044`,
+`liquidsoap --version`: `2.5.0+git@5378fe6`, savonet/liquidsoap main 106
+commits past 2.5.0-rc2, with savonet/liquidsoap#5754). The 2.5.0 final replaces it, pinned the same way,
 once the checks below pass on the final; the rolling build has known seam
 regressions (below) that must be gone first.
 
@@ -54,7 +54,8 @@ What travels with the image:
   freezes `remaining` per cycle (#5734) and the doubling is gone: the old,
   fully source-level script costs 5.7% on the same all-dissolve mixer, and
   the track-built one 5.6% (2.4.6: 8.0%; plain seams 4.8% vs 6.0%, mp3 mount
-  only, `--cpus 2`).
+  only, `--cpus 2`). The 2 Dec build costs the same (dissolve 5.8%, plain
+  4.6%, measured side by side with the 30 Nov build).
 
 Known differences on 2.5 (2.5.0-rc2 and the rolling build alike unless
 said), all measured against 2.4.6:
@@ -125,35 +126,42 @@ said), all measured against 2.4.6:
 - **A restart may open on a stinger.** Requests resolve in parallel, so with
   the mixer's own rotate the stinger can be ready before the first song.
 
-On the rolling build (2.5.0+git@c67242d), on top of the above:
+On the rolling build (2.5.0+git@5378fe6), on top of the above:
 
-- **A source-level `add` pads an input's track mark to the next frame
-  (regression, not in rc2).** When an input of `add` starts a new track
-  mid-frame, the rest of that frame is silence and the new track starts at the
-  next frame boundary (a whole frame when the mark falls on one). Even a
-  `sequence(merge=true, …)` input counts. `dj_transition` delays a clip
-  seam's incoming side with `sequence(merge=true, [blank(duration=b_delay),
-  b_source])` under the transition's `add`, so a stem-blend clip -> Y seam
-  airs Y `882 - (b_delay mod 882)` samples late: `stem-seam-test.sh` fails on
-  all 7 trims (trim 0: Y off by 756, 216 and 97 samples in the `y.flac`,
-  `y-3600.flac` and `y.mp3` cases). The offline per-track cross
-  duration render shifts by one frame at its third seam, and the stock
-  source-level `smooth_add` would put 20 ms of silence at every song change
-  (the ducks here are on tracks, so the bus has no such `add`). Repro, prints
-  where the track lands (3,654 expected; 3,653 on 2.4.6 and rc2, 4,410 on the
-  rolling build):
+- **A clip seam restarts the outputs (regression, savonet/liquidsoap#5754).**
+  `dj_transition` delays a clip seam's incoming side with
+  `sequence(merge=true, [blank(duration=b_delay), b_source])` under the
+  transition's `add`. Since #5754 (an `add` input that stops mid-frame is
+  asked again later in the tick) every fallible output downstream of such a
+  seam ends its tick on a partial frame, reads it as the end of its source,
+  stops, and starts again on the next tick (likely the empty-segment limit
+  in `output.ml`; not traced further). On the live image `/stream.mp3` closed its
+  Icecast connection at the X -> clip seam, was refused for 3 s ("Mountpoint
+  in use") and dropped its listener; the 30 Nov build kept it for the whole
+  run. The audio itself is intact: an appended render matches sample for
+  sample. `stem-seam-test.sh` fails on 6 of its 7 trims for this reason
+  (`output.file` reopens and truncates the render at the restart), while the
+  clip -> Y placement it measures is back to +1 sample, as on 2.4.6. Plain
+  seams and gestures (no delayed incoming) are unaffected. Repro, outside
+  `radio.liq` (pink noise: P of 2,645,999 samples, X and Y of 60 s, a 12 s
+  clip): `stop at` prints at 119.86 s and 131.64 s (both delayed seams), then
+  at the end (191.6 s); 2.4.6 and the 30 Nov build print only the end.
 
   ```liquidsoap
-  x = 0.082857
-  s = add(normalize=false, [sequence(merge=true, [blank(duration=x), once(single("/w/A.wav"))]), blank()])
+  def t(a, f) = once(single("annotate:#{a}:/w/#{f}")) end
+  q = sequence([t("liq_cross_duration=\"0\"", "p.flac"), t("liq_cross_duration=\"0.3\"", "x.flac"),
+                t("liq_cross_duration=\"0.3\"", "clip.wav"), t("liq_cross_duration=\"0\"", "y.flac")])
+  def tr(a, b) =
+    a_s = (a.source : source(audio=pcm(stereo)))
+    b_s = (b.source : source(audio=pcm(stereo)))
+    (add(normalize=false, [a_s, sequence(merge=true, [blank(duration=0.08), b_s])]) : source)
+  end
+  s = cross(duration=0., tr, q)
   clock.assign_new(sync="none", [s])
-  output.file(%wav(header=false), "/w/out.raw", fallible=true, s)
+  o = output.file(%wav(header=false), fallible=true, append=true, "/w/out.raw", s)
+  o.on_stop(synchronous=true, fun () -> print("stop at #{source.time(s)}"))
   ```
 
-- **A clip seam at a 0 s station crossfade renders short** in
-  `stem-seam-test.sh`: the `cross` child clock stops 301 ticks (6 s) before
-  the output's, and the clip -> Y seam goes missing. Not reproduced outside
-  the harness yet.
 - **The ducks release before a clip's end** (savonet/liquidsoap#5678): the
   stdlib `smooth_add`, and so `smooth_add_track`, fades a clip that ends by
   itself over its last `duration` (0.8 s voice and intro, 0.3 s SFX) while the
@@ -165,7 +173,16 @@ On the rolling build (2.5.0+git@c67242d), on top of the above:
 Fixed on the rolling build: `cross` no longer skips the sub-frame remainder of
 the outgoing track (savonet/liquidsoap#5717: 144 samples on 2.4.6 and rc2, 0
 on the rolling build with the issue's repro), and the per-frame `remaining`
-walk is frozen per cycle (savonet/liquidsoap#5733).
+walk is frozen per cycle (savonet/liquidsoap#5733). Since 2.5.0+git@5378fe6 a
+source-level `add` keeps an input's mid-frame track mark on its sample
+(savonet/liquidsoap#5753, fixed by #5754; the 30 Nov build padded it with
+silence to the next frame): the issue's repro places the track exactly where
+2.4.6 does (0 or -1 sample off at x = 0.082857, 0.031, 0.0555 and 0.1312 s;
+the 30 Nov build was 198-756 late), the clip seam's Y is back to +1
+sample, the dead-air guard's gaps match 2.4.6 again (40 ms starve, 200 ms loop
+seams; 60 and 251 ms on the 30 Nov build), and the stock source-level
+`smooth_add` renders bit for bit like `smooth_add_track` across a music
+track change.
 
 Why not 2.4.5 or older (the history behind the old 2.4.6 minimum):
 

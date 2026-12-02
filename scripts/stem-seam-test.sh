@@ -46,7 +46,7 @@ liq() {
   fi
 }
 
-# The mixer's own version line ("Liquidsoap 2.5.0+git@c67242d"): the controller picks
+# The mixer's own version line ("Liquidsoap 2.5.0+git@5378fe6"): the controller picks
 # its cue-landing model from it (cue-landing.ts cueSeekFor), as the drain does
 # from telnet `version`.
 liq_version() {
