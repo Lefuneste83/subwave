@@ -96,6 +96,65 @@ test('only a readable 200 is an answer; refusals, rate limits and odd shapes are
 
 // ── which result is the album ───────────────────────────────────────────────
 
+test('production misses: format suffixes and Discogs\' own spellings match the record', () => {
+  const cases: Array<[string, string, string]> = [
+    // [artist, file's album title, Discogs result title]
+    ['My Bloody Valentine', 'You Made Me Realise EP', 'My Bloody Valentine - You Made Me Realise'],
+    ['Adam Beyer', "Stereotypes Selma's Dream EP", "Adam Beyer - Stereotypes / Selma's Dream"],
+    ['Paul Ritch', 'Samba EP', 'Paul Ritch - Samba'],
+    ['Jesper Dahlbäck', 'Machine Dance EP', 'Jesper Dahlbäck - Machine Dance'],
+    ['Basteroid', 'Against Luftwiderstand Remixes', 'Basteroid - Against Luftwiderstand (The Remixes)'],
+    ['Bugge Wesseltoft', 'Volume 2 CD1', 'Bugge Wesseltoft - Vol. 2'],
+    ['Tim Green', 'Walking The World EP', 'Tim Green (4) - Walking The World'],
+  ];
+  for (const [artist, album, theirs] of cases) {
+    const want = policy.albumSearchFor({ artist, album })!;
+    assert.ok(want, album);
+    assert.ok(policy.pickAlbumMatch([master(1, theirs, ['Techno'], ['Electronic'])], want), `${album} ↔ ${theirs}`);
+  }
+  // The search itself goes out without the suffix Discogs does not carry.
+  assert.equal(policy.albumSearchFor({ artist: 'Paul Ritch', album: 'Samba EP' })!.title, 'Samba');
+  assert.equal(policy.cleanAlbumTitle('EP'), 'EP', 'never down to nothing');
+});
+
+test('a close title answers only after every exact one, and never across artists', () => {
+  const want = { artist: 'Tim Green', title: 'Walking The World', various: false };
+  const close = master(1, 'Tim Green - Walking The World / Other Side', [], []);
+  const exact = release(2, 'Tim Green - Walking The World', [], []);
+  assert.equal(policy.pickAlbumMatch([close, exact], want), exact, 'an exact release beats a close master');
+  assert.equal(policy.pickAlbumMatch([close], want), close);
+  assert.equal(policy.pickAlbumMatch([master(3, 'Someone Else - Walking The World', [], [])], want), null);
+  // Too little in common: one shared word, or a short title inside a long one.
+  assert.equal(policy.titleMatch('Harmony', 'Harmony Live'), null);
+  assert.equal(policy.titleMatch('Live', 'Live At The Hall Of Fame'), null);
+  assert.equal(policy.titleMatch('Volume 3', 'Vol. 3'), 'exact');
+  assert.equal(policy.titleMatch('Nude Dimensions Vol. 3', 'Nude Dimensions Volume 3'), 'exact');
+  assert.equal(policy.titleMatch('Deep Mix Chetvergi', 'Deep Mix Chetvergi 2'), 'close');
+});
+
+test('a fragment: up to three tracks, a compilation flag or a Various credit', () => {
+  assert.equal(policy.albumIsFragment({ trackCount: 1, various: false, compilation: false }), true);
+  assert.equal(policy.albumIsFragment({ trackCount: 3, various: false, compilation: false }), true);
+  assert.equal(policy.albumIsFragment({ trackCount: 4, various: false, compilation: false }), false);
+  assert.equal(policy.albumIsFragment({ trackCount: 20, various: true, compilation: false }), true);
+  assert.equal(policy.albumIsFragment({ trackCount: 20, various: false, compilation: true }), true);
+});
+
+test('a song search answers with the artist\'s own earliest record, never a compilation', () => {
+  const want = policy.trackSearchFor({ artist: 'Spandau Ballet', title: 'Gold (Remastered)' })!;
+  assert.deepEqual(want, { artist: 'Spandau Ballet', title: 'Gold' });
+  const results = [
+    { type: 'release', id: 9, title: 'Various - Hits 1983', year: '1983', style: ['Pop Rock'], genre: ['Pop'] },
+    { type: 'release', id: 8, title: 'Spandau Ballet - Gold', year: '1983', style: ['Synth-pop'], genre: ['Electronic'] },
+    { type: 'master', id: 7, title: 'Spandau Ballet - The Best Of', year: '1991', style: ['Pop Rock'], genre: ['Pop'] },
+    { type: 'master', id: 6, title: 'Spandau Ballet - True', year: '1983', style: ['New Wave', 'Synth-pop'], genre: ['Electronic', 'Pop'] },
+  ];
+  assert.equal(policy.pickTrackRecord(results, want)?.id, 6, 'earliest master by the artist');
+  assert.equal(policy.pickTrackRecord(results.slice(0, 2), want)?.id, 8, 'no master: their release');
+  assert.equal(policy.pickTrackRecord(results.slice(0, 1), want), null, 'a Various compilation never answers');
+  assert.equal(policy.trackSearchFor({ artist: 'Various Artists', title: 'x' }), null);
+});
+
 test('the album search: album artist first, Various for a compilation, featured acts dropped, placeholders never asked', () => {
   assert.deepEqual(policy.albumSearchFor({ artist: 'Ana Ray feat. Bo', albumArtist: '', album: 'Glass' }),
     { artist: 'Ana Ray', title: 'Glass', various: false });
@@ -345,8 +404,9 @@ test('pass: twelve tracks of one album cost one request, and a new track later c
 });
 
 test('pass: a miss is stamped as answered-empty; a failure stamps nothing', async () => {
-  seedAlbum('m', 2, 'Nobody Known', 'Lost Tapes');
-  seedAlbum('f', 2, 'Flaky Act', 'Bad Luck');
+  // Full albums (more than a fragment), so a miss asks no song.
+  seedAlbum('m', 4, 'Nobody Known', 'Lost Tapes');
+  seedAlbum('f', 4, 'Flaky Act', 'Bad Luck');
   const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, order: inOrder });
   const order = scope.albums.map(a => a.search.artist);
   // Lost Tapes: master none, release none = miss. Bad Luck: 503 twice = error.
@@ -412,6 +472,43 @@ test('a changed list marks the text vector; an unchanged one does not', () => {
   assert.equal(missChanged, 0, 'and counts no change');
   assert.equal(db.recordDiscogsTags(['v0'], { tags: ['house'], ref: 'master/1' }), 1);
   assert.equal(dirty(), 1);
+});
+
+test('pass: a compilation fragment the album search misses takes each artist\'s own record', async () => {
+  // Two cuts of one DJ mix, filed under the track artists with a Various
+  // album artist; a third artist whose song search fails stays owed.
+  const mix = 'Some Club Live 08 - Mixed';
+  db.upsertTrackMeta('c1', { title: 'Hold On (Original Mix)', artist: 'Act One', album: mix, year: 2003, genres: [], duration: 300, albumArtist: 'Various Artists' });
+  db.upsertTrackMeta('c2', { title: 'Second', artist: 'Act One feat. Guest', album: mix, year: 2003, genres: [], duration: 300, albumArtist: 'Various Artists' });
+  db.upsertTrackMeta('c3', { title: 'Night', artist: 'Act Two', album: mix, year: 2003, genres: [], duration: 300, albumArtist: 'Various Artists' });
+  db.upsertTrackMeta('c4', { title: 'Flaky', artist: 'Act Three', album: mix, year: 2003, genres: [], duration: 300, albumArtist: 'Various Artists' });
+  const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, order: inOrder });
+  assert.equal(scope.albums.length, 1);
+  assert.equal(scope.albums[0].fragment, true, 'a Various credit is a fragment');
+  reply(none, none); // the album: master, release
+  reply(results({ type: 'master', id: 41, title: 'Act One - Hold On', year: '2001', style: ['Electro'], genre: ['Electronic'] }));
+  reply(results({ type: 'release', id: 42, title: 'Act Two - Night', year: '2002', style: ['Deep House'], genre: ['Electronic'] }));
+  reply({ status: 500 });
+  const stats = await backfillDiscogsTags(scope, fastPacer());
+  assert.equal(seen.length, 5, 'two album searches, then one song search per artist');
+  const q = Object.fromEntries(seen[2].url.searchParams);
+  assert.deepEqual(q, { artist: 'Act One', track: 'Hold On', per_page: '100' });
+  assert.deepEqual(db.getTrack('c1')!.discogsTags, ['electro', 'electronic']);
+  assert.deepEqual(db.getTrack('c2')!.discogsTags, ['electro', 'electronic'], 'one search per artist, featured credit folded');
+  assert.equal(db.getTrack('c2')!.discogsRef, 'master/41');
+  assert.deepEqual(db.getTrack('c3')!.discogsTags, ['deep house', 'electronic']);
+  assert.equal(db.getTrack('c4')!.discogsTagsAt, null, 'a failed song search leaves its tracks owed');
+  assert.equal(stats.errors, 1);
+});
+
+test('pass: a full album that misses asks no song', async () => {
+  seedAlbum('n', 5, 'Full Act', 'Whole Record');
+  const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids: [], limit: Infinity, order: inOrder });
+  assert.equal(scope.albums[0].fragment, false);
+  reply(none, none);
+  await backfillDiscogsTags(scope, fastPacer());
+  assert.equal(seen.length, 2);
+  assert.ok(db.getTrack('n0')!.discogsTagsAt);
 });
 
 // ── the setting ─────────────────────────────────────────────────────────────

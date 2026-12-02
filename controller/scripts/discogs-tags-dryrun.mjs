@@ -18,13 +18,18 @@
 //
 // Self-contained on purpose: plain `node`, no tsx, no build, so it runs inside
 // the production controller image before the feature is deployed. Its matcher
-// mirrors src/music/discogs-tags-policy.ts (album search, edition noise,
-// master-then-release pick, tag list) and src/music/crowd-tags-policy.ts (the
+// mirrors src/music/discogs-tags-policy.ts (album search, edition and format
+// noise, tolerant title, master-then-release pick, the song fallback for
+// album fragments, tag list) and src/music/crowd-tags-policy.ts (the
 // merge); scripts/discogs-tags-dryrun.test.ts checks the two agree.
 //
 // Usage (inside the controller container):
-//   node discogs-tags-dryrun.mjs [--n 30] [--seed 1] [--db /var/sub-wave/library.db]
-//        [--secrets /var/sub-wave/secrets.env] [--format md|tsv]
+//   node discogs-tags-dryrun.mjs [--n 30] [--seed 1] [--no-lastfm] [--recent TRACKS]
+//        [--db /var/sub-wave/library.db] [--secrets /var/sub-wave/secrets.env] [--format md|tsv]
+// --no-lastfm keeps only albums none of whose tracks has a Last.fm tag;
+// --recent N only albums holding one of the N newest tracks (by insertion
+// order: the library keeps no "added" date). Both can be combined. Every album
+// without a match is listed after the totals with the queries it tried.
 // Token: DISCOGS_TOKEN from the environment, else from the secrets file.
 // Pace: one request every 1.1 s (Discogs allows 60 a minute per token, shared
 // with the controller's own Discogs lookups); 30 albums take about 1-2 minutes.
@@ -65,6 +70,8 @@ export function artistKey(s) {
     .replace(/[^a-z0-9]/g, '');
 }
 
+const FORMAT_SUFFIX = /\s+(?:e\.?p\.?|l\.?p\.?|single|maxi(?:[- ]single)?|(?:the\s+)?remix(?:es)?|remixed)$/i;
+
 export function cleanAlbumTitle(album) {
   let t = (album ?? '').trim();
   for (;;) {
@@ -72,19 +79,42 @@ export function cleanAlbumTitle(album) {
     const dash = next.match(/^(.*\S)(?:\s+[-–—]|\s*:)\s+([^-–—:]+)$/);
     if (dash && EDITION.test(dash[2])) next = dash[1].trim();
     next = next.replace(/\s+(cd|disc|disk)\s*\d+$/i, '').trim();
+    const bare = next.replace(FORMAT_SUFFIX, '').trim();
+    if (bare) next = bare;
     if (!next || next === t) break;
     t = next;
   }
   return t;
 }
 
-export function albumTitleKey(title) {
+export function albumTitleWords(title) {
   return cleanAlbumTitle(title)
     .normalize('NFKD')
     .replace(/\p{M}+/gu, '')
     .toLowerCase()
     .replace(/&/g, ' and ')
-    .replace(/[^\p{L}\p{N}]+/gu, '');
+    .replace(/\bvolume\b|\bvol\b\.?/g, ' vol ')
+    .replace(/['’]/g, '')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
+export function albumTitleKey(title) {
+  return albumTitleWords(title).join('');
+}
+
+export function titleMatch(a, b) {
+  const ka = albumTitleKey(a);
+  const kb = albumTitleKey(b);
+  if (!ka || !kb) return null;
+  if (ka === kb) return 'exact';
+  const wa = new Set(albumTitleWords(a));
+  const wb = new Set(albumTitleWords(b));
+  const [small, large] = wa.size <= wb.size ? [wa, wb] : [wb, wa];
+  const shared = [...small].filter((w) => large.has(w)).length;
+  if (shared === small.size && small.size >= 2 && small.size * 2 >= large.size) return 'close';
+  const union = new Set([...wa, ...wb]).size;
+  return union && shared / union >= 0.75 ? 'close' : null;
 }
 
 export function albumSearchFor(row) {
@@ -106,21 +136,53 @@ function artistKeys(artist) {
   return new Set([artistKey(artist), artistKey(primaryArtist(artist))].filter(Boolean));
 }
 
+function splitResult(r) {
+  const full = typeof r?.title === 'string' ? r.title : '';
+  const cut = full.indexOf(' - ');
+  return cut > 0 ? { artist: full.slice(0, cut), title: full.slice(cut + 3) } : null;
+}
+
+function byArtist(r, wantArtists) {
+  const parts = splitResult(r);
+  return !!parts && [...artistKeys(parts.artist)].some((k) => wantArtists.has(k));
+}
+
 export function pickAlbumMatch(results, want) {
   const wantArtists = want.various ? new Set(['various']) : artistKeys(want.artist);
-  const wantTitle = albumTitleKey(want.title);
-  if (!wantTitle || wantArtists.size === 0) return null;
-  const qualifies = (r) => {
-    const full = typeof r.title === 'string' ? r.title : '';
-    const cut = full.indexOf(' - ');
-    if (cut <= 0) return false;
-    const theirs = artistKeys(full.slice(0, cut));
-    if (![...theirs].some((k) => wantArtists.has(k))) return false;
-    return albumTitleKey(full.slice(cut + 3)) === wantTitle;
+  if (!albumTitleKey(want.title) || wantArtists.size === 0) return null;
+  const how = (r) => (r?.id != null && byArtist(r, wantArtists) ? titleMatch(splitResult(r).title, want.title) : null);
+  for (const level of ['exact', 'close']) {
+    for (const type of ['master', 'release']) {
+      const hit = results.find((r) => r?.type === type && how(r) === level);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+export function trackSearchFor(row) {
+  const artist = primaryArtist((row.artist ?? '').trim());
+  const title = stripTitleNoise((row.title ?? '').trim());
+  if (!artist || !title || VARIOUS.test(artist)) return null;
+  return { artist, title };
+}
+
+export const FRAGMENT_MAX_TRACKS = 3;
+export function albumIsFragment(g) {
+  return g.various || g.compilation || g.trackCount <= FRAGMENT_MAX_TRACKS;
+}
+
+export function pickTrackRecord(results, want) {
+  const wantArtists = artistKeys(want.artist);
+  if (wantArtists.size === 0) return null;
+  const yearOf = (r) => {
+    const y = parseInt(String(r.year ?? ''), 10);
+    return Number.isFinite(y) && y >= 1900 ? y : Infinity;
   };
   for (const type of ['master', 'release']) {
-    const hit = results.find((r) => r?.type === type && r.id != null && qualifies(r));
-    if (hit) return hit;
+    const mine = results.filter((r) => r?.type === type && r.id != null && byArtist(r, wantArtists));
+    if (!mine.length) continue;
+    return mine.reduce((best, r) => (yearOf(r) < yearOf(best) ? r : best));
   }
   return null;
 }
@@ -168,6 +230,8 @@ function parseArgs(argv) {
     else if (a === '--format') out.format = v() === 'tsv' ? 'tsv' : 'md';
     else if (a === '--gap-ms') out.gapMs = Math.max(0, parseInt(v(), 10) || 0);
     else if (a === '--api') out.api = v().replace(/\/+$/, '');
+    else if (a === '--no-lastfm') out.noLastfm = true;
+    else if (a === '--recent') out.recent = Math.max(1, parseInt(v(), 10) || 500);
     else if (a === '-h' || a === '--help') out.help = true;
   }
   return out;
@@ -207,24 +271,38 @@ function openDb(path) {
   return new Database(path, { readonly: true, fileMustExist: true });
 }
 
+// Every album as the controller's pass groups it, with what the sample
+// filters need: Last.fm tags, the compilation flag and the newest insertion
+// (rowid: the library keeps no "added" date, and new imports get new rows).
 function readAlbums(dbPath) {
   const d = openDb(dbPath);
   try {
     const cols = new Set(d.prepare('PRAGMA table_info(tracks)').all().map((c) => c.name));
-    const sel = ['id', 'artist', 'album', 'lastfm_tags',
+    const sel = ['rowid AS rid', 'id', 'title', 'artist', 'album', 'lastfm_tags',
       cols.has('album_artist') ? 'album_artist' : 'NULL AS album_artist',
+      cols.has('is_compilation') ? 'is_compilation' : 'NULL AS is_compilation',
       cols.has('discogs_tags') ? 'discogs_tags' : 'NULL AS discogs_tags'];
     const albums = new Map();
+    const rids = [];
     let tracks = 0;
     for (const r of d.prepare(`SELECT ${sel.join(', ')} FROM tracks WHERE TRIM(COALESCE(album, '')) <> ''`).iterate()) {
       tracks += 1;
+      rids.push(r.rid);
       const row = { id: r.id, artist: r.artist, albumArtist: r.album_artist, album: r.album };
       const search = albumSearchFor(row);
       if (!search) continue;
       const key = discogsAlbumKey(row);
       let g = albums.get(key);
-      if (!g) albums.set(key, (g = { key, search, album: r.album, artist: (r.album_artist || r.artist), ids: [], lastfm: [], storedDiscogs: null }));
+      if (!g) {
+        albums.set(key, (g = {
+          key, search, album: r.album, artist: (r.album_artist || r.artist), ids: [], tracks: [],
+          lastfm: [], storedDiscogs: null, compilation: false, rids: [],
+        }));
+      }
       g.ids.push(r.id);
+      g.tracks.push({ id: r.id, artist: r.artist, title: r.title });
+      if (r.is_compilation === 1) g.compilation = true;
+      g.rids.push(r.rid);
       let lf = [];
       try { lf = strings(JSON.parse(r.lastfm_tags ?? '[]')); } catch { lf = []; }
       for (const t of lf) if (!g.lastfm.includes(t)) g.lastfm.push(t);
@@ -232,7 +310,10 @@ function readAlbums(dbPath) {
         try { g.storedDiscogs = strings(JSON.parse(r.discogs_tags)); } catch { /* ignore */ }
       }
     }
-    return { albums: [...albums.values()], tracks };
+    for (const g of albums.values()) {
+      g.fragment = albumIsFragment({ trackCount: g.ids.length, various: g.search.various, compilation: g.compilation });
+    }
+    return { albums: [...albums.values()], tracks, rids };
   } finally {
     d.close();
   }
@@ -269,19 +350,70 @@ function makeClient({ api, token, gapMs }) {
     }
     return { status: 429, body: null };
   }
-  async function album(want) {
+  const q = (params) => Object.entries(params).filter(([k]) => k !== 'per_page').map(([k, v]) => `${k}=${v}`).join(' ');
+  // The album, as the controller asks it: masters, then releases. `tried`
+  // lists each query and what it found, for the misses report.
+  async function album(want, tried) {
     for (const type of ['master', 'release']) {
-      const { status, body } = await get({ type, artist: want.artist, release_title: want.title, per_page: '50' });
+      const params = { type, artist: want.artist, release_title: want.title, per_page: '50' };
+      const { status, body } = await get(params);
       if (status === 401 || status === 403) return { kind: 'refused', status };
-      if (status !== 200 || !Array.isArray(body?.results)) return { kind: 'error', reason: `HTTP ${status}${status === 200 ? ' (unreadable reply)' : ''}` };
+      if (status !== 200 || !Array.isArray(body?.results)) {
+        tried.push(`${q(params)} → HTTP ${status}`);
+        return { kind: 'error', reason: `HTTP ${status}${status === 200 ? ' (unreadable reply)' : ''}` };
+      }
       const hit = pickAlbumMatch(body.results, want);
       if (hit && hit.type === type) {
         return { kind: 'found', ref: `${hit.type}/${hit.id}`, title: String(hit.title ?? ''), styles: tagList(hit.style), genres: tagList(hit.genre) };
       }
+      const seen = body.results.slice(0, 3).map((r) => r.title).filter(Boolean);
+      tried.push(`${q(params)} → ${body.results.length} results, none this album${seen.length ? ` (first: ${seen.join(' | ')})` : ''}`);
     }
     return { kind: 'not-found' };
   }
-  return { album, get requests() { return requests; } };
+  // A song of an album fragment, as the controller asks it.
+  async function song(want, tried) {
+    const params = { artist: want.artist, track: want.title, per_page: '100' };
+    const { status, body } = await get(params);
+    if (status === 401 || status === 403) return { kind: 'refused', status };
+    if (status !== 200 || !Array.isArray(body?.results)) {
+      tried.push(`${q(params)} → HTTP ${status}`);
+      return { kind: 'error', reason: `HTTP ${status}` };
+    }
+    const hit = pickTrackRecord(body.results, want);
+    if (hit) return { kind: 'found', ref: `${hit.type}/${hit.id}`, title: String(hit.title ?? ''), styles: tagList(hit.style), genres: tagList(hit.genre) };
+    tried.push(`${q(params)} → ${body.results.length} results, none by the artist`);
+    return { kind: 'not-found' };
+  }
+  // The whole question for one album, mirroring answerDiscogsAlbum: the album,
+  // then for a fragment it missed one song per artist. The row shows the
+  // album's record, else the first artist's song record (`via song`).
+  async function answer(g) {
+    const tried = [];
+    const a = await album(g.search, tried);
+    if (a.kind !== 'not-found' || !g.fragment) return { ...a, tried };
+    const byArtist = new Map();
+    for (const t of g.tracks) {
+      const s = trackSearchFor(t);
+      if (!s) continue;
+      const k = artistKey(s.artist) || s.artist.toLowerCase();
+      if (!byArtist.has(k)) byArtist.set(k, { search: s, ids: [] });
+      byArtist.get(k).ids.push(t.id);
+    }
+    let first = null;
+    let matchedIds = 0;
+    let error = null;
+    for (const sub of byArtist.values()) {
+      const r = await song(sub.search, tried);
+      if (r.kind === 'refused') return { ...r, tried };
+      if (r.kind === 'error') { error ??= r; continue; }
+      if (r.kind === 'found') { matchedIds += sub.ids.length; first ??= r; }
+    }
+    if (first) return { ...first, via: 'song', matchedIds, tried };
+    if (error) return { ...error, tried };
+    return { kind: 'not-found', tried };
+  }
+  return { album, song, answer, get requests() { return requests; } };
 }
 
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -290,7 +422,9 @@ const cell = (s) => String(s ?? '').replace(/\|/g, '/').replace(/\s+/g, ' ');
 export async function main(argv = process.argv.slice(2), out = (s) => console.log(s)) {
   const o = parseArgs(argv);
   if (o.help) {
-    out('node discogs-tags-dryrun.mjs [--n 30] [--seed 1] [--db PATH] [--secrets PATH] [--format md|tsv]');
+    out('node discogs-tags-dryrun.mjs [--n 30] [--seed 1] [--no-lastfm] [--recent TRACKS] [--db PATH] [--secrets PATH] [--format md|tsv]');
+    out('  --no-lastfm      only albums none of whose tracks carry a Last.fm tag');
+    out('  --recent TRACKS  only albums holding one of the TRACKS most recently added rows');
     return 0;
   }
   const { token, source } = readToken(o.secrets);
@@ -306,7 +440,21 @@ export async function main(argv = process.argv.slice(2), out = (s) => console.lo
     return 2;
   }
   const rand = mulberry32(o.seed);
-  const pool = [...lib.albums].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  let eligible = lib.albums;
+  const filters = [];
+  if (o.noLastfm) {
+    eligible = eligible.filter((g) => g.lastfm.length === 0);
+    filters.push('with no Last.fm tags');
+  }
+  if (o.recent) {
+    // The newest rows: the library keeps no "added" date, and a new import is
+    // inserted as new rows, so the highest rowids are the latest additions.
+    const rids = [...lib.rids].sort((x, y) => y - x);
+    const cutoff = rids.length > o.recent ? rids[o.recent - 1] : 0;
+    eligible = eligible.filter((g) => g.rids.some((rid) => rid >= cutoff));
+    filters.push(`holding one of the ${o.recent} most recently added tracks`);
+  }
+  const pool = [...eligible].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(rand() * (i + 1));
     [pool[i], pool[j]] = [pool[j], pool[i]];
@@ -314,7 +462,7 @@ export async function main(argv = process.argv.slice(2), out = (s) => console.lo
   const sample = pool.slice(0, o.n);
   out(`▶ Discogs genres and styles, dry run (nothing is written)`);
   out(`  Runs on : Discogs API at ${new URL(o.api).host}, one request every ${(o.gapMs / 1000).toFixed(1)} s · token from ${source}`);
-  out(`  Scope   : ${sample.length} albums picked at random (seed ${o.seed}), out of ${lib.albums.length} albums (${lib.tracks} tracks with an album) in the library`);
+  out(`  Scope   : ${sample.length} albums picked at random (seed ${o.seed})${filters.length ? `, among the ${eligible.length} albums ${filters.join(' and ')}` : ''}, out of ${lib.albums.length} albums (${lib.tracks} tracks with an album) in the library`);
   out('');
 
   const client = makeClient({ api: o.api, token, gapMs: o.gapMs });
@@ -325,9 +473,9 @@ export async function main(argv = process.argv.slice(2), out = (s) => console.lo
   for (const g of sample) {
     let r;
     try {
-      r = await client.album(g.search);
+      r = await client.answer(g);
     } catch (err) {
-      r = { kind: 'error', reason: err?.name === 'TimeoutError' ? 'timeout' : String(err?.message ?? err) };
+      r = { kind: 'error', reason: err?.name === 'TimeoutError' ? 'timeout' : String(err?.message ?? err), tried: [] };
     }
     if (r.kind === 'refused') { stopped = `Discogs refused the token (HTTP ${r.status}): check it with Test token under Settings → Library → Enrichment.`; break; }
     rows.push({ g, r });
@@ -343,13 +491,14 @@ export async function main(argv = process.argv.slice(2), out = (s) => console.lo
       return [i + 1, g.album, g.artist, g.ids.length, lf, r.kind === 'not-found' ? 'no match' : `error: ${r.reason}`, '', '', lf === '—' ? '—' : lf];
     }
     const merged = mergedTags([...r.styles, ...r.genres], g.lastfm).slice(0, 8).join(', ');
-    return [i + 1, g.album, g.artist, g.ids.length, lf, `${r.ref} ${r.title}`, r.styles.join(', ') || '—', r.genres.join(', ') || '—', merged];
+    const via = r.via === 'song' ? ` (via song, ${r.matchedIds}/${g.ids.length} tracks)` : '';
+    return [i + 1, g.album, g.artist, g.ids.length, lf, `${r.ref} ${r.title}${via}`, r.styles.join(', ') || '—', r.genres.join(', ') || '—', merged];
   });
   if (o.format === 'tsv') {
     out(head.join('\t'));
     for (const l of lines) out(l.map(cell).join('\t'));
   } else {
-    const widths = [3, 28, 20, 6, 34, 40, 30, 20, 50];
+    const widths = [3, 28, 20, 6, 34, 64, 30, 20, 50];
     const fmt = (l) => `| ${l.map((c, i) => cut(cell(c), widths[i])).join(' | ')} |`;
     out(fmt(head));
     out(`|${head.map(() => '---').join('|')}|`);
@@ -358,17 +507,18 @@ export async function main(argv = process.argv.slice(2), out = (s) => console.lo
 
   const asked = rows.length;
   const found = rows.filter((x) => x.r.kind === 'found');
-  const viaMaster = found.filter((x) => x.r.ref.startsWith('master/')).length;
+  const viaSong = found.filter((x) => x.r.via === 'song').length;
+  const viaMaster = found.filter((x) => x.r.via !== 'song' && x.r.ref.startsWith('master/')).length;
   const misses = rows.filter((x) => x.r.kind === 'not-found').length;
   const errors = rows.filter((x) => x.r.kind === 'error').length;
   const answered = asked - errors;
   const pct = (n, d) => (d ? `${Math.round((100 * n) / d)} %` : '—');
   const tracksAsked = rows.reduce((n, x) => n + x.g.ids.length, 0);
-  const tracksMatched = found.reduce((n, x) => n + x.g.ids.length, 0);
+  const tracksMatched = found.reduce((n, x) => n + (x.r.via === 'song' ? x.r.matchedIds : x.g.ids.length), 0);
   const noLastfm = rows.filter((x) => x.g.lastfm.length === 0);
   const noLastfmMatched = noLastfm.filter((x) => x.r.kind === 'found' && (x.r.styles.length + x.r.genres.length) > 0).length;
   out('');
-  out(`${errors || stopped ? '⚠' : '✔'} ${asked} albums asked: ${found.length} matched (${pct(found.length, answered)} of those answered; ${viaMaster} on a master, ${found.length - viaMaster} on a release), ${misses} no match, ${errors} error${errors === 1 ? '' : 's'} · ${client.requests} requests · ${secs} s`);
+  out(`${errors || stopped ? '⚠' : '✔'} ${asked} albums asked: ${found.length} matched (${pct(found.length, answered)} of those answered; ${viaMaster} on a master, ${found.length - viaMaster - viaSong} on a release, ${viaSong} through their songs), ${misses} no match, ${errors} error${errors === 1 ? '' : 's'} · ${client.requests} requests · ${secs} s`);
   out(`  Tracks: ${tracksMatched} of ${tracksAsked} sampled tracks would get Discogs tags`);
   out(`  Albums with no Last.fm tags today: ${noLastfm.length}, of which ${noLastfmMatched} would get Discogs tags`);
   const perAlbum = asked ? client.requests / asked : 0;
@@ -378,6 +528,15 @@ export async function main(argv = process.argv.slice(2), out = (s) => console.lo
     const minutes = Math.ceil((albumsLeft * perAlbum * 1.1) / 60);
     const span = minutes < 90 ? `${minutes} min` : `${(minutes / 60).toFixed(1)} h`;
     out(`  Whole library at this rate: about ${albumsLeft} albums × ${perAlbum.toFixed(2)} requests ≈ ${span} (one request every 1.1 s)`);
+  }
+  const unmatched = rows.map((x, i) => ({ ...x, n: i + 1 })).filter((x) => x.r.kind !== 'found');
+  if (unmatched.length) {
+    out('');
+    out('Queries tried for each album without a match:');
+    for (const { g, r, n } of unmatched) {
+      out(`  #${n} ${g.album} — ${g.artist}${g.fragment ? ` (fragment: ${g.ids.length} track${g.ids.length === 1 ? '' : 's'}${g.compilation ? ', compilation' : ''})` : ''}`);
+      for (const t of r.tried ?? []) out(`      ${t}`);
+    }
   }
   if (stopped) out(`⚠ ${stopped}`);
   return stopped ? 1 : 0;

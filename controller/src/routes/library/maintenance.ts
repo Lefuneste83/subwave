@@ -10,8 +10,9 @@ import { getTransitionReadiness } from '../../music/transition-readiness.js';
 import * as subsonic from '../../music/subsonic.js';
 import * as lastfm from '../../music/lastfm.js';
 import { lastfmKeyRefusedLine, listAfterArtistLookup } from '../../music/lastfm-tag-policy.js';
-import { discogsTagsEnabled, lookupDiscogsAlbumTags } from '../../music/discogs-tags.js';
+import { discogsTagsEnabled } from '../../music/discogs-tags.js';
 import { albumSearchFor, discogsAlbumKey } from '../../music/discogs-tags-policy.js';
+import { answerDiscogsAlbum, discogsAlbumJob } from '../../music/tag-library/discogs-tags-pass.js';
 import * as musicbrainz from '../../music/musicbrainz.js';
 import { lookupOriginalYearAnySource } from '../../music/original-year.js';
 import * as settings from '../../settings.js';
@@ -373,11 +374,9 @@ router.post('/library/retag', requireAdmin, async (req, res) => {
         const search = self ? albumSearchFor(self) : null;
         if (self && search) {
           const key = discogsAlbumKey(self);
-          const ids = rows.filter((r) => discogsAlbumKey(r) === key).map((r) => r.id);
-          const outcome = await lookupDiscogsAlbumTags(search);
-          if (outcome.kind === 'found') db.recordDiscogsTags(ids, { tags: outcome.tags, ref: outcome.ref });
-          else if (outcome.kind === 'not-found') db.recordDiscogsTags(ids, { tags: [], ref: null });
-          else if (outcome.kind === 'error') queue.log('warn', `/library/retag enrich(discogs) ${id}: ${outcome.reason}`);
+          const answer = await answerDiscogsAlbum(discogsAlbumJob(key, search, rows.filter((r) => discogsAlbumKey(r) === key)));
+          for (const w of answer.writes) db.recordDiscogsTags(w.ids, { tags: w.tags, ref: w.ref });
+          if (answer.error) queue.log('warn', `/library/retag enrich(discogs) ${id}: ${answer.error.reason}`);
         }
       } catch (err) {
         queue.log('warn', `/library/retag enrich(discogs) ${id}: ${err.message}`);

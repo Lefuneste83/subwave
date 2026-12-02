@@ -6,6 +6,8 @@
 //
 // One album, at most two searches: the masters first (type=master, the
 // record's own styles), then, only when no master is this album, the releases.
+// An album fragment the library holds only a cut of (discogs-tags-policy.ts)
+// that both miss is asked once more per artist, as a song (`track=`).
 // The artist and the album title go in as separate fields (artist,
 // release_title) and the answer is checked by pickAlbumMatch, never taken on
 // Discogs' relevance alone.
@@ -25,8 +27,8 @@
 
 import { discogsGet, discogsRefused, discogsToken } from './discogs.js';
 import {
-  classifyDiscogsSearch, discogsRefOf, discogsTagList, pickAlbumMatch,
-  type AlbumSearch, type DiscogsSearchResult,
+  classifyDiscogsSearch, discogsRefOf, discogsTagList, pickAlbumMatch, pickTrackRecord,
+  type AlbumSearch, type DiscogsSearchResult, type TrackSearch,
 } from './discogs-tags-policy.js';
 import { yearErrorReason } from './original-year-policy.js';
 
@@ -43,43 +45,72 @@ export type DiscogsAlbumOutcome =
   | { kind: 'error'; reason: string; rateLimited: boolean; requests: number }
   | { kind: 'skipped'; requests: number };
 
+type SearchAnswer =
+  | { results: DiscogsSearchResult[] }
+  | { stop: DiscogsAlbumOutcome };
+
+// One database search, classified: its results, or the outcome that ends the
+// lookup (refused token, error). `requests` is counted by the caller.
+async function search(token: string, params: Record<string, string>, requests: number): Promise<SearchAnswer> {
+  const url = new URL(API);
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  const got = await discogsGet(url, token);
+  if ('skipped' in got) return { stop: { kind: 'skipped', requests } };
+  if ('refused' in got) return { stop: { kind: 'skipped', requests: requests + 1 } };
+  const status = got.res.status;
+  let body: unknown = null;
+  try { body = await got.res.json(); } catch { body = null; }
+  const verdict = classifyDiscogsSearch(status, body);
+  if (verdict === 'refused') return { stop: { kind: 'skipped', requests: requests + 1 } };
+  if (verdict !== 'answer') {
+    return {
+      stop: {
+        kind: 'error',
+        reason: verdict === 'rate-limited' ? 'Discogs rate limit (HTTP 429)' : `Discogs HTTP ${status}`,
+        rateLimited: verdict === 'rate-limited',
+        requests: requests + 1,
+      },
+    };
+  }
+  return { results: (body as { results: DiscogsSearchResult[] }).results };
+}
+
+function found(hit: DiscogsSearchResult, requests: number): DiscogsAlbumOutcome {
+  return { kind: 'found', ref: discogsRefOf(hit), title: String(hit.title ?? ''), tags: discogsTagList(hit), requests };
+}
+
+// The album: masters, then releases (pickAlbumMatch).
 export async function lookupDiscogsAlbumTags(want: AlbumSearch): Promise<DiscogsAlbumOutcome> {
   const token = discogsToken();
   if (!token) return { kind: 'skipped', requests: 0 };
   let requests = 0;
   try {
     for (const type of ['master', 'release'] as const) {
-      const url = new URL(API);
-      url.searchParams.set('type', type);
-      url.searchParams.set('artist', want.artist);
-      url.searchParams.set('release_title', want.title);
-      url.searchParams.set('per_page', '50');
-      const got = await discogsGet(url, token);
-      if ('skipped' in got) return { kind: 'skipped', requests };
+      const got = await search(token, { type, artist: want.artist, release_title: want.title, per_page: '50' }, requests);
+      if ('stop' in got) return got.stop;
       requests += 1;
-      if ('refused' in got) return { kind: 'skipped', requests };
-      const status = got.res.status;
-      let body: unknown = null;
-      try { body = await got.res.json(); } catch { body = null; }
-      const verdict = classifyDiscogsSearch(status, body);
-      if (verdict === 'refused') return { kind: 'skipped', requests };
-      if (verdict !== 'answer') {
-        return {
-          kind: 'error',
-          reason: verdict === 'rate-limited' ? 'Discogs rate limit (HTTP 429)' : `Discogs HTTP ${status}`,
-          rateLimited: verdict === 'rate-limited',
-          requests,
-        };
-      }
-      const results = (body as { results: DiscogsSearchResult[] }).results;
-      const hit = pickAlbumMatch(results, { ...want });
+      const hit = pickAlbumMatch(got.results, { ...want });
       // A master search answers only masters, a release search only releases.
-      if (hit && hit.type === type) {
-        return { kind: 'found', ref: discogsRefOf(hit), title: String(hit.title ?? ''), tags: discogsTagList(hit), requests };
-      }
+      if (hit && hit.type === type) return found(hit, requests);
     }
     return { kind: 'not-found', requests };
   } catch (err) {
     return { kind: 'error', reason: yearErrorReason(err), rateLimited: false, requests };
+  }
+}
+
+// A song, for an album fragment the album search missed: one search by the
+// track's artist and title, answered by the artist's own record of it
+// (pickTrackRecord).
+export async function lookupDiscogsTrackTags(want: TrackSearch): Promise<DiscogsAlbumOutcome> {
+  const token = discogsToken();
+  if (!token) return { kind: 'skipped', requests: 0 };
+  try {
+    const got = await search(token, { artist: want.artist, track: want.title, per_page: '100' }, 0);
+    if ('stop' in got) return got.stop;
+    const hit = pickTrackRecord(got.results, want);
+    return hit ? found(hit, 1) : { kind: 'not-found', requests: 1 };
+  } catch (err) {
+    return { kind: 'error', reason: yearErrorReason(err), rateLimited: false, requests: 0 };
   }
 }

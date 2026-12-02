@@ -999,9 +999,12 @@ export function recordLastfmTrackTags(
 // row already holds from Discogs. One narrow read for the whole pass.
 export interface DiscogsAlbumRow {
   id: string;
+  title: string | null;
   artist: string | null;
   albumArtist: string | null;
   album: string | null;
+  // Navidrome's compilation flag (NULL = not walked: false here).
+  isCompilation: boolean;
   discogsTags: string[] | null;
   discogsRef: string | null;
   discogsTagsAt: string | null;
@@ -1010,15 +1013,17 @@ export function discogsAlbumRows(): DiscogsAlbumRow[] {
   return (
     requireDb()
       .prepare(
-        `SELECT id, artist, album_artist, album, discogs_tags, discogs_ref, discogs_tags_at FROM tracks
+        `SELECT id, title, artist, album_artist, album, is_compilation, discogs_tags, discogs_ref, discogs_tags_at FROM tracks
           WHERE TRIM(COALESCE(album, '')) <> ''`,
       )
       .all() as Array<Record<string, any>>
   ).map((r) => ({
     id: r.id,
+    title: r.title ?? null,
     artist: r.artist ?? null,
     albumArtist: r.album_artist ?? null,
     album: r.album ?? null,
+    isCompilation: r.is_compilation === 1,
     discogsTags: r.discogs_tags ? safeParseArray(r.discogs_tags) : null,
     discogsRef: r.discogs_ref ?? null,
     discogsTagsAt: r.discogs_tags_at ?? null,

@@ -29,6 +29,8 @@ after(async () => {
 });
 
 const titles = [
+  'You Made Me Realise EP', "Stereotypes Selma's Dream EP", 'Against Luftwiderstand Remixes', 'Volume 3', 'Vol. 3',
+  'Nude Dimensions Vol. 3', 'Deep Mix Chetvergi', 'EP',
   'Harmony', 'Harmony (Deluxe Edition)', 'Harmony [2011 Remaster]', 'Harmony - Remastered 2011',
   'Harmony: 40th Anniversary Edition', 'Harmony CD1', 'Café & Bar', '(Untitled)', 'Songs - For Drella',
   'Vol. 2 (Expanded) [Bonus Tracks]', 'Ünïcode Ålbum',
@@ -39,6 +41,24 @@ test('the dry run matches exactly as the controller does', () => {
   for (const t of titles) {
     assert.equal(dry.cleanAlbumTitle(t), policy.cleanAlbumTitle(t), t);
     assert.equal(dry.albumTitleKey(t), policy.albumTitleKey(t), t);
+    for (const u of titles) assert.equal(dry.titleMatch(t, u), policy.titleMatch(t, u), `${t} ~ ${u}`);
+  }
+  for (const g of [
+    { trackCount: 1, various: false, compilation: false }, { trackCount: 4, various: false, compilation: false },
+    { trackCount: 9, various: true, compilation: false }, { trackCount: 9, various: false, compilation: true },
+  ]) assert.equal(dry.albumIsFragment(g), policy.albumIsFragment(g));
+  for (const row of [{ artist: 'Ana Ray feat. Bo', title: 'Gold (Remastered)' }, { artist: 'Various Artists', title: 'x' }, { artist: 'A', title: '' }]) {
+    assert.deepEqual(dry.trackSearchFor(row), policy.trackSearchFor(row));
+  }
+  const songs = [
+    { type: 'release', id: 9, title: 'Various - Hits', year: '1983' },
+    { type: 'release', id: 8, title: 'Ana Ray - Gold', year: '1983' },
+    { type: 'master', id: 7, title: 'Ana Ray - Best Of', year: '1991' },
+    { type: 'master', id: 6, title: 'Ana Ray - True', year: '1983' },
+  ];
+  for (const n of [1, 2, 3, 4]) {
+    assert.deepEqual(dry.pickTrackRecord(songs.slice(0, n), { artist: 'Ana Ray', title: 'Gold' }),
+      policy.pickTrackRecord(songs.slice(0, n), { artist: 'Ana Ray', title: 'Gold' }));
   }
   for (const a of artists) {
     assert.equal(dry.artistKey(a), artistKey(a), a);
@@ -82,6 +102,7 @@ test('a dry run prints the table and totals, hides the token and writes nothing'
   seed('b1', 'Nobody Known', 'Lost Tapes', null);
   seed('c1', 'Flaky Act', 'Bad Luck', null);
   seed('d1', 'Single Act', 'Small Press EP', null);
+  seed('e1', 'Track Act', 'Club Mix 05', null);
   db.close();
   const dbPath = join(stateDir, 'library.db');
   const hash = () => createHash('sha256').update(readFileSync(dbPath)).digest('hex');
@@ -101,8 +122,10 @@ test('a dry run prints the table and totals, hides the token and writes nothing'
     const results = artist === 'The Lanterns' && type === 'master'
       ? [{ type: 'master', id: 11, title: 'The Lanterns - Harmony', style: ['New Wave', 'Post-Punk'], genre: ['Electronic', 'Rock'] }]
       : artist === 'Single Act' && type === 'release'
-        ? [{ type: 'release', id: 22, title: 'Single Act - Small Press EP', style: ['Synth-pop'], genre: ['Electronic'] }]
-        : [];
+        ? [{ type: 'release', id: 22, title: 'Single Act - Small Press', style: ['Synth-pop'], genre: ['Electronic'] }]
+        : artist === 'Track Act' && u.searchParams.get('track')
+          ? [{ type: 'master', id: 33, title: 'Track Act - Own Record', year: '2001', style: ['Electro'], genre: ['Electronic'] }]
+          : [];
     res.end(JSON.stringify({ results }));
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -120,14 +143,39 @@ test('a dry run prints the table and totals, hides the token and writes nothing'
   assert.ok(!text.includes('secret-tok-777'), 'the token is never printed');
   assert.ok(auth.every((a) => a === 'Discogs token=secret-tok-777'), 'sent in the header');
   assert.match(text, /token from environment/);
-  assert.match(text, /4 albums picked at random \(seed 3\), out of 4 albums/);
+  assert.match(text, /5 albums picked at random \(seed 3\), out of 5 albums/);
   assert.match(text, /master\/11 The Lanterns - Harmony/);
   assert.match(text, /new wave, post-punk, electronic, rock, 80s/, 'merged: Discogs first, Last.fm after, each once');
-  assert.match(text, /release\/22 Single Act - Small Press EP/);
+  assert.match(text, /release\/22 Single Act - Small Press \|/, 'the EP suffix is not on Discogs\' title');
+  assert.match(text, /master\/33 Track Act - Own Record \(via song, 1\/1 tracks\)/);
   assert.match(text, /no match/);
   assert.match(text, /error: HTTP 500/);
-  assert.match(text, /4 albums asked: 2 matched \(67 % of those answered; 1 on a master, 1 on a release\), 1 no match, 1 error · 6 requests/);
-  assert.match(text, /Tracks: 3 of 5 sampled tracks would get Discogs tags/);
+  // Lanterns 1, Single Act 2, Flaky 1 (error, no song), Nobody 2 + 1 song, Track Act 2 + 1 song.
+  assert.match(text, /5 albums asked: 3 matched \(75 % of those answered; 1 on a master, 1 on a release, 1 through their songs\), 1 no match, 1 error · 10 requests/);
+  assert.match(text, /Tracks: 4 of 6 sampled tracks would get Discogs tags/);
+  assert.match(text, /Queries tried for each album without a match:/);
+  assert.match(text, /Lost Tapes — Nobody Known \(fragment: 1 track\)\n {6}type=master artist=Nobody Known release_title=Lost Tapes → 0 results, none this album\n {6}type=release artist=Nobody Known release_title=Lost Tapes → 0 results, none this album\n {6}artist=Nobody Known track=Song b1 → 0 results, none by the artist/);
+  assert.match(text, /Bad Luck — Flaky Act \(fragment: 1 track\)\n {6}type=master artist=Flaky Act release_title=Bad Luck → HTTP 500/);
+
+  // Only the albums with no Last.fm tags: the Lanterns drop out.
+  const out2: string[] = [];
+  process.env.DISCOGS_TOKEN = 'secret-tok-777';
+  const server2 = createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ results: [] })); });
+  await new Promise<void>((r) => server2.listen(0, '127.0.0.1', r));
+  try {
+    const port2 = (server2.address() as { port: number }).port;
+    await dry.main(['--no-lastfm', '--db', dbPath, '--gap-ms', '0', '--api', `http://127.0.0.1:${port2}`], (s: string) => out2.push(s));
+    assert.match(out2.join('\n'), /4 albums picked at random \(seed 1\), among the 4 albums with no Last\.fm tags, out of 5 albums/);
+    assert.ok(!out2.join('\n').includes('Harmony'));
+    // The newest track only (inserted last): one album.
+    const out3: string[] = [];
+    await dry.main(['--recent', '1', '--db', dbPath, '--gap-ms', '0', '--api', `http://127.0.0.1:${port2}`], (s: string) => out3.push(s));
+    assert.match(out3.join('\n'), /among the 1 albums holding one of the 1 most recently added tracks/);
+    assert.match(out3.join('\n'), /Club Mix 05/);
+  } finally {
+    delete process.env.DISCOGS_TOKEN;
+    server2.close();
+  }
   assert.equal(asked.filter((q) => q.get('artist') === 'The Lanterns').length, 1, 'one request for a two-track album');
   assert.equal(hash(), before, 'the library file is unchanged');
   // SQLite's own WAL index files appear beside a WAL database for any reader
