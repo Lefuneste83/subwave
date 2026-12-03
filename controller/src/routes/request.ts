@@ -646,9 +646,9 @@ async function resolveRequest(entry) {
 // carries an unprefixed message plus the success/message keys the native app reads.
 router.post('/request', validatePublicBody(listenerRequestSchema), async (req, res) => {
   const cfg = (settings.get() as any)?.requests || {};
-  // Station off, or a DJ Hot Mix show that closes them on air: one decision,
-  // also published on GET /state so players say so before anyone types
-  // (util/requests-open.ts).
+  // Station switched off, or the show on air closes them: one decision, also
+  // published on GET /state so players say so before anyone types
+  // (util/requests-open.ts). Operator pushes never come through here.
   const closure = requestsClosureNow();
   if (!closure.open) {
     return res.status(503).json({ success: false, message: closure.message });

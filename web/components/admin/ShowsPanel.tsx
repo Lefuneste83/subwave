@@ -306,6 +306,7 @@ export default function ShowsPanel() {
         enabled: false, maxStepPct: HOT_MIX_STEP_PCT_DEFAULT, curve: [], closeRequests: true,
         phraseBars: HOT_MIX_PHRASE_BARS_DEFAULT, phraseMix: false,
       },
+      closeRequests: false,
       programme: false, segmentSkill: '', preparationSkill: '', tags: [],
       allowedJingles: [], allowedBeds: [], description: '',
     });

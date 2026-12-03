@@ -428,7 +428,9 @@ export default function SubampSkin(_props: SkinProps) {
                 <span className="w-[68px] flex-none text-[10px] tracking-[0.14em] text-muted select-none">DEAR DJ —</span>
                 {slip.ack ? (
                   <>
-                    <span className="min-w-0 flex-1 truncate text-[11px] italic">{slip.ack}</span>
+                    {/* A closed line wraps: it is all the slip says, and one
+                        line cuts it mid-sentence. */}
+                    <span className={cn('min-w-0 flex-1 text-[11px] italic', !slip.closed && 'truncate')}>{slip.ack}</span>
                     {!slip.closed && (
                       <button
                         type="button"

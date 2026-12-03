@@ -139,7 +139,7 @@ export function HotMixFields({ control, index }: { control: Control<ShowsFormVal
           name={`${base}.closeRequests`}
           label="No listener requests"
           disabled={!enabled}
-          description="Closes listener requests while this show is on air: a request is usually a tempo jump that breaks the mix. Turn off to keep them open; the DJ's own picks still follow the step."
+          description="Closes listener requests while this show is on air: a request is usually a tempo jump that breaks the mix. Turn off to keep them open (Music → Close listener requests, when on, still closes them); the DJ's own picks still follow the step."
         />
       </div>
 
