@@ -278,12 +278,14 @@ export interface EnrichSwitches { lastfm: boolean; lyrics: boolean; years: boole
 
 export function enrichScope(s: EnrichSwitches & {
   metaTracks: number; trackTags: number; yearTracks: number; pool: number;
-  discogsAlbums?: number; discogsTracks?: number;
+  discogsAlbums?: number; discogsTracks?: number; discogsBackfill?: boolean;
 }): string {
   const parts = [
     s.lastfm && s.metaTracks ? `for Last.fm tags` : '',
     s.trackTags ? `${fmtCount(s.trackTags)} for their own Last.fm track tags` : '',
-    s.discogsAlbums ? `${fmtCount(s.discogsTracks ?? 0)} on ${fmtCount(s.discogsAlbums)} album${s.discogsAlbums === 1 ? '' : 's'} for Discogs genres and styles` : '',
+    s.discogsAlbums ? `${fmtCount(s.discogsTracks ?? 0)} on ${fmtCount(s.discogsAlbums)} album${s.discogsAlbums === 1 ? '' : 's'} for Discogs genres and styles` +
+      (s.discogsBackfill ? ' (the whole library, on request)'
+        : ' (only tracks enriched this run; the rest of the library is looked up only on request)') : '',
     s.lyrics && s.metaTracks ? `for lyrics` : '',
     s.yearTracks ? `${fmtCount(s.yearTracks)} for an original release year` : '',
   ].filter(Boolean);
