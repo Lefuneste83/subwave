@@ -319,6 +319,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         lastfmTags: v.embedding?.enrichment?.lastfmTags ?? null,
         lastfmTrackTags: v.embedding?.enrichment?.lastfmTrackTags ?? false,
         discogsTags: v.embedding?.enrichment?.discogsTags ?? false,
+        audioStyles: v.embedding?.enrichment?.audioStyles ?? false,
         lyrics: v.embedding?.enrichment?.lyrics ?? true,
       },
     },

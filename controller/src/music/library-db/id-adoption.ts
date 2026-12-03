@@ -6,6 +6,7 @@ import { requireDb } from './handle.js';
 import { WHOLE_FILE_LOUDNESS_EXTRAS, moveFacetRows, syncTrackFacets } from './facets.js';
 import { moveGridRow } from './grid.js';
 import { moveStructureRow } from './structure.js';
+import { AUDIO_STYLES_COLUMNS } from './audio-styles.js';
 import { touchGenreInputs } from './genre-inputs.js';
 import { canonicalId } from '../id-canonical.js';
 import { matchByMetadata as matchByMetadata_, type TrackIdentityRow } from '../source-switch.js';
@@ -48,6 +49,9 @@ const GROUPS: Array<{ anchor: string; cols: string[] }> = [
   { anchor: 'enriched_at', cols: ['lastfm_tags', 'lastfm_track_tags_at', 'lyric_excerpt', 'enriched_at'] },
   // The Discogs answer is one record: list, source and stamp move together.
   { anchor: 'discogs_tags_at', cols: ['discogs_tags', 'discogs_ref', 'discogs_tags_at'] },
+  // The audio styles facet (audio-styles.ts): the guess and its facet state
+  // are one record, anchored on the status every answer and failure sets.
+  { anchor: 'audio_styles_status', cols: AUDIO_STYLES_COLUMNS.map(([c]) => c) },
   // untaggable_key (#2283) is the tagger's answer for an untagged row, so it
   // moves with the tags: a rotated id keeps its metadata and is not re-asked.
   // tagged_measured (#2281) is the stamp on the tags themselves.

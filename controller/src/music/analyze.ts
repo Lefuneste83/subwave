@@ -35,17 +35,19 @@ import { hotMixStretchWanted } from '../settings/liquidsoap.js';
 import { beatGridRunDecision, newTracksFirst } from './beat-grid-run-policy.js';
 import { stageKeep, stageKey, type StageStep } from './stage-policy.js';
 import { servedFilter } from './held-rows.js';
+import { audioStylesOn, audioStylesSkipFor } from './audio-styles.js';
 
-// An opt-in facet (the beat grid, the structure) failed and nothing else was
-// asked of the track: a failure for the pass's systemic guard like any other,
-// stamped on that facet's own row alone (each carries its reason, and the
-// structure the grid it was asked on).
-type OptInFailures = { grid?: string; structure?: { reason: string; gridAt: string } };
+// An opt-in facet (the beat grid, the structure, the audio styles) failed and
+// nothing else was asked of the track: a failure for the pass's systemic guard
+// like any other, stamped on that facet's own row alone (each carries its
+// reason, and the structure the grid it was asked on).
+type OptInFailures = { grid?: string; structure?: { reason: string; gridAt: string }; styles?: string };
 class OptInFailure extends Error {
   constructor(readonly failed: OptInFailures) {
     super([
       ...(failed.grid != null ? [failed.grid] : []),
       ...(failed.structure ? [failed.structure.reason] : []),
+      ...(failed.styles != null ? [failed.styles] : []),
     ].join('; '));
   }
 }
@@ -60,6 +62,7 @@ export const ANALYSIS_STEP = {
   score: 'analysis.score',
   grid: 'analysis.grid',
   structure: 'analysis.structure',
+  styles: 'analysis.styles',
   backlog: 'analysis.backlog',
 } as const;
 type AnalysisStepId = typeof ANALYSIS_STEP[keyof typeof ANALYSIS_STEP];
@@ -83,6 +86,7 @@ export function analysisStepDefs(opts: { audioBackfill?: boolean; vocalBackfill?
     ...(beatGridWanted()
       ? [{ id: ANALYSIS_STEP.grid, title: F.STEP_TITLE.grid }, { id: ANALYSIS_STEP.structure, title: F.STEP_TITLE.structure }]
       : []),
+    ...(audioStylesOn() ? [{ id: ANALYSIS_STEP.styles, title: F.STEP_TITLE.styles }] : []),
     ...(wholeFile ? [{ id: ANALYSIS_STEP.backlog, title: F.STEP_TITLE.backlog }] : []),
   ];
 }
@@ -93,6 +97,7 @@ const STEP_DEFAULT_TITLE: Record<AnalysisStepId, string> = {
   [ANALYSIS_STEP.score]: F.STEP_TITLE.score,
   [ANALYSIS_STEP.grid]: F.STEP_TITLE.grid,
   [ANALYSIS_STEP.structure]: F.STEP_TITLE.structure,
+  [ANALYSIS_STEP.styles]: F.STEP_TITLE.styles,
   [ANALYSIS_STEP.backlog]: F.STEP_TITLE.backlog,
 };
 
@@ -294,6 +299,11 @@ export interface AnalyzeStats {
   // The beat grid and structure steps of a planned regular run while a show
   // has Hot Mix on, both steps summed (absent when neither measured a track).
   beatGrid?: { analyzed: number; failed: number; scope: number };
+  // The audio styles step (opt-in, the fallback crowd source): tracks asked,
+  // failed, and how many kept at least one style (absent when it did not run).
+  audioStyles?: { analyzed: number; failed: number; scope: number; guessed: number };
+  // Tracks whose styles answer kept at least one style (the styles facet).
+  stylesGuessed?: number;
 }
 
 // Provenance label stamped into audio_embedding_meta; the worker owns the model.
@@ -459,14 +469,17 @@ export async function runAnalysisPass(opts: AnalyzeOptions = {}): Promise<Analyz
     : null;
   runlog.runLog.skipOpen([ANALYSIS_STEP.grid, ANALYSIS_STEP.structure],
     stats.available ? 'needs whole-file analysis on and an analyzer that measures each product on request' : 'the analyzer did not answer');
-  if (!stats.available) runlog.runLog.skipOpen([ANALYSIS_STEP.backlog, ANALYSIS_STEP.score], 'the analyzer did not answer');
-  if (!lead && !rest) return stats;
+  // The audio styles ask over the facet protocol alone: they run here too.
+  const audioStyles = stats.available ? await runAudioStylesStep(opts.limit, db.allTrackIdsOrdered(), []) : null;
+  if (!stats.available) runlog.runLog.skipOpen([ANALYSIS_STEP.backlog, ANALYSIS_STEP.score, ANALYSIS_STEP.styles], 'the analyzer did not answer');
+  const withStyles = audioStyles ? { audioStyles } : {};
+  if (!lead && !rest) return { ...stats, ...withStyles };
   const wholeFile = {
     analyzed: (lead?.analyzed ?? 0) + (rest?.analyzed ?? 0),
     failed: (lead?.failed ?? 0) + (rest?.failed ?? 0),
     scope: (lead?.scope ?? 0) + (rest?.scope ?? 0),
   };
-  return { ...stats, wholeFile };
+  return { ...stats, wholeFile, ...withStyles };
 }
 
 async function plannedRegularRunAvailable(): Promise<boolean> {
@@ -581,11 +594,15 @@ async function plannedRegularSteps(
   // The grid and structure were the copies' last readers: free them before
   // the backlog, which only streams.
   if (stage) await analyzer.releaseStage(stage.token);
+  // The audio styles for the tracks no person tags (opt-in), this run's new
+  // ones first: before the backlog, so a new untagged track gets its
+  // fallback tags (and its vector refreshed) in the run that found it.
+  const audioStyles = stats.available ? await runAudioStylesStep(opts.limit, ids, plan.items.map(i => i.id)) : null;
   const rest = stats.available
     ? await runWholeFileBackfill({ limit: opts.limit, ids: undefined, step: ANALYSIS_STEP.backlog, noticeSkip: true })
     : null;
   if (!stats.available) {
-    runlog.runLog.skipOpen([ANALYSIS_STEP.score, ANALYSIS_STEP.grid, ANALYSIS_STEP.structure, ANALYSIS_STEP.backlog], 'the analyzer did not answer');
+    runlog.runLog.skipOpen([ANALYSIS_STEP.score, ANALYSIS_STEP.grid, ANALYSIS_STEP.structure, ANALYSIS_STEP.styles, ANALYSIS_STEP.backlog], 'the analyzer did not answer');
   }
   const wholeFile = lead || rest
     ? {
@@ -594,7 +611,63 @@ async function plannedRegularSteps(
         scope: (lead?.scope ?? 0) + (rest?.scope ?? 0),
       }
     : null;
-  return { ...stats, ...(wholeFile ? { wholeFile } : {}), ...(beatGrid ? { beatGrid } : {}) };
+  return { ...stats, ...(wholeFile ? { wholeFile } : {}), ...(beatGrid ? { beatGrid } : {}), ...(audioStyles ? { audioStyles } : {}) };
+}
+
+// The opt-in audio styles (embedding.enrichment.audioStyles): MAEST's guess
+// of a track's Discogs styles, for the tracks audio-styles-policy.ts selects
+// (no Last.fm or Discogs tags; with Discogs tags on, a settled Discogs miss),
+// `--where needs`, the tracks this run just analysed first. Needs the facet
+// protocol and an analyzer that positively reports the facet (a heavy image):
+// otherwise the step is skipped with its reason and nothing else changes.
+// Non-fatal, like the grid steps. null when it measured nothing.
+export async function runAudioStylesStep(
+  limit: number | undefined,
+  ids: readonly string[],
+  analysed: readonly string[],
+): Promise<AnalyzeStats['audioStyles'] | null> {
+  if (!audioStylesOn()) return null;
+  const st = analysisStep(ANALYSIS_STEP.styles);
+  try {
+    if ((await analyzer.facetsAvailable().catch(() => null)) !== true) {
+      st.skip('needs an analyzer that measures each product on request');
+      return null;
+    }
+    // An unknown answer can be a probe that reached the sidecar while its pool
+    // was still starting: ask once more first.
+    if (analyzer.stylesAvailable() == null) await analyzer.refreshCapabilities().catch(() => {});
+    if (analyzer.stylesAvailable() !== true) {
+      const loadError = analyzer.stylesError();
+      if (loadError) {
+        st.skip('MAEST failed to load on the analyzer');
+        runlog.problem('error', F.modelProblem({ product: 'Audio styles', model: 'MAEST', error: loadError, backend: analyzer.backendLabel() }));
+      } else {
+        st.skip('the analyzer does not guess styles (heavy analyzer needed)');
+      }
+      return null;
+    }
+    const plan = planAcoustics({
+      ids: newTracksFirst(ids, analysed),
+      facets: ['styles'],
+      where: { kind: 'needs' },
+      state: db.loadFacetState(planStateFacets(['styles'])),
+      capabilities: { clap: null, demucs: null, tailVocal: null, styles: true },
+      audioStylesSkip: audioStylesSkipFor(),
+      limit,
+    });
+    logRegularPlan(plan);
+    if (plan.items.length === 0) {
+      st.skip('no untagged track is due');
+      return null;
+    }
+    // No vector written: nothing to score.
+    const s = await runAnalysisPassOnce({ plan, scoreAudio: false, step: ANALYSIS_STEP.styles });
+    return { analyzed: s.analyzed, failed: s.failed, scope: s.scope, guessed: s.stylesGuessed ?? 0 };
+  } catch (err) {
+    runlog.problem('warning', `${st.title} stopped (the next run retries): ${F.failureReason(err instanceof Error ? err.message : String(err))}`);
+    st.skip('stopped by an error');
+    return null;
+  }
 }
 
 // The plan's per-product counts, for --verbose (the step's scope line says
@@ -1016,6 +1089,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
         if (f.optIn) {
           if (f.optIn.grid != null) db.writeGridResult(f.id, { failed: f.optIn.grid });
           if (f.optIn.structure) db.writeStructureResult(f.id, { failed: f.optIn.structure.reason }, f.optIn.structure.gridAt);
+          if (f.optIn.styles != null) db.writeAudioStylesResult(f.id, { failed: f.optIn.styles });
         } else db.recordAnalysisFailure(f.id, f.reason);
       } catch (stampErr: any) {
         // Never let bookkeeping end the pass.
@@ -1030,6 +1104,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
   let skippedTracks = 0;
   let audioEmbedded = 0;
   let vocalAnalyzed = 0;
+  let stylesGuessed = 0;
   // Only the quiet-clock state lives here, so it carries across tracks.
   const quietGate: QuietGate = { state: { quietSince: null }, paused: false };
   {
@@ -1056,11 +1131,11 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     const f = useFacets ? plannedFacets.get(songId) : undefined;
     return !!f && f.length > 0 && f.every((x) => db.WHOLE_FILE_LANE_FACETS.includes(x));
   };
-  // The beat grid streams the whole file too, but holds a model: never the
-  // whole-file lane, and never a staged copy either.
+  // The beat grid and the audio styles stream the whole file too, but hold a
+  // model: never the whole-file lane.
   const streamsWholeOnly = (songId: string) => {
     const f = useFacets ? plannedFacets.get(songId) : undefined;
-    return !!f && f.length > 0 && f.every((x) => db.WHOLE_FILE_LANE_FACETS.includes(x) || x === 'grid');
+    return !!f && f.length > 0 && f.every((x) => db.WHOLE_FILE_LANE_FACETS.includes(x) || x === 'grid' || x === 'styles');
   };
   const prefetch = (songId: string): Prefetch =>
     isRanged(songId) || streamsWholeOnly(songId)
@@ -1173,11 +1248,20 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     // The grid's answer is written on its own (writeGridResult): its failure
     // is never the track's analysis failure (library-db/grid.ts).
     let gridResult: db.GridResult | null = null;
-    // The structure's the same way (writeStructureResult).
+    // The structure's the same way (writeStructureResult), and the audio
+    // styles' (writeAudioStylesResult).
     let structureResult: db.StructureResult | null = null;
+    let stylesResult: db.AudioStylesResult | null = null;
     for (const f of requestedFacets) {
       const a = res?.facets[f];
       if (!a) continue;
+      if (f === 'styles') {
+        if (a.status === 'unavailable') continue;
+        if (a.status === 'failed') stylesResult = { failed: a.reason ?? 'failed' };
+        else if (a.status === 'unmeasurable') stylesResult = { unmeasurable: a.reason ?? 'not-measured', version: db.AUDIO_STYLES_FACET_VERSION };
+        else stylesResult = a.styles ? { styles: a.styles } : { failed: 'malformed styles answer' };
+        continue;
+      }
       if (f === 'structure') {
         if (a.status === 'unavailable') continue;
         if (a.status === 'failed') structureResult = { failed: a.reason ?? 'failed' };
@@ -1271,7 +1355,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
       }
     }
     const answered = facets.filter((f) => {
-      if (f === 'grid' || f === 'structure') return false;
+      if (f === 'grid' || f === 'structure' || f === 'styles') return false;
       if (f === 'vocal' && lyricVocal) return true;
       if (missed.has(f)) return false;
       const a = res?.facets[f];
@@ -1279,7 +1363,12 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     });
     const gridAnswered = gridResult != null && !('failed' in gridResult);
     const structureAnswered = structureResult != null && !('failed' in structureResult);
+    const stylesAnswered = stylesResult != null && !('failed' in stylesResult);
     const writeStructure = (r: db.StructureResult) => db.writeStructureResult(id, r, structureGrid!.gridAt, source);
+    const writeStyles = (r: db.AudioStylesResult) => {
+      const { kept } = db.writeAudioStylesResult(id, r, source);
+      if (kept.length) stylesGuessed += 1;
+    };
     // Nothing usable came back: fail the track like a flat analysis would, so
     // the pass's systemic-failure guard sees it. An opt-in facet (grid,
     // structure) that failed alone is an OptInFailure: it counts for that
@@ -1290,22 +1379,26 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
       // still goes through the guard as the track's own.
       if (gridAnswered) db.writeGridResult(id, gridResult!, source);
       if (structureAnswered) writeStructure(structureResult!);
+      if (stylesAnswered) writeStyles(stylesResult!);
       throw new Error([
         ...failures,
         ...(gridResult && 'failed' in gridResult ? [db.facetFailure('grid', gridResult.failed)] : []),
         ...(structureResult && 'failed' in structureResult ? [db.facetFailure('structure', structureResult.failed)] : []),
+        ...(stylesResult && 'failed' in stylesResult ? [db.facetFailure('styles', stylesResult.failed)] : []),
       ].join('; '));
     }
-    if (answered.length === 0 && !gridAnswered && !structureAnswered) {
+    if (answered.length === 0 && !gridAnswered && !structureAnswered && !stylesAnswered) {
       const optIn: OptInFailures = {
         ...(gridResult && 'failed' in gridResult ? { grid: gridResult.failed } : {}),
         ...(structureResult && 'failed' in structureResult ? { structure: { reason: structureResult.failed, gridAt: structureGrid!.gridAt } } : {}),
+        ...(stylesResult && 'failed' in stylesResult ? { styles: stylesResult.failed } : {}),
       };
-      if (optIn.grid != null || optIn.structure) throw new OptInFailure(optIn);
+      if (optIn.grid != null || optIn.structure || optIn.styles != null) throw new OptInFailure(optIn);
       return { kind: 'skipped' };
     }
     if (gridResult) db.writeGridResult(id, gridResult, source);
     if (structureResult) writeStructure(structureResult);
+    if (stylesResult) writeStyles(stylesResult);
     if (answered.length === 0) return { kind: 'analyzed', audioEmbedded: false, vocalAnalyzed: false };
     if (failures.length > 0) w.failed = failures.join('; ');
     if (wroteClap && !audioMetaStamped) {
@@ -1635,11 +1728,14 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
   // Stems refused on a track whose other work was done: the step is partial.
   const shareMissing = !left ? stemsNotSaved : 0;
   st.done({
-    summary: F.analysisSummary({
-      done: analyzed, failed, left,
-      products: [[F.PRODUCT.clap, audioEmbedded], [F.PRODUCT.vocal, vocalAnalyzed]],
-      stems: { asked: stemsAsked, saved: stemsSaved, shareMissing },
-    }),
+    // The audio styles step says what it is for: the fallback crowd source.
+    summary: opts.step === ANALYSIS_STEP.styles
+      ? F.audioStylesSummary({ done: analyzed, failed, left, guessed: stylesGuessed })
+      : F.analysisSummary({
+        done: analyzed, failed, left,
+        products: [[F.PRODUCT.clap, audioEmbedded], [F.PRODUCT.vocal, vocalAnalyzed]],
+        stems: { asked: stemsAsked, saved: stemsSaved, shareMissing },
+      }),
     outcome: shareMissing ? 'partial' : F.outcomeOf({ done: analyzed, failed, left }),
   });
 
@@ -1648,5 +1744,5 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
   // tower. A step that wrote no vector skips it (scoreAudio false).
   if (opts.scoreAudio !== false) await scoreAudioMoods();
 
-  return { available: true, backend, analyzed, failed, scope: ids.length, audioEmbedded, vocalAnalyzed };
+  return { available: true, backend, analyzed, failed, scope: ids.length, audioEmbedded, vocalAnalyzed, stylesGuessed };
 }

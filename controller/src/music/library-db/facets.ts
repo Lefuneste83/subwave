@@ -51,8 +51,12 @@ import { GRID_FACET_VERSION, GRID_SOURCE_SELECT, ensureGridTable, type GridStatu
 import {
   STRUCTURE_FACET_VERSION, STRUCTURE_SOURCE_SELECT, deriveStructureRow, ensureStructureTable, type StructureSourceRow,
 } from './structure.js';
+import {
+  AUDIO_STYLES_FACET_VERSION, AUDIO_STYLES_SOURCE_SELECT, deriveAudioStylesRow, type AudioStylesSourceRow,
+} from './audio-styles.js';
+import { audioStylesFallbackSql, type AudioStylesContext } from '../audio-styles-policy.js';
 
-export const FACETS = ['head', 'loudness', 'tail', 'clap', 'vocal', 'stems', 'edges', 'grid', 'structure', 'year'] as const;
+export const FACETS = ['head', 'loudness', 'tail', 'clap', 'vocal', 'stems', 'edges', 'grid', 'structure', 'styles', 'year'] as const;
 export type Facet = (typeof FACETS)[number];
 // The facets the audio analyzer produces. An analysis failure (analyze_fail_count,
 // analyze_error) counts against these only: it says nothing about a MusicBrainz
@@ -69,8 +73,10 @@ export function isAnalysisFacet(f: Facet): f is AnalysisFacet {
 // track's shared analysis failure count, never counted as a library problem
 // when unmeasurable. The whole-track beat grid is one (heavy analyzer
 // only; a track with no steady pulse has none, and that is no fault), and so is
-// the per-bar structure measured on it (library-db/structure.ts).
-export const OPT_IN_FACETS: readonly Facet[] = ['grid', 'structure'];
+// the per-bar structure measured on it (library-db/structure.ts), and so are
+// the audio styles (library-db/audio-styles.ts), guessed only for the tracks
+// no person tags (music/audio-styles-policy.ts).
+export const OPT_IN_FACETS: readonly Facet[] = ['grid', 'structure', 'styles'];
 export function isOptInFacet(f: Facet): boolean {
   return OPT_IN_FACETS.includes(f);
 }
@@ -95,6 +101,9 @@ export type FacetStatus = 'ok' | 'unmeasurable' | 'failed';
 // structure = the per-bar structure on that grid (library-db/structure.ts); its
 // version is the analyzer's STRUCTURE_VERSION, one below when the grid it was
 // measured on has been re-measured since.
+// styles = the Discogs styles guessed from the audio (MAEST,
+// library-db/audio-styles.ts); its version is the analyzer's STYLES_VERSION,
+// read off its own column.
 // tail v3 = a placed window (v2) whose outro carries the short-term loudness
 // curve the audible-end cut of a fade reads (music/loudness-curve.ts); v2 = a
 // window ending where the music stops (placed from the stored edges), without
@@ -111,6 +120,7 @@ export const FACET_VERSIONS: Readonly<Record<Facet, number>> = {
   edges: 1,
   grid: GRID_FACET_VERSION,
   structure: STRUCTURE_FACET_VERSION,
+  styles: AUDIO_STYLES_FACET_VERSION,
   year: 1,
 };
 
@@ -245,7 +255,7 @@ export type FacetSource = 'seed' | 'full' | 'capped' | 'unknown' | 'url' | 'anal
 
 // What a facet status is derived from: the `tracks` columns, reduced to flags
 // in SQL (FACET_SOURCE_SELECT) so the seed never loads the JSON payloads.
-export interface FacetSourceRow extends StructureSourceRow {
+export interface FacetSourceRow extends StructureSourceRow, AudioStylesSourceRow {
   analysis_version: number | null;
   has_loudness: number;      // loudness_lufs IS NOT NULL
   has_tail_silence: number;  // tail_silence_ms IS NOT NULL
@@ -290,7 +300,8 @@ export const FACET_SOURCE_SELECT =
    original_year_source,
    original_year_checked_at IS NOT NULL               AS year_checked,
    ${GRID_SOURCE_SELECT},
-   ${STRUCTURE_SOURCE_SELECT}`;
+   ${STRUCTURE_SOURCE_SELECT},
+   ${AUDIO_STYLES_SOURCE_SELECT}`;
 
 export interface DerivedFacet {
   facet: Facet;
@@ -402,6 +413,11 @@ export function deriveFacetRows(
   // (structure.ts deriveStructureRow): never the track's failure count.
   const structure = deriveStructureRow(row);
   if (structure) out.push({ facet: 'structure', ...structure, measuredVersion: true });
+
+  // The audio styles' state is their own columns', failures included: never
+  // the track's analysis failure count (audio-styles.ts).
+  const styles = deriveAudioStylesRow(row);
+  if (styles) out.push({ facet: 'styles', ...styles, measuredVersion: true });
 
   // Year. Its rows never take the analysis failure count.
   if (!row.year_suspect) {
@@ -627,7 +643,7 @@ export function facetDerivationStamp(): string {
   // (`no-curve`, one version below): the stations that ran the pass early.
   // Revision 7 marks a placed tail without its loudness curve `no-curve`
   // (upstream's own revision 6, which a fork station had already passed).
-  // Adding a facet (year, grid, structure) changes FACET_VERSIONS, which
+  // Adding a facet (year, grid, structure, styles) changes FACET_VERSIONS, which
   // re-derives on its own; with no grid stored yet that re-derive leaves every
   // row as it was (a stored grid without trusted bars gains a settled
   // `structure / no-bars` row).
@@ -821,14 +837,19 @@ export function clearFacetFailures(id?: string): void {
 // Tracks with work for `facet`: never attempted, measured by an older version,
 // or failed fewer than FACET_MAX_ATTEMPTS times. Ordered for stable resumption.
 // The year facet has its own retry rule (yearLookupDueIds).
-export function facetNeedsIds(facet: Facet, limit?: number): string[] {
+// The audio styles are due only for the tracks their fallback policy selects
+// (audio-styles-policy.ts, with whether Discogs tags are on: `audioStyles`;
+// absent = on, so only a settled Discogs miss counts).
+export interface FacetNeedsOpts { audioStyles?: AudioStylesContext }
+export function facetNeedsIds(facet: Facet, limit?: number, opts: FacetNeedsOpts = {}): string[] {
   if (facet === 'year') return yearLookupDueIds(Date.now(), limit);
   if (isOptInFacet(facet)) {
     // Its own attempts, never the track's analysis failure count (grid.ts).
     // The structure is measured on a grid: a track without one is not due
     // (the planner's `no-grid`); one whose bars are not trusted has a
     // settled no-bars row.
-    const needsGrid = facet === 'structure' ? 'AND EXISTS (SELECT 1 FROM track_grid g WHERE g.track_id = t.id)' : '';
+    const needsGrid = facet === 'structure' ? 'AND EXISTS (SELECT 1 FROM track_grid g WHERE g.track_id = t.id)'
+      : facet === 'styles' ? `AND ${audioStylesFallbackSql(opts.audioStyles ?? { discogsOn: true }, 't.')}` : '';
     const sql =
       `SELECT t.id FROM tracks t
          LEFT JOIN track_facet_status s ON s.track_id = t.id AND s.facet = ?
@@ -888,13 +909,13 @@ export interface FacetCount {
 }
 
 // Per-facet counts for the coverage preview and the consistency check.
-export function facetCounts(): FacetCount[] {
-  return facetCountsOf(FACETS);
+export function facetCounts(opts: FacetNeedsOpts = {}): FacetCount[] {
+  return facetCountsOf(FACETS, opts);
 }
 
 // The same counts for some facets only (the Library panel's beat grid and
 // structure rows, library-coverage.ts), in FACETS order.
-export function facetCountsOf(facets: readonly Facet[]): FacetCount[] {
+export function facetCountsOf(facets: readonly Facet[], opts: FacetNeedsOpts = {}): FacetCount[] {
   const d = requireDb();
   const total = (d.prepare('SELECT COUNT(*) AS n FROM tracks').get() as { n: number }).n;
   const stmt = d.prepare(
@@ -921,7 +942,8 @@ export function facetCountsOf(facets: readonly Facet[]): FacetCount[] {
       missing,
       outdated: r.outdated ?? 0,
       // A track without a grid has no structure to measure: not due.
-      needs: facet === 'structure' ? facetNeedsIds('structure').length : missing + (r.dueRows ?? 0),
+      // The audio styles are due only where their fallback policy says.
+      needs: facet === 'structure' || facet === 'styles' ? facetNeedsIds(facet, undefined, opts).length : missing + (r.dueRows ?? 0),
     };
   });
 }

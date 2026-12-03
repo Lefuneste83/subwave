@@ -64,6 +64,8 @@ export interface OverviewRow {
   // Only on a row Discogs has tagged (the opt-in): read in a second, narrow
   // pass (discogsTagsById) so the main one keeps its covering index.
   discogsTags?: string[] | null;
+  // Only on a row the audio styles opt-in guessed styles for, the same way.
+  audioStyles?: string[] | null;
   durationSec: number | null;
   tagged: boolean;
   ready: boolean;
@@ -161,9 +163,26 @@ function discogsTagsById(): Map<string, string[]> {
   return out;
 }
 
+// The rows with audio styles (the fallback crowd source), through
+// idx_tracks_audio_styles, the same way.
+function audioStylesById(): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  try {
+    const rows = db.requireDb()
+      .prepare('SELECT id, audio_styles FROM tracks WHERE audio_styles IS NOT NULL')
+      .all() as Array<{ id: string; audio_styles: string }>;
+    for (const r of rows) {
+      const tags = parseList(r.audio_styles);
+      if (tags?.length) out.set(r.id, tags);
+    }
+  } catch { /* a database without the column: no audio styles */ }
+  return out;
+}
+
 function readRows(): OverviewRow[] {
   const raw = db.requireDb().prepare(overviewRowsSql()).all() as Array<Record<string, any>>;
   const discogs = discogsTagsById();
+  const audioStyles = audioStylesById();
   return raw.map(r => {
     const genres = parseList(r.genres);
     return {
@@ -184,6 +203,7 @@ function readRows(): OverviewRow[] {
       audioMoods: parseList(r.audio_moods) ?? [],
       lastfmTags: parseList(r.lastfm_tags) ?? [],
       ...(discogs.has(r.id) ? { discogsTags: discogs.get(r.id) } : {}),
+      ...(audioStyles.has(r.id) ? { audioStyles: audioStyles.get(r.id) } : {}),
       durationSec: typeof r.duration_sec === 'number' ? r.duration_sec : null,
       tagged: r.tagged === 1,
       ready: r.ready === 1,

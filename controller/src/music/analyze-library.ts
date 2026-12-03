@@ -53,6 +53,7 @@ import { analysisPart, formatPlan, parseFacets, parseWhere, planAcoustics, planS
 import { runYearLookups, yearSources } from './original-year.js';
 import { acquireStandaloneLock, installPidfileCleanup } from './tagger-lock.js';
 import { walkFileInfo } from './tag-library/flags.js';
+import { audioStylesSkipFor } from './audio-styles.js';
 import { reembedNewlyMarked } from './tag-library/embed.js';
 
 // TRUNCATE-checkpoint the library DB on every exit path, else this bulk writer
@@ -138,7 +139,11 @@ async function buildFacetPlan(args: string[], limit: number | undefined): Promis
       tailLoudnessCurve: available ? analyzer.tailLoudnessCurveAvailable() : null,
       grid: available ? analyzer.gridAvailable() : null,
       structure: available ? analyzer.structureAvailable() : null,
+      styles: available ? analyzer.stylesAvailable() : null,
     },
+    // The audio styles are guessed only for the tracks their fallback policy
+    // selects (audio-styles-policy.ts), whatever the --where.
+    ...(facets.includes('styles') ? { audioStylesSkip: audioStylesSkipFor() } : {}),
     limit,
   });
 }

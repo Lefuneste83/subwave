@@ -257,6 +257,8 @@ export interface TrackDetail {
     // Absent from an older controller: the dossier then shows lastfmTags alone.
     crowdTagGroups?: Array<{ label: string; tags: string[] }>;
     discogsRef?: string | null;
+    // The model behind an 'Audio styles' group (absent from older controllers).
+    audioStylesModel?: string | null;
     lyricExcerpt: string | null;
     bpm: number | null;
     musicalKey: string | null;
@@ -873,4 +875,13 @@ export function buildMockDetail(track: ObsTrack): TrackDetail {
     audioEmbedding: track.analysed ? embeddingVector(seed ^ 0x9e37, 512) : null,
     mixNext: [],
   };
+}
+
+// A crowd tag group's caption in the dossier. The styles guessed from the
+// audio (the fallback source, read only for a track no person tags) say so,
+// with the model's short name, so they never read as a person's tags.
+export function crowdGroupTitle(label: string, model?: string | null): string {
+  if (label !== 'Audio styles') return label.toUpperCase();
+  const short = model && /maest/i.test(model) ? 'MAEST' : model ? model.split('/').pop()!.toUpperCase() : 'MAEST';
+  return `FROM THE SOUND (${short})`;
 }

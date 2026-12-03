@@ -17,6 +17,7 @@ import { parseLoudnessCurve, type LoudnessCurve } from './loudness-curve.js';
 import { parseWholeLoudnessCurve, type WholeLoudnessCurve } from './whole-loudness-curve.js';
 import { phaseSourceOrNull, type GridAnswer, type GridSegment } from './library-db/grid.js';
 import { parseStructureBars, type StructureAnswer, type StructureGrid } from './library-db/structure.js';
+import { parseAudioStylesAnswer, type AudioStylesAnswer } from './library-db/audio-styles.js';
 import { getDb, trackFileSize } from './library-db.js';
 
 // A structural span over the track, in ms. Contiguous over the analysed
@@ -294,6 +295,9 @@ interface WorkerMessage {
   grid_capable?: boolean;
   // The per-bar structure (numpy/scipy + ffmpeg). Older workers never emit it.
   structure_capable?: boolean;
+  // The audio styles (MAEST: torch + transformers + ffmpeg, heavy images).
+  // Older workers never emit it.
+  styles_capable?: boolean;
   // Tail answers carry the tail's short-term loudness curve (tail v3). Absent
   // on workers that predate it.
   tail_loudness_curve_capable?: boolean;
@@ -362,12 +366,14 @@ let _localWholeFileCapable: boolean | null = null;
 let _localLoudnessCurveCapable: boolean | null = null;
 let _localGridCapable: boolean | null = null;
 let _localStructureCapable: boolean | null = null;
+let _localStylesCapable: boolean | null = null;
 let _localTailCurveCapable: boolean | null = null;
 let _localTextCapable: boolean | null = null;
 // Local twins of _sidecarAudioError / _sidecarVocalError — see there.
 let _localAudioError: string | null = null;
 let _localVocalError: string | null = null;
 let _localGridError: string | null = null;
+let _localStylesError: string | null = null;
 
 // A reported failure beats the ready line's find_spec probe, and is applied
 // downward only.
@@ -378,6 +384,11 @@ function noteLocalCapabilityLoss(msg: WorkerMessage): void {
   if (typeof lost.beat_grid === 'string') {
     _localGridCapable = false;
     _localGridError = lost.beat_grid;
+  }
+  // A MAEST load that failed (the first-use download included).
+  if (typeof lost.audio_styles === 'string') {
+    _localStylesCapable = false;
+    _localStylesError = lost.audio_styles;
   }
   if (typeof lost.audio_embedding === 'string') {
     if (_localAudioError !== lost.audio_embedding) {
@@ -434,6 +445,7 @@ function startWorker(): Promise<void> {
           _localLoudnessCurveCapable = typeof msg.loudness_curve_capable === 'boolean' ? msg.loudness_curve_capable : null;
           _localGridCapable = typeof msg.grid_capable === 'boolean' ? msg.grid_capable : null;
           _localStructureCapable = typeof msg.structure_capable === 'boolean' ? msg.structure_capable : null;
+          if (_localStylesError === null) _localStylesCapable = typeof msg.styles_capable === 'boolean' ? msg.styles_capable : null;
           _localTailCurveCapable = typeof msg.tail_loudness_curve_capable === 'boolean' ? msg.tail_loudness_curve_capable : null;
         }
         // After the ready assignments, so a reported loss always wins.
@@ -627,6 +639,7 @@ let _sidecarWholeFileCapable: boolean | null = null;
 let _sidecarLoudnessCurveCapable: boolean | null = null;
 let _sidecarGridCapable: boolean | null = null;
 let _sidecarStructureCapable: boolean | null = null;
+let _sidecarStylesCapable: boolean | null = null;
 let _sidecarTailCurveCapable: boolean | null = null;
 // Keeps a run's whole-file copies (`stage_key`, docker/analyzer/server.py
 // StageCache); null on a sidecar that predates it.
@@ -645,6 +658,8 @@ let _sidecarVocalError: string | null = null;
 // Beat This! (`analyze_grid_error`): read for the run log, which names the
 // model a skipped beat grid failed to load.
 let _sidecarGridError: string | null = null;
+// MAEST (`analyze_styles_error`): why the audio styles are unavailable.
+let _sidecarStylesError: string | null = null;
 // Base URL that last reported the 'analyze' engine — what sidecarRequest POSTs
 // to. Set by sidecarReachable; '' until a probe succeeds.
 let _sidecarBase = '';
@@ -666,6 +681,8 @@ async function probeSidecar(url: string): Promise<boolean> {
       analyze_loudness_curve_capable?: boolean | null;
       analyze_grid_capable?: boolean | null;
       analyze_structure_capable?: boolean | null;
+      analyze_styles_capable?: boolean | null;
+      analyze_styles_error?: string | null;
       analyze_tail_loudness_curve_capable?: boolean | null;
       analyze_stage_capable?: boolean | null;
       analyze_whole_file_concurrency?: number | null;
@@ -686,6 +703,8 @@ async function probeSidecar(url: string): Promise<boolean> {
       _sidecarLoudnessCurveCapable = typeof body.analyze_loudness_curve_capable === 'boolean' ? body.analyze_loudness_curve_capable : null;
       _sidecarGridCapable = typeof body.analyze_grid_capable === 'boolean' ? body.analyze_grid_capable : null;
       _sidecarStructureCapable = typeof body.analyze_structure_capable === 'boolean' ? body.analyze_structure_capable : null;
+      _sidecarStylesCapable = typeof body.analyze_styles_capable === 'boolean' ? body.analyze_styles_capable : null;
+      _sidecarStylesError = typeof body.analyze_styles_error === 'string' ? body.analyze_styles_error : null;
       _sidecarTailCurveCapable = typeof body.analyze_tail_loudness_curve_capable === 'boolean' ? body.analyze_tail_loudness_curve_capable : null;
       _sidecarStageCapable = typeof body.analyze_stage_capable === 'boolean' ? body.analyze_stage_capable : null;
       _sidecarWholeFileConcurrency = Number.isInteger(body.analyze_whole_file_concurrency) && (body.analyze_whole_file_concurrency as number) > 0
@@ -899,6 +918,23 @@ export function gridAvailable(): boolean | null {
 export function structureAvailable(): boolean | null {
   if (_backend === 'sidecar') return _sidecarStructureCapable;
   if (_backend === 'local') return _localStructureCapable;
+  return null;
+}
+
+// The audio styles (`styles` facet, library-db/audio-styles.ts). Planned only
+// on `=== true`, like the grid: a lean image answers unavailable, and an
+// analyzer that predates the facet refuses a request naming it.
+export function stylesAvailable(): boolean | null {
+  if (_backend === 'sidecar') return _sidecarStylesCapable;
+  if (_backend === 'local') return _localStylesCapable;
+  return null;
+}
+
+// Why the audio styles are unavailable when MAEST failed to load (its
+// first-use download included); null for a lean image or an older analyzer.
+export function stylesError(): string | null {
+  if (_backend === 'sidecar') return _sidecarStylesError;
+  if (_backend === 'local') return _localStylesError;
   return null;
 }
 
@@ -1356,7 +1392,7 @@ export async function analyzePathWithUrlFallback(
 // the backend advertises it; callers fall back to the flat request otherwise.
 // ---------------------------------------------------------------------------
 
-export type FacetName = 'head' | 'loudness' | 'tail' | 'clap' | 'vocal' | 'stems' | 'edges' | 'grid' | 'structure';
+export type FacetName = 'head' | 'loudness' | 'tail' | 'clap' | 'vocal' | 'stems' | 'edges' | 'grid' | 'structure' | 'styles';
 // Read off one decode of the WHOLE file (the stream URL, or a staged copy
 // known to be complete), not the analysis windows.
 export const WHOLE_FILE_FACET_NAMES: readonly FacetName[] = ['loudness', 'edges'];
@@ -1368,8 +1404,10 @@ const readsWholeFile = (body: Record<string, unknown>) =>
 const readsGrid = (body: Record<string, unknown>) => Array.isArray(body.facets) && body.facets.includes('grid');
 // So does the per-bar structure (its own mono decode of the whole file).
 const readsStructure = (body: Record<string, unknown>) => Array.isArray(body.facets) && body.facets.includes('structure');
+// And the audio styles (three windows out of one decode of the whole file).
+const readsStyles = (body: Record<string, unknown>) => Array.isArray(body.facets) && body.facets.includes('styles');
 const readsStream = (body: Record<string, unknown>) =>
-  readsWholeFile(body) || readsGrid(body) || readsStructure(body) || body.tail_window != null;
+  readsWholeFile(body) || readsGrid(body) || readsStructure(body) || readsStyles(body) || body.tail_window != null;
 
 // THE deadline of an analyze request, flat or facet, local worker or sidecar.
 // One that may decode from the stream URL (readsStream: the whole-file facets,
@@ -1400,6 +1438,9 @@ export interface FacetAnswer {
   // structure: the measured bars (parseStructureAnswer), null when the answer
   // is not ok or malformed.
   structure?: StructureAnswer | null;
+  // styles: the guessed styles (library-db/audio-styles.ts
+  // parseAudioStylesAnswer), null when the answer is not ok or malformed.
+  styles?: AudioStylesAnswer | null;
 }
 
 export interface FacetSourceInfo {
@@ -1570,6 +1611,7 @@ export function parseFacetAnswer(msg: WorkerMessage): FacetAnalysis {
       tailVocalRanges: parseVocalRanges(data.tail_vocal_ranges),
       ...(name === 'grid' ? { grid: status === 'ok' ? parseGridAnswer(data) : null } : {}),
       ...(name === 'structure' ? { structure: status === 'ok' ? parseStructureAnswer(data) : null } : {}),
+      ...(name === 'styles' ? { styles: status === 'ok' ? parseAudioStylesAnswer(data) : null } : {}),
     };
   }
   const src = (msg.source ?? {}) as Record<string, unknown>;

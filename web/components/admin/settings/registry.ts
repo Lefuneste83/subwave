@@ -335,6 +335,7 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Last.fm tags', section: 'library', card: 'Enrichment', keywords: 'crowd tags embed text' },
   { label: 'Last.fm track tags', section: 'library', card: 'Enrichment', keywords: 'lastfm per song crowd tags backfill' },
   { label: 'Tags from Discogs (genres and styles, per album)', section: 'library', card: 'Enrichment', keywords: 'discogs styles genres album crowd tags lastfm replacement' },
+  { label: 'Styles from the sound (for untagged tracks)', section: 'library', card: 'Enrichment', keywords: 'audio styles maest model analyzer untagged fallback crowd tags discogs guess' },
   { label: 'Lyrics', section: 'library', card: 'Enrichment', keywords: 'lyrics embed text' },
 
   // ── web search ─────────────────────────────────────────────────────────────

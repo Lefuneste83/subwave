@@ -10,6 +10,11 @@ import {
 import {
   deleteStructureRow, recordStructureFailure, recordStructureUnmeasurable, writeStructure, type StructureAnswer,
 } from './structure.js';
+import {
+  CLEAR_AUDIO_STYLES_SQL, recordAudioStylesFailure, recordAudioStylesUnmeasurable, writeAudioStyles, type AudioStylesAnswer,
+} from './audio-styles.js';
+import { selectAudioStyles } from '../audio-styles-policy.js';
+import { crowdTagGroups } from '../crowd-tags-policy.js';
 import { deleteGridRow, forgetGridHead, getGrid, recordGridFailure, recordGridUnmeasurable, setGridApplied, setGridOutro, writeGrid, type GridAnswer, type TrackGrid } from './grid.js';
 import { gridBarsWithin, gridBeatsWithin, gridDecision, gridTempoWithin, headWindowEndMs, type GridDecision } from '../grid-policy.js';
 import type { FileInfo, TagWrite, TrackEnrichment, TrackKeyRange, TrackMeta, TrackOutro, TrackPaceSpan, TrackRecord, TrackRow, TrackSection } from './types.js';
@@ -451,7 +456,8 @@ export function clearTrackAudio(id: string, fileSize?: number | null): void {
          outro_json = NULL, tail_silence_ms = NULL, tail_start_ms = NULL, tail_version = NULL,
          lead_silence_ms = NULL, edge_lead_ms = NULL, edge_tail_ms = NULL, decoded_duration_ms = NULL,
          stems_at = NULL, stems_tail_misses = NULL, map_x = NULL, map_y = NULL,
-         analyze_error = NULL, analyze_failed_at = NULL, analyze_fail_count = NULL
+         analyze_error = NULL, analyze_failed_at = NULL, analyze_fail_count = NULL,
+         ${CLEAR_AUDIO_STYLES_SQL}
        WHERE id = ?`,
     ).run(id);
     d.prepare('DELETE FROM track_audio_vectors WHERE id = ?').run(id);
@@ -1632,6 +1638,59 @@ export function writeStructureResult(id: string, r: StructureResult, gridAt: str
     else recordStructureFailure(id, r.failed, gridAt);
     syncTrackFacets(id, { source });
   })();
+}
+
+// The `styles` facet's answer (library-db/audio-styles.ts), written on its own
+// like the grid's and for the same reason: its failures are never the track's
+// analysis failures. The styles kept are the policy's (selectAudioStyles). The
+// embed text carries the crowd tags (embeddings.formatTrackText), so a row
+// whose crowd tag groups really changed (a guess read because no person tags
+// the track) has its text vector marked dirty; a guess stored under human
+// tags changes no text and marks nothing.
+export type AudioStylesResult =
+  | { styles: AudioStylesAnswer }
+  | { unmeasurable: string; version: number }
+  | { failed: string };
+
+function crowdGroupsOf(id: string): string {
+  const r = requireDb().prepare('SELECT lastfm_tags, discogs_tags, audio_styles FROM tracks WHERE id = ?').get(id) as
+    | { lastfm_tags: string | null; discogs_tags: string | null; audio_styles: string | null }
+    | undefined;
+  if (!r) return '[]';
+  return JSON.stringify(crowdTagGroups({
+    lastfmTags: r.lastfm_tags ? safeParseArray(r.lastfm_tags) : null,
+    discogsTags: r.discogs_tags ? safeParseArray(r.discogs_tags) : null,
+    audioStyles: r.audio_styles ? safeParseArray(r.audio_styles) : null,
+  }));
+}
+
+export function writeAudioStylesResult(id: string, r: AudioStylesResult, source: FacetSource = 'url'): { kept: string[] } {
+  const d = requireDb();
+  let kept: string[] = [];
+  d.transaction(() => {
+    const before = crowdGroupsOf(id);
+    if ('styles' in r) {
+      kept = selectAudioStyles(r.styles.scores);
+      writeAudioStyles(id, r.styles, kept);
+    } else if ('unmeasurable' in r) recordAudioStylesUnmeasurable(id, r.version, r.unmeasurable);
+    else recordAudioStylesFailure(id, r.failed);
+    syncTrackFacets(id, { source });
+    if (crowdGroupsOf(id) !== before) markTextVectorDirty(id);
+  })();
+  return { kept };
+}
+
+// What the audio styles fallback policy (audio-styles-policy.ts) reads, for
+// every track: one narrow read for a planner pass.
+export interface AudioStylesPolicyRow { id: string; lastfmTags: string[] | null; discogsTags: string[] | null; discogsTagsAt: string | null }
+export function audioStylesPolicyRows(): AudioStylesPolicyRow[] {
+  return (requireDb().prepare('SELECT id, lastfm_tags, discogs_tags, discogs_tags_at FROM tracks').all() as Array<Record<string, any>>)
+    .map((r) => ({
+      id: r.id,
+      lastfmTags: r.lastfm_tags ? safeParseArray(r.lastfm_tags) : null,
+      discogsTags: r.discogs_tags ? safeParseArray(r.discogs_tags) : null,
+      discogsTagsAt: r.discogs_tags_at ?? null,
+    }));
 }
 
 // The whole-track grid over the head analysis's tempo and bar lines (F17):

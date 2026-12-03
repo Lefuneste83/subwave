@@ -13,6 +13,8 @@ import { lastfmKeyRefusedLine, listAfterArtistLookup } from '../../music/lastfm-
 import { discogsTagsEnabled } from '../../music/discogs-tags.js';
 import { albumSearchFor, discogsAlbumKey } from '../../music/discogs-tags-policy.js';
 import { answerDiscogsAlbum, discogsAlbumJob } from '../../music/tag-library/discogs-tags-pass.js';
+import { audioStylesOn, audioStylesWantedFor } from '../../music/audio-styles.js';
+import * as analyzer from '../../music/analyzer.js';
 import * as musicbrainz from '../../music/musicbrainz.js';
 import { lookupOriginalYearAnySource } from '../../music/original-year.js';
 import * as settings from '../../settings.js';
@@ -403,6 +405,32 @@ router.post('/library/retag', requireAdmin, async (req, res) => {
       }
     }
 
+    // 2c. The styles guessed from the audio (opt-in): re-runs the fallback
+    // policy on the row the steps above left (a track Last.fm or Discogs now
+    // tags is not asked, and keeps any stored guess unread), then asks the
+    // analyzer like the tagging run's step. Skipped silently on an analyzer
+    // that does not guess styles (a lean image). A failure keeps what the row
+    // holds.
+    if (audioStylesOn()) {
+      try {
+        const t = db.getTrack(id);
+        if (t && audioStylesWantedFor(t) && (await analyzer.facetsAvailable().catch(() => null)) === true
+          && analyzer.stylesAvailable() === true) {
+          const res = await analyzer.analyzeFacets(id, { facets: ['styles'] });
+          const a = res.facets.styles;
+          if (a && a.status !== 'unavailable') {
+            db.writeAudioStylesResult(id,
+              a.status === 'failed' ? { failed: a.reason ?? 'failed' }
+                : a.status === 'unmeasurable' ? { unmeasurable: a.reason ?? 'not-measured', version: db.AUDIO_STYLES_FACET_VERSION }
+                  : a.styles ? { styles: a.styles } : { failed: 'malformed styles answer' });
+            if (a.status === 'failed') queue.log('warn', `/library/retag styles ${id}: ${a.reason ?? 'failed'}`);
+          }
+        }
+      } catch (err) {
+        queue.log('warn', `/library/retag styles ${id}: ${err.message}`);
+      }
+    }
+
     // The stored row as the steps above left it (enrichment, original year), for
     // the embed and the tagger alike. Retag measures nothing, so its acoustics
     // are what the analyzer last wrote.
@@ -426,7 +454,7 @@ router.post('/library/retag', requireAdmin, async (req, res) => {
             genres: subsonic.songGenres(song),
             eraYear,
           },
-          { lastfmTags, discogsTags: rec?.discogsTags ?? null, lyricExcerpt },
+          { lastfmTags, discogsTags: rec?.discogsTags ?? null, audioStyles: rec?.audioStyles ?? null, lyricExcerpt },
           acoustics,
         );
         // Must match the task-prefix mode the rest of the index was built in.

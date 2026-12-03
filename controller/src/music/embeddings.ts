@@ -4,7 +4,7 @@
 
 import { embedMany } from 'ai';
 import { soundDescriptors, type TrackAcoustics } from './sound-line.js';
-import { crowdTagGroups } from './crowd-tags-policy.js';
+import { crowdTagGroups, crowdTagLineLabel } from './crowd-tags-policy.js';
 import {
   embeddingModel,
   activeEmbeddingModelLabel,
@@ -49,6 +49,10 @@ export interface TrackEnrichment {
   // the `Last.fm:` one, through crowd-tags-policy.crowdTagGroups. Absent or
   // empty prints exactly what the text held before the source existed.
   discogsTags?: string[] | null;
+  // The styles guessed from the audio (opt-in): a "Styles guessed from the
+  // audio:" line, only for a track with neither of the two above
+  // (crowd-tags-policy.ts). Absent or empty prints what the text held before.
+  audioStyles?: string[] | null;
   lyricExcerpt?: string | null;
 }
 
@@ -135,7 +139,7 @@ export function formatTrackText(
     `· ${song.album || 'Unknown Album'} (${song.year ?? '?'}) [${genre || '?'}]`;
   const lines = [head];
   for (const group of crowdTagGroups(enrich)) {
-    if (group.tags.length) lines.push(`${group.label}: ${group.tags.join(', ')}`);
+    if (group.tags.length) lines.push(`${crowdTagLineLabel(group.label)}: ${group.tags.join(', ')}`);
   }
   if (enrich?.lyricExcerpt) {
     const trimmed = enrich.lyricExcerpt.slice(0, LYRIC_EXCERPT_CHARS).replace(/\s+/g, ' ').trim();

@@ -196,6 +196,9 @@ const STATS_INDEXES: Array<[name: string, sql: string]> = [
   // the rows that opt-in has tagged, so it costs nothing on a station without.
   // Names a column added by name, like idx_tracks_era_open, so it goes last.
   ['idx_tracks_discogs_tags', 'CREATE INDEX IF NOT EXISTS idx_tracks_discogs_tags ON tracks(id, discogs_tags) WHERE discogs_tags IS NOT NULL'],
+  // The counts line's audio styles read (library-overview.ts audioStylesById),
+  // the same way: only the rows the opt-in guessed styles for.
+  ['idx_tracks_audio_styles', 'CREATE INDEX IF NOT EXISTS idx_tracks_audio_styles ON tracks(id, audio_styles) WHERE audio_styles IS NOT NULL'],
 ];
 // Fork: the pre-review counts line built this index on fork stations (upstream
 // never shipped it); replaced by one of the above, dropped at open so it stops

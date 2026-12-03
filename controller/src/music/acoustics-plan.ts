@@ -19,6 +19,7 @@ import {
 } from './library-db/facets.js';
 import { analysisRetryAllowed, tailVocalBackfillAvailable } from './analyze-capability.js';
 import { yearRetryDue } from './original-year-policy.js';
+import type { AudioStylesSkip } from './audio-styles-policy.js';
 
 export type { FacetCell };
 
@@ -66,6 +67,9 @@ export interface PlanCapabilities {
   // The per-bar structure (library-db/structure.ts). Planned only on `=== true`,
   // the grid's rule: an analyzer that predates the facet would refuse it.
   structure?: boolean | null;
+  // The audio styles (MAEST, heavy analyzer). Planned only on `=== true`, the
+  // grid's rule: a lean image answers unavailable, an older one refuses it.
+  styles?: boolean | null;
   // Tail answers carry the tail's loudness curve (tail v3). A placed tail
   // stored without one (`no-curve`) is re-planned only on `=== true`, the
   // same rule as loudness.
@@ -89,6 +93,11 @@ export interface PlanInput {
   // no tail yet is planned regardless (its first read). Off for --facets,
   // whose operator asked for exactly that facet.
   placeTail?: boolean;
+  // The audio styles' fallback policy (audio-styles-policy.audioStylesFallback),
+  // asked per track: null = this track is one to guess styles for, else why
+  // not ('human-tags', 'discogs-pending'). The caller reads the rows and the
+  // settings; absent = every track (tests).
+  audioStylesSkip?: (id: string) => AudioStylesSkip | null;
 }
 
 // The worker flags one track's facets translate to.
@@ -114,7 +123,10 @@ export interface WorkItem {
 // 'no-grid': the analyzer does not positively report the beat grid; for the
 // structure, the track has no grid to measure its bars on (not due).
 // 'no-structure': the analyzer does not positively report the structure.
-export type SkipReason = 'no-clap' | 'no-demucs' | 'no-tail-vocal' | 'no-whole-file' | 'no-curve' | 'no-edges' | 'no-grid' | 'no-structure' | 'year-known' | 'year-off' | 'limit' | 'stem-scan' | 'stem-budget';
+// 'no-styles': the analyzer does not positively report the audio styles.
+// 'human-tags' / 'discogs-pending': the audio styles' fallback policy leaves
+// the track out (a person tags it, or Discogs has not answered for its album).
+export type SkipReason = 'no-clap' | 'no-demucs' | 'no-tail-vocal' | 'no-whole-file' | 'no-curve' | 'no-edges' | 'no-grid' | 'no-structure' | 'no-styles' | 'human-tags' | 'discogs-pending' | 'year-known' | 'year-off' | 'limit' | 'stem-scan' | 'stem-budget';
 
 export interface FacetPlanCount {
   facet: Facet;
@@ -261,6 +273,11 @@ export function planAcoustics(input: PlanInput): AcousticsPlan {
     if (f === 'structure' && input.capabilities.structure !== true) return 'no-structure';
     // Measured on the track's grid (a no-bars grid has settled the row already).
     if (f === 'structure' && !input.state.get(id)?.get('grid')) return 'no-grid';
+    if (f === 'styles' && input.capabilities.styles !== true) return 'no-styles';
+    if (f === 'styles' && input.audioStylesSkip) {
+      const why = input.audioStylesSkip(id);
+      if (why) return why;
+    }
     if (f === 'tail' && tailCurveHeld(cell, input.capabilities)) return 'no-curve';
     if (f === 'year' && input.capabilities.yearLookups === false) return 'year-off';
     if (f === 'year' && cell?.status === 'ok') return 'year-known';
@@ -349,6 +366,14 @@ export function planAcoustics(input: PlanInput): AcousticsPlan {
         'numpy/scipy, no model); only tracks whose grid has trusted bars (run `--facets grid` first), files over 30 min ' +
         'are left unmeasurable; stored on its own (track_structure), read by `npm run structure-report` and a Hot Mix show\'s phrase mix' +
         (input.capabilities.structure !== true ? ' — the analyzer does not report the structure (rebuild it), so nothing is planned' : ''),
+    );
+  }
+  if (facets.includes('styles')) {
+    warnings.push(
+      'styles: Discogs styles guessed from the audio by MAEST (three 30 s windows from one whole-file decode, under a ' +
+        'second a track on a GPU, ~7 s on CPU), only for tracks with no Last.fm or Discogs tags (with Discogs tags on, once ' +
+        'Discogs has answered for the album); read as the fallback crowd source, labelled as from the sound' +
+        (input.capabilities.styles !== true ? ' — the analyzer does not report the audio styles (heavy analyzer needed; the model downloads on first use), so nothing is planned' : ''),
     );
   }
   const yearItems = items.filter((i) => i.facets.includes('year')).length;

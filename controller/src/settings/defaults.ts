@@ -684,6 +684,13 @@ export const DEFAULTS = {
       // it needs a Discogs token, and a library pass costs one or two requests
       // per album at Discogs' 60 a minute, then a re-embed of what changes.
       discogsTags: false,
+      // Audio styles (music/audio-styles-policy.ts): MAEST guesses Discogs
+      // styles from the audio of the tracks no person tags (no Last.fm tags,
+      // and with Discogs tags on, a settled Discogs miss), read as the last,
+      // labelled crowd source. Off by default: it needs the heavy analyzer,
+      // downloads a ~330 MB model on first use, and the weights are licensed
+      // for non-commercial use only (CC BY-NC-SA 4.0).
+      audioStyles: false,
       lyrics: true,       // fetch + include lyric excerpt in embed text
       // Resolve original release years for compilation tracks via MusicBrainz
       // (#842) — a compilation's `year` tag is the compilation's release date, so

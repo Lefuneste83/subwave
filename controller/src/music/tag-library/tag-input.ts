@@ -50,6 +50,7 @@ export function tagInputFor(t: db.TrackRecord): TaggableSong {
     acoustics: taggerAcoustics(t),
     lastfmTags: t.lastfmTags,
     discogsTags: t.discogsTags,
+    audioStyles: t.audioStyles,
   };
 }
 
@@ -77,7 +78,7 @@ export function untaggableKey(input: TaggableSong, promptHash: string, model: st
   // The evidence fields are hashed as formatEvidence renders them, not raw. A
   // new evidence field must be destructured out here and rendered through
   // formatEvidence too, or it lands in `metadata` and is hashed raw.
-  const { acoustics: _acoustics, lastfmTags: _lastfmTags, discogsTags: _discogsTags, ...metadata } = input;
+  const { acoustics: _acoustics, lastfmTags: _lastfmTags, discogsTags: _discogsTags, audioStyles: _audioStyles, ...metadata } = input;
   const asked = { ...metadata, evidence: formatEvidence(input) };
   return createHash('sha256').update(JSON.stringify([asked, promptHash, model])).digest('hex');
 }

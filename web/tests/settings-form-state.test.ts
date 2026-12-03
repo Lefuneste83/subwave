@@ -161,6 +161,9 @@ test('Last.fm track tags hydrate off, and read as unavailable without what they 
   // Discogs tags: off unless the controller says on.
   assert.equal(settingsForm({}).embedding.enrichment.discogsTags, false);
   assert.equal(settingsForm({ embedding: { enrichment: { discogsTags: true } } }).embedding.enrichment.discogsTags, true);
+  // Audio styles: off unless the controller says on, and a dirty path of its own.
+  assert.equal(settingsForm({}).embedding.enrichment.audioStyles, false);
+  assert.equal(settingsForm({ embedding: { enrichment: { audioStyles: true } } }).embedding.enrichment.audioStyles, true);
 
   assert.equal(lastfmTrackTagsBlocker(true, true), null);
   assert.match(lastfmTrackTagsBlocker(false, true) ?? '', /API key/);

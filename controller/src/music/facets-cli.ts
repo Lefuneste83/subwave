@@ -12,6 +12,7 @@ import * as db from './library-db.js';
 import * as embeddings from './embeddings.js';
 import * as settings from '../settings.js';
 import { checkFacets } from './facet-check.js';
+import { audioStylesContext } from './audio-styles.js';
 
 process.on('exit', () => {
   try { if (db.isOpen()) db.close(); } catch { /* best-effort */ }
@@ -24,7 +25,9 @@ async function main() {
   await settings.load();
   await db.open({ embeddingDim: embeddings.resolveEmbeddingDim(), adoptStoredDim: true });
 
-  const counts = db.facetCounts();
+  // The audio styles are due only where their fallback policy says, which
+  // depends on whether Discogs tags are on.
+  const counts = db.facetCounts({ audioStyles: audioStylesContext() });
   console.log(`facet      version ${pad('ok', 8)} ${pad('unmeas.', 8)} ${pad('failed', 7)} ${pad('missing', 8)} ${pad('needs', 8)}`);
   for (const c of counts) {
     console.log(

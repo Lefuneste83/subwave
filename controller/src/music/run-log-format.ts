@@ -320,6 +320,19 @@ export function enrichSummary(s: EnrichSwitches & {
 // many the analyzer could not write for want of the stems share.
 export interface StemsOutcome { asked: number; saved: number; shareMissing: number }
 
+// The audio styles step (the fallback crowd source): how many tracks it asked
+// about, and how many came back with styles worth keeping.
+// "Audio styles for 40 tracks (fallback) · 2 failed, 3 with no style past the cut-off".
+export function audioStylesSummary(s: Counts & { guessed: number }): string {
+  const none = Math.max(0, s.done - s.guessed);
+  const rest = [
+    s.failed ? `${fmtCount(s.failed)} failed` : '',
+    none ? `${fmtCount(none)} with no style past the cut-off` : '',
+    leftCount(s) ? `${fmtCount(leftCount(s))} left for later` : '',
+  ].filter(Boolean);
+  return `Audio styles for ${tracks(s.guessed)} (fallback)` + (rest.length ? ` · ${rest.join(', ')}` : '');
+}
+
 export function analysisSummary(s: Counts & { products: Array<[string, number]>; stems?: StemsOutcome }): string {
   const products = s.products.filter(([, n]) => n > 0).map(([what, n]) => `${fmtCount(n)} ${what}`);
   const st = s.stems;
@@ -375,6 +388,7 @@ export const PRODUCT: Record<string, string> = {
   stems: 'stems',
   grid: 'beat grid',
   structure: 'phrase structure',
+  styles: 'audio styles',
   year: 'original year',
 };
 
@@ -412,6 +426,7 @@ export const STEP_TITLE = {
   score: 'Score moods, sound descriptors and energies from the audio (CLAP)',
   grid: 'Beat grid for Hot Mix (Beat This)',
   structure: 'Phrase structure for Hot Mix',
+  styles: 'Guess styles from the audio for untagged tracks (MAEST)',
   refresh: 'Refresh the similarity vectors of the analysed tracks',
   years: 'Look up original release years',
 } as const;

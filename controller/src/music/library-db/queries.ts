@@ -24,9 +24,10 @@ export function ruleMatchRows(): Array<{
   audioMoods: string[] | null;
   lastfmTags: string[] | null;
   discogsTags: string[] | null;
+  audioStyles: string[] | null;
 }> {
   const rows = requireDb()
-    .prepare(`SELECT id, title, artist, album, genres, genre, moods, audio_moods, lastfm_tags, discogs_tags FROM tracks`)
+    .prepare(`SELECT id, title, artist, album, genres, genre, moods, audio_moods, lastfm_tags, discogs_tags, audio_styles FROM tracks`)
     .all() as Array<Record<string, any>>;
   return rows.map((r) => ({
     id: r.id,
@@ -39,6 +40,7 @@ export function ruleMatchRows(): Array<{
     audioMoods: r.audio_moods ? safeParseArray(r.audio_moods) : null,
     lastfmTags: r.lastfm_tags ? safeParseArray(r.lastfm_tags) : null,
     discogsTags: r.discogs_tags ? safeParseArray(r.discogs_tags) : null,
+    audioStyles: r.audio_styles ? safeParseArray(r.audio_styles) : null,
   }));
 }
 

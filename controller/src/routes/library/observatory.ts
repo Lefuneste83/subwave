@@ -144,8 +144,12 @@ router.get('/library/observatory/track/:id', requireAdmin, async (req, res) => {
         // The crowd tags by source, as every reader merges them: Discogs' album
         // styles and genres first (with the record that answered), then the
         // Last.fm tags it did not already say. Only Last.fm without Discogs.
+        // A track with neither reads the styles guessed from its audio, as an
+        // 'Audio styles' group the dossier labels as from the sound.
         crowdTagGroups: crowdTagGroups(t),
         discogsRef: t.discogsRef,
+        // The model that guessed the audio styles (shown with that group).
+        audioStylesModel: t.audioStylesModel,
         lyricExcerpt: t.lyricExcerpt,
         bpm: t.bpm,
         musicalKey: t.musicalKey,

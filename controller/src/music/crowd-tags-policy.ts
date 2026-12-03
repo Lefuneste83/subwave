@@ -15,23 +15,48 @@
 // Text surfaces (the tagger's evidence line, the embed text) keep the sources
 // apart under their own labels, so a model knows a style from a listener's tag;
 // crowdTagGroups gives them in the same order and with the same once-each rule.
+//
+// The third source, LAST and lowest: the styles the analyzer guessed from the
+// track's own audio (music/audio-styles-policy.ts, opt-in). Read only while the
+// two human sources are both empty, and then on its own, under the
+// 'Audio styles' label, so every reader can tell a guess from the sound from a
+// person's tag: text surfaces print it as "Styles guessed from the audio:"
+// (crowdTagLineLabel), the dossier as "From the sound (MAEST)". It is never
+// merged into a list that holds a human tag, and a track that later gains one
+// keeps its stored guess unread. A row with no audio styles reads exactly as
+// before the source existed.
 
 import { nameKey } from './recency.js';
+import { hasHumanCrowdTags } from './audio-styles-policy.js';
 
 export interface CrowdTagSource {
   lastfmTags?: readonly string[] | null;
   discogsTags?: readonly string[] | null;
+  // The styles kept from the analyzer's guess (tracks.audio_styles).
+  audioStyles?: readonly string[] | null;
 }
 
-export type CrowdTagLabel = 'Discogs' | 'Last.fm';
+export type CrowdTagLabel = 'Discogs' | 'Last.fm' | 'Audio styles';
+
+// What a text surface (the tagger's evidence line, the embed text) prints in
+// front of a group: the source's name, and for the audio guess what it is.
+export const AUDIO_STYLES_LINE_LABEL = 'Styles guessed from the audio';
+export function crowdTagLineLabel(label: CrowdTagLabel): string {
+  return label === 'Audio styles' ? AUDIO_STYLES_LINE_LABEL : label;
+}
 
 function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
 }
 
-// The two sources, Last.fm minus what Discogs already said. With no Discogs
-// tags the Last.fm group is the stored list as it is.
+// The two human sources, Last.fm minus what Discogs already said. With no
+// Discogs tags the Last.fm group is the stored list as it is. With neither,
+// the audio styles alone, labelled.
 export function crowdTagGroups(t: CrowdTagSource | null | undefined): Array<{ label: CrowdTagLabel; tags: string[] }> {
+  if (!hasHumanCrowdTags(t)) {
+    const audio = strings(t?.audioStyles);
+    return audio.length ? [{ label: 'Audio styles', tags: [...new Set(audio)] }] : [];
+  }
   const discogs = strings(t?.discogsTags);
   const lastfm = strings(t?.lastfmTags);
   // No Discogs tags: the Last.fm list exactly as stored, so every surface

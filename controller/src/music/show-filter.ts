@@ -39,6 +39,9 @@ export interface FilterTrack extends VocalEvidence {
   // tags through crowd-tags-policy.crowdTags.
   lastfmTags?: string[] | null;
   discogsTags?: string[] | null;
+  // The styles guessed from the audio: joined only while both human sources
+  // are empty (crowd-tags-policy.ts).
+  audioStyles?: string[] | null;
   // OpenSubsonic advisory tag; music/explicit-policy.ts owns reading it.
   explicitStatus?: string | null;
 }
@@ -270,7 +273,9 @@ export function onlyEnergy<T extends FilterTrack>(tracks: T[], energies?: string
 // Every tag across ALL ingested namespaces: genres ∪ editorial moods ∪ audio
 // moods ∪ crowd tags (Last.fm's, and the album's Discogs styles and genres
 // when that opt-in has written any). What the blocklist's `tag` rules match
-// against (#1300); Discogs only adds to it (crowd-tags-policy.ts).
+// against (#1300); Discogs only adds to it (crowd-tags-policy.ts). A track no
+// person tags reads the styles guessed from its audio there instead, when the
+// audio styles opt-in has written any.
 // Raw strings, not normalised — the caller owns comparison semantics.
 export function trackAllTags(t: FilterTrack | null | undefined): string[] {
   const rec = (Array.isArray(t?.moods) || Array.isArray(t?.lastfmTags))

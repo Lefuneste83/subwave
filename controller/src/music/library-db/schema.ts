@@ -5,6 +5,7 @@ import { AUDIO_EMBEDDING_DIM, SQL_TAIL_VOCAL_RANGES, requireDb } from './handle.
 import { SEARCH_KEY_DDL, ensureSearchIndex, ensureSearchKeys, fillSearchKeys } from './search-keys.js';
 import { ensureFacetStatus } from './facets.js';
 import { ensureGenreInputs, touchGenreInputs } from './genre-inputs.js';
+import { AUDIO_STYLES_COLUMNS } from './audio-styles.js';
 
 // Returns the dim track_vectors is actually created at (stored dim when
 // `adoptStoredDim`, else `embeddingDim`) — the live schema dim.
@@ -912,7 +913,7 @@ function ensureLoudnessCurveColumn(d: Database.Database): void {
 // writers name these columns on every write, so swallowing it would only move
 // the error there.
 function ensureNamedColumns(d: Database.Database): void {
-  const wanted: Array<[string, string]> = [
+  const wanted: ReadonlyArray<readonly [string, string]> = [
     // Which window outro_json/tail_silence_ms/tail_start_ms were measured on:
     // NULL = the file's last ANALYZE_OUTRO_SECONDS, 2 = a window ending where
     // the music stops, placed from the stored edges and confirmed by the
@@ -932,6 +933,11 @@ function ensureNamedColumns(d: Database.Database): void {
     // last answered for the album, match or miss (NULL = owed while the
     // setting is on). Their own columns, so Last.fm's list is never rewritten.
     ['discogs_tags', 'TEXT'], ['discogs_ref', 'TEXT'], ['discogs_tags_at', 'TEXT'],
+    // Audio styles (the opt-in `styles` facet, library-db/audio-styles.ts):
+    // the Discogs styles the analyzer guessed from the audio, kept and scored,
+    // the model, when, and the facet's own status/version/reason/attempts.
+    // Read only as the fallback crowd source (music/audio-styles-policy.ts).
+    ...AUDIO_STYLES_COLUMNS,
   ];
   const missing = () => {
     const have = new Set((d.pragma('table_info(tracks)') as Array<{ name: string }>).map((c) => c.name));

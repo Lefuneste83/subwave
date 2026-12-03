@@ -99,6 +99,10 @@ export interface TaggableSong {
   // The album's Discogs styles and genres (opt-in), printed beside Last.fm's
   // under their own label (crowd-tags-policy.ts). Absent adds nothing.
   discogsTags?: string[] | null;
+  // The styles guessed from the audio (opt-in), printed only for a track with
+  // neither of the two above, on their own labelled line
+  // (crowd-tags-policy.ts). Absent adds nothing.
+  audioStyles?: string[] | null;
 }
 
 export interface TagResult {
@@ -130,8 +134,8 @@ function formatSong(song: TaggableSong): string {
     `Album: ${song.album || '?'} | ` +
     `Year: ${song.year || '?'} | ` +
     `Genre: ${songGenres(song).join(', ') || '?'}`;
-  const { sound, discogs, lastfm } = formatEvidence(song);
-  const evidence = [sound, discogs, lastfm].filter(Boolean).join(' | ');
+  const { sound, discogs, lastfm, audio } = formatEvidence(song);
+  const evidence = [sound, discogs, lastfm, audio].filter(Boolean).join(' | ');
   return evidence ? `${head}\n   ${evidence}` : head;
 }
 
@@ -149,8 +153,8 @@ export async function tagOne(song: TaggableSong, opts: TagOpts = {}): Promise<Ta
     `Album: ${song.album || '?'}\n` +
     `Year: ${song.year || '?'}\n` +
     `Genre: ${songGenres(song).join(', ') || '?'}`;
-  const { sound, discogs, lastfm } = formatEvidence(song);
-  const evidence = [sound, discogs, lastfm].filter(Boolean).join('\n');
+  const { sound, discogs, lastfm, audio } = formatEvidence(song);
+  const evidence = [sound, discogs, lastfm, audio].filter(Boolean).join('\n');
 
   const parsed = await djObject({
     system: taggerSystem(),

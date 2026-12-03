@@ -1250,6 +1250,10 @@ export async function load() {
           typeof stored.embedding?.enrichment?.discogsTags === 'boolean'
             ? stored.embedding.enrichment.discogsTags
             : DEFAULTS.embedding.enrichment.discogsTags,
+        audioStyles:
+          typeof stored.embedding?.enrichment?.audioStyles === 'boolean'
+            ? stored.embedding.enrichment.audioStyles
+            : DEFAULTS.embedding.enrichment.audioStyles,
         lyrics:
           typeof stored.embedding?.enrichment?.lyrics === 'boolean'
             ? stored.embedding.enrichment.lyrics
@@ -2500,6 +2504,9 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       }
       if (en.discogsTags !== undefined) {
         next.embedding.enrichment.discogsTags = !!en.discogsTags;
+      }
+      if (en.audioStyles !== undefined) {
+        next.embedding.enrichment.audioStyles = !!en.audioStyles;
       }
       if (en.lyrics !== undefined) {
         next.embedding.enrichment.lyrics = !!en.lyrics;

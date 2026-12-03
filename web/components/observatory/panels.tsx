@@ -14,6 +14,7 @@ import {
   keyRangeColor,
   loudnessToVal,
   CAMELOT_KEYS,
+  crowdGroupTitle,
   type ObsTrack,
   type ObservatoryStats,
   type TrackDetail,
@@ -635,7 +636,7 @@ export function Dossier({
         {crowd.filter((g) => g.tags.length > 0).map((g) => (
           <Fragment key={g.label}>
             <div className="t-caption ad-muted" style={{ margin: '12px 0 8px' }}>
-              {g.label.toUpperCase()}
+              {crowdGroupTitle(g.label, d?.audioStylesModel)}
               {g.label === 'Discogs' && discogsUrl && (
                 <>
                   {' · '}

@@ -114,6 +114,7 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
           lastfmTags: e.enrichment.lastfmTags,
           lastfmTrackTags: e.enrichment.lastfmTrackTags,
           discogsTags: e.enrichment.discogsTags,
+          audioStyles: e.enrichment.audioStyles,
           lyrics: e.enrichment.lyrics,
         },
         // Write only when typed; getRedacted()'s 'set' sentinel is ignored
@@ -979,6 +980,40 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
                   embedding: {
                     ...f.embedding,
                     enrichment: { ...f.embedding.enrichment, discogsTags: v === 'on' },
+                  },
+                }))
+              }
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-4">
+            <div>
+              <div className="text-[13px] font-bold">Styles from the sound (for untagged tracks)</div>
+              <div className="mt-0.5 max-w-[480px] text-[14px] leading-[1.5] text-muted">
+                For tracks with no Last.fm tags and no Discogs match, the
+                analyzer guesses up to three Discogs styles (for example tech
+                house, synth-pop) from the audio itself, with the MAEST model.
+                The mood tagger, the similarity text, show filters and
+                never-play tag rules then read them, always marked as guessed
+                from the sound, never mixed with tags a person gave. Needs the
+                heavy analyzer (the one with sounds-like/CLAP); the model
+                (~330 MB) downloads on first use, and its licence allows
+                non-commercial use only.
+              </div>
+            </div>
+            <Seg
+              accent
+              value={e.enrichment.audioStyles ? 'on' : 'off'}
+              options={[
+                { id: 'off', label: 'Off' },
+                { id: 'on', label: 'On' },
+              ]}
+              onChange={v =>
+                setForm(f => ({
+                  ...f,
+                  embedding: {
+                    ...f.embedding,
+                    enrichment: { ...f.embedding.enrichment, audioStyles: v === 'on' },
                   },
                 }))
               }

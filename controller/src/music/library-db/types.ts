@@ -45,6 +45,14 @@ export interface TrackRecord {
   // When Discogs last answered for this row's album, match or miss; null =
   // owed a lookup while the opt-in is on.
   discogsTagsAt: string | null;
+  // The Discogs styles the analyzer guessed from the audio, kept by the
+  // policy (audio-styles-policy.ts); null = none. Read through
+  // crowd-tags-policy only, which reads them only while the track has no
+  // Last.fm or Discogs tags.
+  audioStyles: string[] | null;
+  // The model that guessed them, and when (the `styles` facet).
+  audioStylesModel: string | null;
+  audioStylesAt: string | null;
   lyricExcerpt: string | null;
   enrichedAt: string | null;
   moods: string[];
@@ -182,6 +190,9 @@ export interface TrackRow {
   discogs_tags?: string | null;
   discogs_ref?: string | null;
   discogs_tags_at?: string | null;
+  audio_styles?: string | null;
+  audio_styles_model?: string | null;
+  audio_styles_at?: string | null;
   lyric_excerpt: string | null;
   enriched_at: string | null;
   moods: string | null;

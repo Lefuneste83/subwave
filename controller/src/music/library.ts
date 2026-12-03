@@ -106,6 +106,9 @@ export function get(songId: string): any {
     // this projection for Subsonic-sourced rows.
     lastfmTags: t.lastfmTags,
     discogsTags: t.discogsTags,
+    // The fallback crowd source, read only while the two above are empty
+    // (crowd-tags-policy.ts).
+    audioStyles: t.audioStyles,
     energy: t.energy,
     // music/explicit-policy's fallback for a candidate that carries no tag field.
     explicitStatus: t.explicitStatus,

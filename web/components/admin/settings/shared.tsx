@@ -211,6 +211,8 @@ export interface EmbeddingEnrichmentForm {
   lastfmTrackTags: boolean;
   /** Discogs album genres and styles (opt-in, needs DISCOGS_TOKEN). */
   discogsTags: boolean;
+  /** Styles guessed from the audio for untagged tracks (opt-in, heavy analyzer). */
+  audioStyles: boolean;
   lyrics: boolean;
 }
 
