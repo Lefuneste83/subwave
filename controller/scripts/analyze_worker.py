@@ -525,6 +525,8 @@ def capability_loss():
         lost["vocal_activity"] = _vocal_error or "Demucs load failed"
     if _gridder_failed:
         lost["beat_grid"] = _gridder_error or "Beat This! load failed"
+    if _style_tagger_failed:
+        lost["audio_styles"] = _style_tagger_error or "MAEST load failed"
     return lost
 
 
@@ -895,13 +897,16 @@ def _idle_unload_seconds():
 def _release_models(idle_s=None):
     """Drop the loaded model singletons and hand their memory back. Leaves the
     *_failed flags alone, so the next request reloads instead of no-opping."""
-    global _embedder, _vocal_detector, _gridder
+    global _embedder, _vocal_detector, _gridder, _style_tagger
     import gc
 
     freed = []
     if _gridder is not None:
         _gridder = None
         freed.append("Beat This!")
+    if _style_tagger is not None:
+        _style_tagger = None
+        freed.append("MAEST")
     if _embedder is not None:
         _embedder = None
         freed.append("CLAP")
@@ -2508,6 +2513,360 @@ def facet_grid(src):
         return _ok(grid_answer(fit, len(beats), decoded_s, gridder.model))
     except Exception as e:  # noqa: BLE001
         return _failed(e)
+
+
+# --- Audio styles (the `styles` facet) ---------------------------------------
+# Discogs styles guessed from the audio, for the tracks no catalogue or listener
+# tags (the controller asks only for those: music/audio-styles-policy.ts).
+# MAEST (mtg-upf/discogs-maest-30s-pw-129e, Hugging Face, an audio spectrogram
+# transformer trained on Discogs' 400 "Genre---Style" labels; weights CC BY-NC-SA
+# 4.0, so they are fetched into HF_HOME on first use like CLAP, never baked into
+# an image). Measured on 154 library tracks of 30 albums against Discogs' own
+# styles: the #1 style matched on 16 of 23 catalogued albums, the top three on
+# 21. The controller picks which of the answer's styles it keeps.
+#
+# Never `trust_remote_code`: the model repo's feature_extraction_maest.py is
+# ported below with transformers.audio_utils, the same calls it makes. Per
+# window: 16 kHz mono, a 512-point periodic Hann STFT with hop 256, the power
+# spectrum through 96 Slaney mel bands (0-8 kHz), log10(1 + 10000 x), padded or
+# cut to 1876 frames (30 s), normalised with the model's own mean and twice its
+# std. Three 30 s windows centred at 25/50/75 % of the track (the whole track
+# when it is at most 36 s), a sigmoid per window, then their mean.
+#
+# Decoding: one ffmpeg read of the whole-file input (stream URL or complete
+# copy), at the file's own rate (capped at 48 kHz) and channel count, keeping
+# only the three windows by sample count and stopping after the last one. Each
+# window is folded to mono as the MEAN of its channels and resampled to 16 kHz
+# with soxr, which is what librosa.load(offset=, duration=, mono=True) does, so
+# the reading matches the measurement's. Never ffmpeg's -ac 1: its stereo fold
+# is (L+R)/sqrt(2), 3 dB louder than the mean, and the log mel frontend is not
+# level-blind (measured: up to 0.09 on a style's probability). A surround
+# master folds all its channels the same way. A long DJ mix costs at most three
+# 30 s windows of memory.
+#
+# Heavy images only (torch + transformers, which CLAP already needs). The lean
+# image answers unavailable and the controller skips the facet silently.
+STYLES_VERSION = 1
+STYLES_MODEL_DEFAULT = "mtg-upf/discogs-maest-30s-pw-129e"
+STYLES_SR = 16000
+STYLES_N_FFT = 512
+STYLES_HOP = 256
+STYLES_MELS = 96
+STYLES_FRAMES = 1876
+STYLES_MEAN = 2.06755686098554
+STYLES_STD = 1.268292820667291
+STYLES_WINDOW_S = 30.0
+# A track at most this long is read whole, as one window.
+STYLES_WHOLE_MAX_S = STYLES_WINDOW_S * 1.2
+STYLES_WINDOW_FRACS = (0.25, 0.5, 0.75)
+# Shorter than this there is too little music to guess a style from.
+STYLES_MIN_SECONDS = 5.0
+# How many of the 400 labels the answer carries, with their probability.
+STYLES_TOP_N = 10
+# The most a decode of unknown length keeps (no duration in the header).
+STYLES_UNKNOWN_MAX_S = 1200.0
+STYLES_MAX_RATE = 48000
+
+_style_tagger = None
+_style_tagger_failed = False
+_style_tagger_error = None
+
+
+def styles_model_name():
+    return os.environ.get("ANALYZE_STYLES_MODEL", "").strip() or STYLES_MODEL_DEFAULT
+
+
+def parse_style_label(label):
+    """("Electronic", "Tech House") out of "Electronic---Tech House"; a label
+    without the separator is a style of no known genre."""
+    text = str(label or "").strip()
+    if "---" in text:
+        genre, style = text.split("---", 1)
+        return genre.strip() or None, style.strip()
+    return None, text
+
+
+def styles_window_offsets(duration_s):
+    """The start of each window in seconds: [0.0] (the whole track) up to
+    STYLES_WHOLE_MAX_S, else one 30 s window centred at each fraction, kept
+    inside the track."""
+    if duration_s <= STYLES_WHOLE_MAX_S:
+        return [0.0]
+    return [max(0.0, min(duration_s - STYLES_WINDOW_S, duration_s * f - STYLES_WINDOW_S / 2.0))
+            for f in STYLES_WINDOW_FRACS]
+
+
+class StyleFeatures:
+    """The MAEST input frames of one 16 kHz mono window (the port of the
+    model repo's feature extractor, see the section header)."""
+
+    def __init__(self):
+        from transformers.audio_utils import mel_filter_bank, window_function
+
+        self.window = window_function(STYLES_N_FFT, "hann")
+        self.mel = mel_filter_bank(
+            num_frequency_bins=STYLES_N_FFT // 2 + 1, num_mel_filters=STYLES_MELS, min_frequency=0,
+            max_frequency=STYLES_SR / 2, sampling_rate=STYLES_SR, norm="slaney", mel_scale="slaney",
+        )
+
+    def __call__(self, y):
+        import numpy as np
+        from transformers.audio_utils import spectrogram
+
+        m = spectrogram(
+            np.asarray(y, dtype=np.float32), window=self.window, frame_length=STYLES_N_FFT, hop_length=STYLES_HOP,
+            power=2, mel_filters=self.mel, min_value=1e-30, mel_floor=1e-30, pad_mode="constant",
+        ).T
+        return styles_normalise(m)
+
+
+def styles_normalise(mel_power):
+    """log10(1 + 10000 x), padded with zeros or cut to STYLES_FRAMES frames,
+    then the model's normalisation: (x - mean) / (2 std). Pure."""
+    import numpy as np
+
+    m = np.log10(1.0 + np.asarray(mel_power, dtype=np.float64) * 10000.0)
+    if m.shape[0] < STYLES_FRAMES:
+        m = np.pad(m, ((0, STYLES_FRAMES - m.shape[0]), (0, 0)))
+    m = m[:STYLES_FRAMES]
+    return ((m - STYLES_MEAN) / (STYLES_STD * 2.0)).astype(np.float32)
+
+
+def styles_mean_probs(logits):
+    """The sigmoid of each window's logits, averaged over the windows. Pure."""
+    import numpy as np
+
+    z = np.asarray(logits, dtype=np.float64)
+    if z.ndim == 1:
+        z = z[None, :]
+    return (1.0 / (1.0 + np.exp(-z))).mean(axis=0)
+
+
+def styles_top(probs, labels, n=STYLES_TOP_N):
+    """The `n` most probable labels as the answer's rows, most probable first."""
+    import numpy as np
+
+    p = np.asarray(probs, dtype=np.float64)
+    out = []
+    for i in np.argsort(-p, kind="stable")[:n]:
+        genre, style = parse_style_label(labels[int(i)])
+        out.append({"label": labels[int(i)], "genre": genre, "style": style, "p": round(float(p[int(i)]), 4)})
+    return out
+
+
+class StyleTagger:
+    """MAEST on 16 kHz mono windows: the 400 label probabilities.
+
+    On a GPU the cached memory goes back after every track, and a CUDA
+    out-of-memory answer reruns that track on the CPU with the same weights
+    (slow, so it must stay rare), like the beat grid."""
+
+    def __init__(self):
+        self.model = None
+        self.name = None
+        self.device = None
+        self.labels = None
+        self.features = None
+        self._cpu = None
+
+    def load(self):
+        from transformers import ASTForAudioClassification
+
+        self.device = resolve_device()
+        self.name = styles_model_name()
+        model = ASTForAudioClassification.from_pretrained(self.name)
+        model.eval()
+        self.model = model.to(self.device)
+        cfg = model.config
+        self.labels = [str(cfg.id2label[i]) for i in range(int(cfg.num_labels))]
+        self.features = StyleFeatures()
+        log(f"MAEST loaded ({self.name}, {self.device}, {len(self.labels)} styles)")
+
+    def _cpu_model(self):
+        if self._cpu is None:
+            from transformers import ASTForAudioClassification
+
+            self._cpu = ASTForAudioClassification.from_pretrained(self.name).eval()
+        return self._cpu
+
+    @staticmethod
+    def _logits(model, x, device):
+        import torch
+
+        with torch.inference_mode():
+            return model(input_values=torch.from_numpy(x).to(device)).logits.float().cpu().numpy()
+
+    def __call__(self, windows):
+        import numpy as np
+
+        x = np.stack([self.features(w) for w in windows])
+        if self.device != "cuda":
+            return styles_mean_probs(self._logits(self.model, x, self.device))
+        import torch
+
+        try:
+            logits = self._logits(self.model, x, self.device)
+        except torch.cuda.OutOfMemoryError:
+            torch.cuda.empty_cache()
+            log("MAEST: out of GPU memory; this track runs on the CPU")
+            logits = self._logits(self._cpu_model(), x, "cpu")
+        finally:
+            torch.cuda.empty_cache()
+        return styles_mean_probs(logits)
+
+
+def styles_capable():
+    """torch + transformers for the model, ffmpeg for the decode."""
+    return _module_installed("torch") and _module_installed("transformers") and shutil.which("ffmpeg") is not None
+
+
+def _load_style_tagger():
+    t = StyleTagger()
+    t.load()
+    return t
+
+
+def get_style_tagger():
+    """The loaded MAEST model, or None (not installed, or its load failed once:
+    one bad download never retries on every track)."""
+    global _style_tagger, _style_tagger_failed, _style_tagger_error
+    if _style_tagger_failed:
+        return None
+    if _style_tagger is None:
+        if not styles_capable():
+            return None
+        try:
+            _style_tagger = retry_on_cuda_oom(_load_style_tagger, "MAEST load")
+            _maybe_start_idle_release()
+        except Exception as ex:  # noqa: BLE001 — degrade, never crash the worker
+            log(f"MAEST load failed ({ex}); the styles facet is disabled for this run")
+            _style_tagger_failed = True
+            _style_tagger_error = summarize_load_error(ex)
+            return None
+    _touch_heavy()
+    return _style_tagger
+
+
+def decode_spans(src, rate, spans, channels=2, timeout_s=None):
+    """Mono float32 samples of `src` at `rate` for each [start, stop) span in
+    frames, read by count from one ffmpeg decode of `channels` channels (the
+    file's own count, else 2) that stops once the last span is in hand, each
+    frame folded to the mean of its channels (librosa's to_mono). A span past
+    the end of the audio comes back short (or empty). Returns (windows,
+    decoded_frames). Raises with any URL reduced to its host."""
+    import numpy as np
+
+    if not shutil.which("ffmpeg"):
+        raise RuntimeError("ffmpeg not found")
+    ch = max(1, int(channels or 2))
+    frame = 4 * ch
+    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-loglevel", "error", "-threads", "1",
+           "-i", src, "-map", "0:a:0", "-vn", "-ac", str(ch), "-ar", str(int(rate)), "-f", "f32le", "pipe:1"]
+    stop_at = max(b for _, b in spans) * frame
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    err = []
+    drain = threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)
+    drain.start()
+    timer = threading.Timer(timeout_s or WHOLE_FILE_TIMEOUT_S, proc.kill)
+    timer.start()
+    kept = [[] for _ in spans]
+    pos = 0
+    try:
+        while pos < stop_at:
+            data = proc.stdout.read(_WHOLE_FILE_CHUNK)
+            if not data:
+                break
+            for k, (a, b) in enumerate(spans):
+                lo, hi = max(a * frame - pos, 0), min(b * frame - pos, len(data))
+                if hi > lo:
+                    kept[k].append(data[lo:hi])
+            pos += len(data)
+        reached = pos >= stop_at
+        if reached:
+            # The last window is in hand: the rest of the file is not needed.
+            proc.kill()
+        rc = proc.wait()
+        drain.join(timeout=5)
+        if not reached and rc != 0 and pos == 0:
+            text = (err[0] if err else b"").decode("utf-8", "replace")
+            raise RuntimeError(f"styles decode failed: {ffmpeg_failure_reason(text)}")
+    finally:
+        timer.cancel()
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    windows = []
+    for parts in kept:
+        raw = b"".join(parts)
+        raw = raw[: len(raw) - len(raw) % frame]
+        y = np.frombuffer(raw, dtype=np.float32).reshape(-1, ch)
+        windows.append(y.mean(axis=1).astype(np.float32) if ch > 1 else y[:, 0].copy())
+    return windows, pos // frame
+
+
+def _resample_to_styles_rate(y, rate):
+    if rate == STYLES_SR or len(y) == 0:
+        return y
+    import librosa
+
+    return librosa.resample(y, orig_sr=rate, target_sr=STYLES_SR, res_type="soxr_hq")
+
+
+def styles_windows(src, probe=None, resample=None):
+    """The 16 kHz mono windows MAEST reads, and the duration they were placed
+    on (seconds). The header's duration places them; without one, up to
+    STYLES_UNKNOWN_MAX_S is decoded at 16 kHz and they are placed on what came
+    back."""
+    resample = resample or _resample_to_styles_rate
+    probe = probe or probe_audio_format(src)
+    if probe.duration_ms:
+        duration_s = probe.duration_ms / 1000.0
+        rate = min(int(probe.rate or 44100), STYLES_MAX_RATE)
+        if duration_s <= STYLES_WHOLE_MAX_S:
+            # The whole track (a header can be a little short: read past it).
+            spans = [(0, int(round((STYLES_WHOLE_MAX_S + 2.0) * rate)))]
+        else:
+            n = int(round(STYLES_WINDOW_S * rate))
+            spans = [(int(round(o * rate)), int(round(o * rate)) + n) for o in styles_window_offsets(duration_s)]
+        # A window past what really decodes comes back short or empty.
+        raw, _decoded = decode_spans(src, rate, spans, probe.channels or 2)
+        return [resample(w, rate) for w in raw if len(w)], duration_s
+    cap = int(STYLES_UNKNOWN_MAX_S * STYLES_SR)
+    (whole,), _decoded = decode_spans(src, STYLES_SR, [(0, cap)], probe.channels or 2)
+    duration_s = len(whole) / STYLES_SR
+    out = []
+    for o in styles_window_offsets(duration_s):
+        a = int(round(o * STYLES_SR))
+        n = len(whole) if duration_s <= STYLES_WHOLE_MAX_S else int(STYLES_WINDOW_S * STYLES_SR)
+        out.append(whole[a:a + n])
+    return out, duration_s
+
+
+def facet_styles(src):
+    """The `styles` facet over the whole track: ok + the most probable Discogs
+    styles, unmeasurable (too short, nothing decoded), or unavailable (no
+    torch/transformers in this image, or the model failed to load)."""
+    if not src:
+        return _unmeasurable("no-whole-file-source")
+    tagger = get_style_tagger()
+    if tagger is None:
+        return _unavailable(_style_tagger_error or "MAEST needs torch + transformers (heavy analyzer only)")
+    try:
+        windows, duration_s = styles_windows(src)
+        windows = [w for w in windows if len(w) > 0]
+        if not windows or duration_s < STYLES_MIN_SECONDS or sum(len(w) for w in windows) < STYLES_MIN_SECONDS * STYLES_SR:
+            return _unmeasurable("too-short")
+        probs = tagger(windows)
+        return _ok({
+            "styles_version": STYLES_VERSION,
+            "model": tagger.name,
+            "windows": len(windows),
+            "decoded_s": round(float(duration_s), 3),
+            "styles": styles_top(probs, tagger.labels),
+        })
+    except Exception as e:  # noqa: BLE001
+        return _failed(redact_urls(str(e)))
 
 
 # --- Per-bar structure (the `structure` facet) --------------------------------
@@ -4128,6 +4487,10 @@ WHOLE_FILE_FACETS = ("loudness", "edges")
 # What the one-shot --whole-file lane answers: the whole-file facets and the
 # per-bar structure (its own decode; numpy/scipy, no librosa, no model).
 WHOLE_FILE_LANE_FACETS = WHOLE_FILE_FACETS + ("structure",)
+# Model facets that read the same whole-file input (their own decode) and
+# nothing else: a request made only of these and the whole-file facets skips
+# the capped download.
+WHOLE_INPUT_MODEL_FACETS = ("grid", "styles")
 # Below the BS.1770 absolute gate nothing counts: ffmpeg prints -70 LUFS for
 # digital silence. Treated as "no loudness", like measure_loudness's -inf.
 _WHOLE_LOUDNESS_FLOOR_LUFS = -69.9
@@ -5019,7 +5382,7 @@ def analyze(
 # A request without `facets` keeps analyze()'s flat response, byte for byte.
 # ---------------------------------------------------------------------------
 
-FACET_NAMES = ("head", "loudness", "tail", "clap", "vocal", "stems", "edges", "grid", "structure")
+FACET_NAMES = ("head", "loudness", "tail", "clap", "vocal", "stems", "edges", "grid", "structure", "styles")
 
 
 class FacetRequestError(ValueError):
@@ -6097,6 +6460,9 @@ def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=Fal
     # So does the per-bar structure, on the grid the controller sent.
     if "structure" in wanted:
         out["structure"] = facet_structure(whole_input, structure_grid)
+    # So do the audio styles (MAEST, three windows out of one decode).
+    if "styles" in wanted:
+        out["styles"] = facet_styles(whole_input)
 
     return {name: out[name] for name in FACET_NAMES if name in out}
 
@@ -6142,17 +6508,20 @@ def analyze_facet_request(librosa, req):
     # The whole-file facets stream the music server's URL (or read a local
     # copy known to be complete); `stream_url` rides along with a path request.
     whole_input = whole_file_input(req.get("path"), req.get("complete"), req.get("stream_url") or req.get("url"))
-    if all(f in WHOLE_FILE_LANE_FACETS or f == "grid" for f in facets):
+    if all(f in WHOLE_FILE_LANE_FACETS or f in WHOLE_INPUT_MODEL_FACETS for f in facets):
         # Nothing here needs the capped download the window facets decode:
         # fetching it would read up to ANALYZE_MAX_BYTES for no use. The grid
-        # streams the whole file too (its own mono decode, for the model); it
-        # never reaches the one-shot --whole-file lane, which holds no model.
-        # The structure does, on the grid the request carries.
+        # and the audio styles stream the whole file too (their own mono
+        # decode, for the model); they never reach the one-shot --whole-file
+        # lane, which holds no model. The structure does, on the grid the
+        # request carries.
         result = whole_file_facets(whole_input, facets)
         if "grid" in facets:
             result["grid"] = facet_grid(whole_input)
         if "structure" in facets:
             result["structure"] = facet_structure(whole_input, req.get("structure_grid"))
+        if "styles" in facets:
+            result["styles"] = facet_styles(whole_input)
         edges = result.get("edges") or {}
         dur_ms = (edges.get("data") or {}).get("decoded_duration_ms") or \
             ((result.get("structure") or {}).get("data") or {}).get("decoded_ms")
@@ -6277,6 +6646,11 @@ def main():
         # The per-bar structure (numpy + scipy + ffmpeg, no model). Older
         # workers never emit the key; the controller plans it only on true.
         "structure_capable": structure_capable(),
+        # The audio styles (MAEST: torch + transformers + ffmpeg, heavy
+        # images). Libraries installed, not yet loaded: a failed load (the
+        # first-use download included) rides back as
+        # capability_loss()["audio_styles"]. Older workers never emit the key.
+        "styles_capable": styles_capable(),
         # Version signal: tail answers carry the short-term loudness curve
         # (tail v3). Older workers never emit the key; the controller re-plans
         # a placed tail stored without a curve only on `=== true`.

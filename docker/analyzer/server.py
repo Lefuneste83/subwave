@@ -97,9 +97,13 @@ WHOLE_FILE_FACETS = ("loudness", "edges")
 # per-bar structure (its own decode, numpy/scipy, no model), so a structure
 # pass runs as wide as a loudness pass and never queues behind CLAP/Demucs.
 WHOLE_FILE_LANE_FACETS = WHOLE_FILE_FACETS + ("structure",)
-# Facets that load a model (CLAP, Demucs, Beat This!): the residency tracking
-# counts a request that names one as model use.
-MODEL_FACETS = ("clap", "vocal", "stems", "grid")
+# Facets that load a model (CLAP, Demucs, Beat This!, MAEST): the residency
+# tracking counts a request that names one as model use.
+MODEL_FACETS = ("clap", "vocal", "stems", "grid", "styles")
+# Model facets that read the whole file and nothing else (their own decode):
+# a request made only of these and the whole-file facets may read the run's
+# staged copy, but always goes through the model pool.
+WHOLE_INPUT_MODEL_FACETS = ("grid", "styles")
 
 # Run-scoped staged copies (StageCache below). A tagging run reads a new
 # track's whole file up to three times (loudness + edges before the model
@@ -991,6 +995,12 @@ async def health():
         # numpy + scipy + ffmpeg, no model; true on every image that has
         # them). None on older workers, which never emit the key.
         "analyze_structure_capable": analyzer_pool.capability("structure_capable", "structure"),
+        # The audio styles (MAEST, heavy images; the `styles` facet). None on
+        # older workers, which never emit the key; false on a lean image or
+        # after a failed model load or first-use download
+        # (analyze_styles_error says why).
+        "analyze_styles_capable": analyzer_pool.capability("styles_capable", "audio_styles"),
+        "analyze_styles_error": analyzer_pool.capability_error("audio_styles"),
         # Tail answers carry the tail's short-term loudness curve (tail v3).
         # None on older workers, which never emit the key.
         "analyze_tail_loudness_curve_capable": analyzer_pool.capability(
@@ -1107,7 +1117,9 @@ async def stage_release(req: StageReleaseRequest):
 
 
 def _reads_whole_file_only(facets: Any) -> bool:
-    return bool(facets) and isinstance(facets, list) and all(f in WHOLE_FILE_LANE_FACETS or f == "grid" for f in facets)
+    return bool(facets) and isinstance(facets, list) and all(
+        f in WHOLE_FILE_LANE_FACETS or f in WHOLE_INPUT_MODEL_FACETS for f in facets
+    )
 
 
 @app.post("/analyze")
