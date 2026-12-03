@@ -56,7 +56,7 @@ What travels with the image:
   first second (2.4.6: 5 MiB) before settling; give the container headroom.
   The `liquidsoap` process alone, on the live mixer (mp3 mount, `--cpus 2`),
   peaks at ~573 MiB in its first seconds on the 3 Dec build (2.4.6: ~532 MiB,
-  the 2 Dec build ~596 MiB) and holds ~214 MiB after 60 s (2.4.6: ~158 MiB,
+  the 2 Dec build ~596 MiB) and holds ~209 MiB after 60 s (2.4.6: ~155 MiB,
   the 2 Dec build ~224 MiB).
   CPU in the smoke run: 6.4-7.1% rolling, 10.5-13.4% on 2.4.6.
 - **Per-operator cost.** On 2.5.0-rc2 every source walked its whole subgraph
