@@ -13,7 +13,10 @@ test('open, absent or an older controller: the form shows', () => {
 });
 
 test('closed: the controller\'s own line, or a plain one when it sent none', () => {
-  assert.equal(requestsClosedMessage({ requests: { open: false, message: 'Requests are closed during Late Mix.' } }), 'Requests are closed during Late Mix.');
+  assert.equal(
+    requestsClosedMessage({ requests: { open: false, reason: 'show', message: 'Requests are closed during Late Set. They reopen when the show ends.' } }),
+    'Requests are closed during Late Set. They reopen when the show ends.',
+  );
   assert.equal(requestsClosedMessage({ requests: { open: false } }), 'Requests are closed right now.');
   assert.equal(requestsClosedMessage({ requests: { open: false, message: '  ' } }), 'Requests are closed right now.');
 });

@@ -60,6 +60,8 @@ export function hydrateShow(s: Partial<Show>): Show {
     // The controller's own load repair, so the editor reads a saved show exactly
     // as the pick paths do: malformed is off, a bad point is dropped.
     hotMix: repairHotMix(m.hotMix),
+    // Only an explicit true closes, as on the controller (util/requests-open.ts).
+    closeRequests: m.closeRequests === true,
     programme: m.programme ?? false,
     segmentSkill: m.segmentSkill ?? '',
     preparationSkill: m.preparationSkill ?? '',
@@ -156,6 +158,7 @@ export function showPayload(s: Show) {
       // No control edits it yet: carried through so a save never drops it.
       phraseMix: s.hotMix?.phraseMix === true,
     },
+    closeRequests: s.closeRequests === true,
     programme: s.programme ?? false,
     // A skill pin only means something in programme mode.
     segmentSkill: s.programme ? (s.segmentSkill || '') : '',
@@ -210,6 +213,8 @@ export function showFacets(s: Show): ShowFacet[] {
   if (nEx) facets.push({ key: 'excluded', label: `${nEx} excluded` });
   if (s.excludeExplicit) facets.push({ key: 'clean', label: 'clean', accent: true });
   if (s.hotMix?.enabled) facets.push({ key: 'hot-mix', label: `hot mix ±${s.hotMix.maxStepPct}%${s.hotMix.curve.length ? ' · curve' : ''}${s.hotMix.closeRequests ? ' · no requests' : ''}`, accent: true });
+  // A Hot Mix show that already says "no requests" does not say it twice.
+  if (s.closeRequests && !(s.hotMix?.enabled && s.hotMix.closeRequests)) facets.push({ key: 'no-requests', label: 'no requests', accent: true });
   const nKinds = s.excludedAlbumKinds?.length ?? 0;
   if (nKinds) facets.push({ key: 'excluded-kinds', label: nKinds === 1 && s.excludedAlbumKinds[0] === 'dj-mix' ? 'no DJ mixes' : `${nKinds} album kind${nKinds > 1 ? 's' : ''} left out` });
   if (s.maxTrackSeconds != null) {

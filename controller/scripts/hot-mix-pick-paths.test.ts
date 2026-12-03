@@ -427,7 +427,7 @@ const stateRequests = async () => ((await (await realFetch(`${base}/state`)).jso
 
 test('/state publishes the closure before anyone sends, with the same line the route refuses with', async () => {
   await onAir(MIX);
-  assert.deepEqual(await stateRequests(), { open: false, message: "Future Frequencies is mixed live, track into track. Nothing is prerecorded, so requests are closed until the set ends." });
+  assert.deepEqual(await stateRequests(), { open: false, reason: 'show', message: "Future Frequencies is mixed live, track into track. Nothing is prerecorded, so requests are closed until the set ends." });
   await onAir({ hotMix: { enabled: true, closeRequests: false } });
   assert.deepEqual(await stateRequests(), { open: true });
   await onAir({});
@@ -438,7 +438,7 @@ test('the station switch closes them too, and outranks a show that would open th
   await onAir({});
   await settings.update({ requests: { enabled: false } } as never);
   try {
-    assert.deepEqual(await stateRequests(), { open: false, message: 'Requests are temporarily closed.' });
+    assert.deepEqual(await stateRequests(), { open: false, reason: 'station', message: 'Requests are temporarily closed.' });
     const res = await ask();
     assert.equal(res.status, 503);
     assert.equal(((await res.json()) as any).message, 'Requests are temporarily closed.');
@@ -452,8 +452,21 @@ test('requestsClosure: the one decision, pure', () => {
   assert.deepEqual(requestsClosure({ disabledByEnv: false, stationEnabled: undefined, show: null }), { open: true });
   assert.deepEqual(requestsClosure({ disabledByEnv: true, stationEnabled: true, show: null }), { open: false, reason: 'station', message: 'Requests are temporarily closed.' });
   assert.equal((requestsClosure({ disabledByEnv: false, stationEnabled: false, show: mix }) as any).reason, 'station');
-  assert.deepEqual(requestsClosure({ disabledByEnv: false, stationEnabled: true, show: mix }), { open: false, reason: 'hot-mix', message: "Late Mix is mixed live, track into track. Nothing is prerecorded, so requests are closed until the set ends." });
+  assert.deepEqual(requestsClosure({ disabledByEnv: false, stationEnabled: true, show: mix }), { open: false, reason: 'show', message: "Late Mix is mixed live, track into track. Nothing is prerecorded, so requests are closed until the set ends." });
   assert.match((requestsClosure({ disabledByEnv: false, stationEnabled: true, show: { hotMix: { enabled: true } } }) as any).message, /^This show is mixed live/);
+});
+
+// The fork reads Hot Mix through the generic switch (show.closeRequests): the
+// effective closure is either one, and a Hot Mix closure keeps its own line.
+test('requestsClosure: show.closeRequests and the Hot Mix rule, either one closes', () => {
+  const on = (show: Record<string, unknown>) => requestsClosure({ disabledByEnv: false, stationEnabled: true, show: { name: 'Late Mix', ...show } });
+  assert.deepEqual(on({ closeRequests: true, hotMix: { enabled: true, closeRequests: false } }), {
+    open: false, reason: 'show', message: 'Requests are closed during Late Mix. They reopen when the show ends.',
+  });
+  assert.match((on({ closeRequests: true, hotMix: { enabled: true } }) as any).message, /^Late Mix is mixed live/);
+  assert.match((on({ closeRequests: false, hotMix: { enabled: true } }) as any).message, /^Late Mix is mixed live/);
+  assert.deepEqual(on({ closeRequests: false, hotMix: { enabled: true, closeRequests: false } }), { open: true });
+  assert.deepEqual(on({ hotMix: { enabled: false, closeRequests: true } }), { open: true });
 });
 
 // ─── The saved show ─────────────────────────────────────────────────────────
