@@ -20,6 +20,7 @@ import {
 } from '../../themes.js';
 import { imageUpload } from '../../middleware/upload.js';
 import { fetchWithTimeout } from '../../util/fetch-timeout.js';
+import { stationModeView, switchHeldMessage } from '../../broadcast/station-mode.js';
 
 // Mounted onto the parent settings router in ../settings.ts.
 export const router = express.Router();
@@ -63,10 +64,21 @@ router.post('/stream-start', requireAdmin, async (req, res) => {
   }
 });
 
+// The auto-pick switch is a switch WITHIN Auto (broadcast/station-mode.ts).
+// Outside Auto it is reported off, and a write is refused with the stored
+// switch untouched: a client that toggles on what it reads (`on: !autoPick`)
+// could otherwise only ever turn it on, and the switch would come back from
+// Manual other than the operator left it. A POST with no `on` is still a read.
 router.post('/auto-pick', requireAdmin, express.json(), (req, res) => {
-  if (typeof req.body?.on === 'boolean') queue.setAutoPick(req.body.on);
+  const mode = stationModeView();
+  if (typeof req.body?.on === 'boolean') {
+    if (mode.runsAs !== 'auto') {
+      return res.status(409).json({ error: switchHeldMessage('auto-pick', mode), autoPick: false, mode });
+    }
+    queue.setAutoPick(req.body.on);
+  }
   queue.log('scheduler', `auto-pick ${queue.autoPick ? 'enabled' : 'disabled'}`);
-  res.json({ autoPick: queue.autoPick });
+  res.json({ autoPick: queue.effectiveAutoPick(), mode });
 });
 
 // Background images for the theme editor's `--bg-image` picker. They live in
