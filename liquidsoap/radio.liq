@@ -2429,7 +2429,7 @@ music_bus =
 # the clip fades to silence and the music rises, instead of the music rising
 # over the `duration` after it. A clip that follows within that window waits
 # for the fade, then ducks again. The renders match the stdlib `smooth_add` on
-# plain sources bit for bit on the same build (2.5.0+git@5378fe6), a music
+# plain sources bit for bit on the same build (2.5.0+git@d21621f), a music
 # track change included (the 30 Nov build's source-level `add` padded each
 # input track mark to the next frame, savonet/liquidsoap#5753, so the stock
 # form gapped every track change by 20 ms there).

@@ -2,12 +2,21 @@
 
 Both the broadcast and AIO images run a stock upstream 2.5 image, pinned by
 its multi-platform manifest digest. Today that is a TEST TARGET, not a
-release: `savonet/liquidsoap:rolling-release-v2.5.x` as rebuilt on 2 Dec 2026
-(`sha256:a1b28eefbf2e4843167368d0ede4529d9c0a8fc2cebd989484d16b01ee219044`,
-`liquidsoap --version`: `2.5.0+git@5378fe6`, savonet/liquidsoap main 106
-commits past 2.5.0-rc2, with savonet/liquidsoap#5754). The 2.5.0 final replaces it, pinned the same way,
-once the checks below pass on the final; the rolling build has known seam
-regressions (below) that must be gone first.
+release: `savonet/liquidsoap:rolling-release-v2.5.x` as rebuilt on 3 Dec 2026
+(`sha256:09171f285c2a0420b461fa2580ac36fe8428670138cea950880a526ca07d65e3`,
+`liquidsoap --version`: `2.5.0+git@d21621f`, savonet/liquidsoap main 113
+commits past 2.5.0-rc2, with savonet/liquidsoap#5754 and #5758). The 2.5.0
+final replaces it, pinned the same way, once the checks below pass on the
+final; the rolling build has a known seam regression (below) that must be
+gone first.
+
+This build also removed the deprecated functions (`set`/`get`, the
+`extra/deprecations.liq` aliases, savonet/liquidsoap#5715) and the deprecated
+callback arguments (`on_stop=`, `on_start=`, … on operators; #5714): a
+callback is registered with the source's method instead
+(`o.on_stop(synchronous=true, f)`, which 2.4.6 also has). `radio.liq` used
+none of them; `scripts/fx-render-test.sh` passed `on_stop=shutdown` to its
+renders and now uses the method.
 
 Keep the `liquidsoap` stage identical in both Dockerfiles; CI compares the two
 executables.
@@ -45,6 +54,10 @@ What travels with the image:
   the rolling build, against ~108-115 MiB on 2.4.6 (OCaml 5 runtime, more
   threads). The rolling build read 496 MiB of the 512 MiB smoke limit in its
   first second (2.4.6: 5 MiB) before settling; give the container headroom.
+  The `liquidsoap` process alone, on the live mixer (mp3 mount, `--cpus 2`),
+  peaks at ~573 MiB in its first seconds on the 3 Dec build (2.4.6: ~532 MiB,
+  the 2 Dec build ~596 MiB) and holds ~214 MiB after 60 s (2.4.6: ~158 MiB,
+  the 2 Dec build ~224 MiB).
   CPU in the smoke run: 6.4-7.1% rolling, 10.5-13.4% on 2.4.6.
 - **Per-operator cost.** On 2.5.0-rc2 every source walked its whole subgraph
   for `remaining` once per frame, uncached, and each source-level track
@@ -55,7 +68,9 @@ What travels with the image:
   fully source-level script costs 5.7% on the same all-dissolve mixer, and
   the track-built one 5.6% (2.4.6: 8.0%; plain seams 4.8% vs 6.0%, mp3 mount
   only, `--cpus 2`). The 2 Dec build costs the same (dissolve 5.8%, plain
-  4.6%, measured side by side with the 30 Nov build).
+  4.6%, measured side by side with the 30 Nov build), and so does the 3 Dec
+  one (dissolve 5.9%, plain 4.8%, sweep 6.3%, steady 4.0%, side by side with
+  the 2 Dec build: 5.8, 4.8, 6.4, 4.1).
 
 Known differences on 2.5 (2.5.0-rc2 and the rolling build alike unless
 said), all measured against 2.4.6:
@@ -126,35 +141,42 @@ said), all measured against 2.4.6:
 - **A restart may open on a stinger.** Requests resolve in parallel, so with
   the mixer's own rotate the stinger can be ready before the first song.
 
-On the rolling build (2.5.0+git@5378fe6), on top of the above:
+On the rolling build (2.5.0+git@d21621f), on top of the above:
 
-- **A clip seam restarts the outputs (regression, savonet/liquidsoap#5754).**
-  `dj_transition` delays a clip seam's incoming side with
-  `sequence(merge=true, [blank(duration=b_delay), b_source])` under the
-  transition's `add`. Since #5754 (an `add` input that stops mid-frame is
-  asked again later in the tick) every fallible output downstream of such a
-  seam ends its tick on a partial frame, reads it as the end of its source,
-  stops, and starts again on the next tick (likely the empty-segment limit
-  in `output.ml`; not traced further). On the live image `/stream.mp3` closed its
-  Icecast connection at the X -> clip seam, was refused for 3 s ("Mountpoint
-  in use") and dropped its listener; the 30 Nov build kept it for the whole
-  run. The audio itself is intact: an appended render matches sample for
-  sample. `stem-seam-test.sh` fails on 6 of its 7 trims for this reason
-  (`output.file` reopens and truncates the render at the restart), while the
-  clip -> Y placement it measures is back to +1 sample, as on 2.4.6. Plain
-  seams and gestures (no delayed incoming) are unaffected. Repro, outside
-  `radio.liq` (pink noise: P of 2,645,999 samples, X and Y of 60 s, a 12 s
-  clip): `stop at` prints at 119.86 s and 131.64 s (both delayed seams), then
-  at the end (191.6 s); 2.4.6 and the 30 Nov build print only the end.
+- **A clip seam can restart the outputs (regression, savonet/liquidsoap#5754,
+  #5761, only partly fixed by #5758).** `dj_transition` delays a clip seam's
+  incoming side with `sequence(merge=true, [blank(duration=b_delay), b_source])`
+  under the transition's `add`. On the 2 Dec build every fallible output
+  downstream of such a seam ended its tick on a partial frame, read it as the
+  end of its source, stopped, and started again on the next tick. On the live
+  image `/stream.mp3` closed its Icecast connection at the X -> clip seam, was
+  refused for 3 s ("Mountpoint in use") and dropped its listener; the 30 Nov
+  build kept it for the whole run. The audio itself is intact: an appended
+  render matches sample for sample. #5758 (`blank` ends a short track on its
+  own sample) fixed it for delays of a whole number of frames, which is what
+  the repro below uses, but not for a delay that ends inside a frame: with the
+  repro's files, a delay of 3,654, 3,800 or 4,536 samples still stops at the
+  delayed seams on the 3 Dec build, and the same transition over sine tracks
+  restarts for 8 of 86 delays swept over 0-882 and 3,528-4,410 samples (4 on
+  the 2 Dec build, none on 2.4.6). `stem-seam-test.sh` fails on 3 of its 7
+  trims (9 of 63 seams; 48 on the 2 Dec build), every failure a render
+  truncated by the restart (`output.file` reopens), while every seam it can
+  measure places Y at +1 sample, as on 2.4.6. Plain seams and gestures (no
+  delayed incoming) are unaffected. Repro, outside `radio.liq` (pink noise: P
+  of 2,645,999 samples, X and Y of 60 s, a 12 s clip): with `d` = 0.08 the 2 Dec
+  build prints `stop at` 119.86 s and 131.64 s (both delayed seams), then the
+  end (191.6 s), the 3 Dec build only the end; with `d` = 3654. / 44100. the
+  3 Dec build still prints 131.65 s. 2.4.6 prints only the end for both.
 
   ```liquidsoap
+  d = 0.08
   def t(a, f) = once(single("annotate:#{a}:/w/#{f}")) end
   q = sequence([t("liq_cross_duration=\"0\"", "p.flac"), t("liq_cross_duration=\"0.3\"", "x.flac"),
                 t("liq_cross_duration=\"0.3\"", "clip.wav"), t("liq_cross_duration=\"0\"", "y.flac")])
   def tr(a, b) =
     a_s = (a.source : source(audio=pcm(stereo)))
     b_s = (b.source : source(audio=pcm(stereo)))
-    (add(normalize=false, [a_s, sequence(merge=true, [blank(duration=0.08), b_s])]) : source)
+    (add(normalize=false, [a_s, sequence(merge=true, [blank(duration=d), b_s])]) : source)
   end
   s = cross(duration=0., tr, q)
   clock.assign_new(sync="none", [s])
@@ -182,7 +204,10 @@ the 30 Nov build was 198-756 late), the clip seam's Y is back to +1
 sample, the dead-air guard's gaps match 2.4.6 again (40 ms starve, 200 ms loop
 seams; 60 and 251 ms on the 30 Nov build), and the stock source-level
 `smooth_add` renders bit for bit like `smooth_add_track` across a music
-track change.
+track change. Since 2.5.0+git@d21621f `blank(duration=d)` shorter than a
+frame ends on its own sample (savonet/liquidsoap#5758): the same repro at
+x = 0.0028 s places the track at sample 123, where 2.4.6 and the 2 Dec build
+put it at 882 (the next frame).
 
 Why not 2.4.5 or older (the history behind the old 2.4.6 minimum):
 
