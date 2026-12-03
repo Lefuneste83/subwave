@@ -833,7 +833,8 @@ def t(a, b) =
 end
 music = metadata.map(update=true, strip=true, cross_stamps, music)
 music = cross(duration=crossfade_duration(), persist_override=true, t, music)
-output.file(%wav, fallible=true, on_stop=shutdown, "/work/jseam.wav", music)
+o = output.file(%wav, fallible=true, "/work/jseam.wav", music)
+o.on_stop(synchronous=true, shutdown)
 clock.assign_new(sync="none", [music])
 LIQ
   } > "$WORK/jseam.liq"
@@ -878,7 +879,8 @@ def t(a, b) =
 end
 LIQ
     echo "music = cross(duration=$2., persist_override=true, t, music)"
-    echo "output.file(%wav, fallible=true, on_stop=shutdown, \"/work/$3.wav\", music)"
+    echo "o = output.file(%wav, fallible=true, \"/work/$3.wav\", music)"
+    echo "o.on_stop(synchronous=true, shutdown)"
     echo 'clock.assign_new(sync="none", [music])'
   } > "$WORK/$3.liq"
   liq "$3.liq" > "$WORK/$3.log" || { cat "$WORK/$3.log"; return 1; }
@@ -977,7 +979,8 @@ def trans(a, b) =
 end
 s = amplify(override="liq_amplify", 1., sequence([once(single("/work/eqp-$src.wav")), once($bsrc)]))
 s = cross(duration=d, trans, s)
-output.file(%wav, fallible=true, on_stop=shutdown, "/work/eqp-$mode.wav", s)
+o = output.file(%wav, fallible=true, "/work/eqp-$mode.wav", s)
+o.on_stop(synchronous=true, shutdown)
 LIQ
   done
   liq eqp-lin.liq > "$WORK/eqp-lin.log" 2>&1 &
@@ -1098,7 +1101,8 @@ $(cat "$WORK/amp-$v.liq")
 end
 s = amplify(override="liq_amplify", 1., sequence([once(single("/work/amp-s.wav")), once($b)]))
 s = cross(duration=d, tr, s)
-output.file(%wav, fallible=true, on_stop=shutdown, "/work/amp-$v-$ann.wav", s)
+o = output.file(%wav, fallible=true, "/work/amp-$v-$ann.wav", s)
+o.on_stop(synchronous=true, shutdown)
 LIQ
     liq "amp-$v-$ann.liq" > "$WORK/amp-$v-$ann.log" 2>&1 &
   done; done
