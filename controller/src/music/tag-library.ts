@@ -12,6 +12,9 @@
 //   --no-propagate        only embed + seed, skip phases 3-4 (debug)
 //   --reseed              drop + rebuild track_vectors; re-embed from scratch
 //   --re-enrich           null out enrichment cache and re-fetch from Navidrome
+//   --discogs-backfill    with Discogs tags on, look up every track still
+//                         without a Discogs answer (a normal run takes only
+//                         the tracks it enriches)
 //   --skip-enrich         embed using metadata only (debug)
 //   --skip-analyze        skip the acoustic bpm/key pass (Phase 5)
 //   --skip-tag            skip embed + mood tagging (phases 1-4); walk/enrich/
@@ -368,7 +371,7 @@ async function main() {
     if (flags.reEnrich) {
       runlog.debug(`--re-enrich: refreshing details for ${enrichIds.length} ${flags.rescan ? 'already-enriched tracks' : 'tracks'}`);
     }
-    await phaseEnrich(enrichIds, flags.reEnrich, flags.limit, enrichStep);
+    await phaseEnrich(enrichIds, flags.reEnrich, flags.limit, enrichStep, { discogsBackfill: flags.discogsBackfill });
   }
   lap('enrich');
 
