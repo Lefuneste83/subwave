@@ -109,7 +109,7 @@ test('the mixer version picks the landing model; anything unvalidated picks none
   assert.equal(cueSeekFor('2.5.0'), '2.5');
   assert.equal(cueSeekFor('Liquidsoap 2.5.1+git@abc'), '2.5');
   // The rolling-release-v2.5.x build answers telnet `version` with its git sha.
-  assert.equal(cueSeekFor('Liquidsoap 2.5.0+git@5378fe6'), '2.5');
+  assert.equal(cueSeekFor('Liquidsoap 2.5.0+git@d21621f'), '2.5');
   assert.equal(cueSeekFor('Liquidsoap 2.3.3'), null);
   assert.equal(cueSeekFor('Liquidsoap 2.6.0'), null);
   assert.equal(cueSeekFor(''), null);
