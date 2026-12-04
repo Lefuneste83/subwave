@@ -28,10 +28,11 @@ const stationLogo = await import('../src/branding/station-logo.js');
 const coverFallback = await import('../src/music/cover-placeholder.js');
 
 // Minimal valid-looking images: the sniffer reads magic bytes only.
-const png = (tag: string) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(tag.padEnd(16, '.'))]);
-const webp = (tag: string) => Buffer.concat([Buffer.from('RIFF\0\0\0\0WEBP'), Buffer.from(tag.padEnd(16, '.'))]);
-const ART = png('album-art');
-const PLACEHOLDER = webp('nd-placeholder');
+const png = (tag: string, n = 16) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(tag.padEnd(n, '.'))]);
+const webp = (tag: string, n = 16) => Buffer.concat([Buffer.from('RIFF\0\0\0\0WEBP'), Buffer.from(tag.padEnd(n, '.'))]);
+// Cover answers are cover-sized: a body under MIN_ART_BYTES is never art.
+const ART = png('album-art', 2048);
+const PLACEHOLDER = webp('nd-placeholder', 2048);
 
 const fake = { requests: [] as string[], placeholderForEmpty: true };
 const nd = await listen((req, res) => {
@@ -46,6 +47,7 @@ const nd = await listen((req, res) => {
   }
   if (id === 'withart') return img('image/png', ART);
   if (id === 'noart' || id === 'noart2' || id === 'noart3') return img('image/webp', PLACEHOLDER);
+  if (id === 'empty1') { res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); return res.end(); }
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end('{"subsonic-response":{"status":"failed","error":{"code":70,"message":"Artwork not found"}}}');
 });
@@ -127,6 +129,14 @@ test('with a logo, missing art and unknown ids show it, and a new logo shows at 
   assert.deepEqual((await get('/cover/withart')).body, ART, 'real art always wins');
   await upload(png('logo-2'));
   assert.deepEqual((await get('/cover/noart2')).body, png('logo-2'), 'the LRU remembered "missing", not the old logo');
+});
+
+test('with a logo, an empty answer (seen during a scan) shows the logo, never a day of nothing', async () => {
+  await upload(png('logo-1'));
+  const r = await get('/cover/empty1');
+  assert.deepEqual(r.body, png('logo-1'));
+  assert.equal(r.cache, 'public, max-age=30');
+  assert.equal(r.missing, '1');
 });
 
 test('a server with no recognisable placeholder never has art replaced', async () => {
