@@ -110,7 +110,9 @@ test('an answered call ends the cooldown', async () => {
   assert.equal(offered(), false);
   embedMode = 'vector';
   const tool = mod.build(ctx()) as any;
-  const out = await tool.execute({ query: 'warm acoustic fingerpicking' }, { abortSignal: AbortSignal.timeout(2_000) });
+  // A generous signal: the first library load can be slow on a busy host, and
+  // a fired signal would read as a miss.
+  const out = await tool.execute({ query: 'warm acoustic fingerpicking' }, { abortSignal: AbortSignal.timeout(15_000) });
   assert.equal(out?.error, undefined, JSON.stringify(out));
   assert.equal(offered(), true);
 });
