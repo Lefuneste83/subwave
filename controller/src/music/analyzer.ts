@@ -611,6 +611,14 @@ let _sidecarWholeFileConcurrency: number | null = null;
 let _sidecarConcurrency: number | null = null;
 // The CLAP TEXT tower (embed-text).
 let _sidecarTextCapable: boolean | null = null;
+// Whether every selectable sidecar worker holds its models loaded right now
+// (`analyze_models_resident`, #1204), and when that was read. The sidecar
+// releases CLAP after an idle window and serves requests round-robin, so a
+// text embed that reaches a released worker pays the cold reload first.
+// null = not advertised (older sidecar) or no reading yet.
+let _sidecarModelsResident: boolean | null = null;
+let _sidecarResidencyAt = 0;
+let _residencyRefresh: Promise<unknown> | null = null;
 // Why a capability is false, when the cause is a failed model load rather than
 // a lean build. Sourced from /health only: the sidecar remembers the failure
 // across its idle worker respawn, so a second write path could only disagree.
@@ -639,6 +647,7 @@ async function probeSidecar(url: string): Promise<boolean> {
       analyze_concurrency?: number | null;
       analyze_audio_error?: string | null;
       analyze_vocal_error?: string | null;
+      analyze_models_resident?: boolean | null;
     };
     const reachable = !!body.ok && Array.isArray(body.engines) && body.engines.includes('analyze');
     if (reachable) {
@@ -657,6 +666,8 @@ async function probeSidecar(url: string): Promise<boolean> {
       _sidecarTextCapable = typeof body.analyze_text_capable === 'boolean' ? body.analyze_text_capable : null;
       _sidecarAudioError = typeof body.analyze_audio_error === 'string' ? body.analyze_audio_error : null;
       _sidecarVocalError = typeof body.analyze_vocal_error === 'string' ? body.analyze_vocal_error : null;
+      _sidecarModelsResident = typeof body.analyze_models_resident === 'boolean' ? body.analyze_models_resident : null;
+      _sidecarResidencyAt = Date.now();
     }
     return reachable;
   } catch {
@@ -771,6 +782,8 @@ export async function resolveBackend(): Promise<'sidecar' | 'local' | null> {
 export function _resetBackendCacheForTests(): void {
   _backend = null;
   _missAt = 0;
+  _sidecarModelsResident = null;
+  _sidecarResidencyAt = 0;
 }
 
 export async function isAvailable(): Promise<boolean> {
@@ -871,6 +884,32 @@ export function textEmbeddingAvailable(): boolean | null {
   if (_backend === 'sidecar') return _sidecarTextCapable;
   if (_backend === 'local') return _localTextCapable;
   return null;
+}
+
+// How old a residency reading may be and still count, and how old it gets
+// before a read asks /health again. A reading is taken at most once per
+// REFRESH window, in the background, so the caller (a synchronous tool gate)
+// never waits on the network: it sees the previous pick's reading.
+export const RESIDENCY_FRESH_MS = 10 * 60_000;
+export const RESIDENCY_REFRESH_MS = 30_000;
+
+// Whether the sidecar says its models are loaded on every worker that could
+// take the next request: true/false from a reading under RESIDENCY_FRESH_MS
+// old, null when there is none (local backend, an older sidecar, a stale or
+// missing reading). A reading older than RESIDENCY_REFRESH_MS starts one
+// background /health probe whose answer serves the next caller.
+export function modelsResident(now: number = Date.now()): boolean | null {
+  if (_backend !== 'sidecar' || !_sidecarBase) return null;
+  if (now - _sidecarResidencyAt >= RESIDENCY_REFRESH_MS && !_residencyRefresh) {
+    _residencyRefresh = probeSidecar(_sidecarBase).finally(() => { _residencyRefresh = null; });
+  }
+  if (_sidecarModelsResident === null || now - _sidecarResidencyAt >= RESIDENCY_FRESH_MS) return null;
+  return _sidecarModelsResident;
+}
+
+/** Test hook: wait for the background residency probe, if one is running. */
+export async function _settleResidencyRefreshForTests(): Promise<void> {
+  if (_residencyRefresh) await _residencyRefresh.catch(() => {});
 }
 
 // One finite-valued vector per input text, all the same length. Anything less
