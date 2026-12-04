@@ -62,7 +62,7 @@ after(async () => { await removeTempDir(dir); });
 const auth = { Authorization: `Basic ${Buffer.from('logo-admin:logo-pass').toString('base64')}` };
 const get = async (path: string, init: RequestInit = {}) => {
   const r = await fetch(`${base}${path}`, { redirect: 'manual', ...init });
-  return { status: r.status, type: r.headers.get('content-type'), cache: r.headers.get('cache-control'), etag: r.headers.get('etag'), location: r.headers.get('location'), body: Buffer.from(await r.arrayBuffer()) };
+  return { status: r.status, type: r.headers.get('content-type'), cache: r.headers.get('cache-control'), etag: r.headers.get('etag'), missing: r.headers.get('x-cover-missing'), location: r.headers.get('location'), body: Buffer.from(await r.arrayBuffer()) };
 };
 async function upload(buf: Buffer, type = 'image/png') {
   const fd = new FormData();
@@ -107,13 +107,13 @@ test('GET /station-logo serves the logo with an ETag, and redirects to the app i
   assert.equal((await get('/station-logo', { headers: { 'If-None-Match': r.etag! } })).status, 304);
 });
 
-test('without a logo: art, and the server placeholder as sent, kept five minutes', async () => {
+test('without a logo: art, and the server placeholder as sent, kept 30 seconds', async () => {
   const art = await get('/cover/withart');
   assert.deepEqual(art.body, ART);
   assert.match(art.cache || '', /immutable/);
   const ph = await get('/cover/noart');
   assert.deepEqual(ph.body, PLACEHOLDER, 'no logo: the placeholder, as sent');
-  assert.equal(ph.cache, 'public, max-age=300', 'recognised as missing, so not kept a day');
+  assert.equal(ph.cache, 'public, max-age=30', 'recognised as missing, so not kept a day');
   assert.equal(fake.requests.filter(id => id === '').length, 1, 'one fingerprint request');
 });
 
@@ -121,7 +121,8 @@ test('with a logo, missing art and unknown ids show it, and a new logo shows at 
   await upload(png('logo-1'));
   const r = await get('/cover/noart2');
   assert.deepEqual(r.body, png('logo-1'));
-  assert.equal(r.cache, 'public, max-age=300', 'minutes, not immutable: the logo can change and the miss can be wrong');
+  assert.equal(r.cache, 'public, max-age=30', 'seconds, not immutable: the logo can change and the miss can be wrong');
+  assert.equal(r.missing, '1', 'the logo stands in for missing art, and a player can tell');
   assert.deepEqual((await get('/cover/unknown2')).body, png('logo-1'));
   assert.deepEqual((await get('/cover/withart')).body, ART, 'real art always wins');
   await upload(png('logo-2'));

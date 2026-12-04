@@ -32,7 +32,7 @@ import { playableDurationSec } from '../broadcast/drain-policy.js';
 import { lifetimeTokenCount } from '../llm/log.js';
 import * as stationLogo from '../branding/station-logo.js';
 import { fetchCover } from '../music/cover-art.js';
-import { cachedCoverUsable, coverCacheControl } from '../music/cover-policy.js';
+import { cachedCoverUsable, coverCacheable, coverCacheControl, COVER_MISSING_HEADER } from '../music/cover-policy.js';
 import { QueueTimeoutError } from '../util/fifo-limiter.js';
 import { requireAdminUi } from '../middleware/auth.js';
 import { forwardedByProxy, listenerAuthDecision, stationAuthDecision } from '../util/listener-auth.js';
@@ -113,17 +113,45 @@ export function publicOrigin(req: express.Request): string {
 // request still queued after the deadline gets 503, never cached, rather than
 // hanging. An answer that says "no art" (the server's placeholder, or an
 // error document for an id it does not know) is asked once more before it is
-// believed (music/cover-art.ts, music/cover-policy.ts), and is then cached for
-// 5 minutes in the browser and the LRU, never for a day: a wrong "no art"
-// heals by itself. Real art keeps a day, immutable.
+// believed (music/cover-art.ts, music/cover-policy.ts), and is then cached
+// for 30 seconds in the browser and the LRU, never for a day:
+// a wrong "no art" heals by itself. One answered during or just after a
+// library scan is served `no-store` and not kept at all. Every miss carries
+// `X-Cover-Missing: 1`, so a player (web lib/coverRetry.ts, the app) knows to
+// ask again; the query string is ignored, so `?r=n` makes a fresh URL for an
+// <img>. Real art keeps a day, immutable. Concurrent asks for one id share one
+// fetch (every listener's player asks for the new cover at a track change).
 // With a station logo set (branding/station-logo.ts), a missing answer is
 // served as the logo; without one, as the server sent it. The LRU remembers
 // only that the art was missing, never the logo bytes, so a new logo shows at
 // once.
 const COVER_CACHE_MAX = 20;
 const COVER_SIZE = 512;
-type CoverEntry = { buf: Buffer; contentType: string; missing: boolean; at: number };
+type CoverEntry = { buf: Buffer; contentType: string; missing: boolean; doubtful: boolean; at: number };
 const coverCache = new Map<string, CoverEntry>();
+const coverInflight = new Map<string, Promise<CoverEntry>>();
+
+function fetchCoverEntry(id: string): Promise<CoverEntry> {
+  let p = coverInflight.get(id);
+  if (!p) {
+    p = fetchCover(id, COVER_SIZE)
+      .then((got) => {
+        const entry: CoverEntry = {
+          buf: got.buf, contentType: got.contentType, missing: got.missing, doubtful: got.doubtful, at: Date.now(),
+        };
+        if (coverCacheable(entry)) {
+          coverCache.set(id, entry);
+          if (coverCache.size > COVER_CACHE_MAX) {
+            coverCache.delete(coverCache.keys().next().value!);
+          }
+        }
+        return entry;
+      })
+      .finally(() => { coverInflight.delete(id); });
+    coverInflight.set(id, p);
+  }
+  return p;
+}
 
 router.get('/cover/:id', async (req, res) => {
   const { id } = req.params;
@@ -132,8 +160,9 @@ router.get('/cover/:id', async (req, res) => {
   if (!/^[\w-]{1,64}$/.test(id)) return res.status(400).end();
 
   const sendCover = async (entry: CoverEntry) => {
-    res.setHeader('Cache-Control', coverCacheControl(entry.missing));
+    res.setHeader('Cache-Control', coverCacheControl(entry.missing, entry.doubtful));
     if (entry.missing) {
+      res.setHeader(COVER_MISSING_HEADER, '1');
       const logo = await stationLogo.read();
       if (logo) {
         res.setHeader('Content-Type', logo.mime);
@@ -155,13 +184,7 @@ router.get('/cover/:id', async (req, res) => {
   }
 
   try {
-    const got = await fetchCover(id, COVER_SIZE);
-    const entry: CoverEntry = { buf: got.buf, contentType: got.contentType, missing: got.missing, at: Date.now() };
-    coverCache.set(id, entry);
-    if (coverCache.size > COVER_CACHE_MAX) {
-      coverCache.delete(coverCache.keys().next().value!);
-    }
-    await sendCover(entry);
+    await sendCover(await fetchCoverEntry(id));
   } catch (err) {
     if (res.headersSent) return;
     if (err instanceof QueueTimeoutError) {

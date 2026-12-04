@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { useStationClient } from '@/lib/stationClient';
+import { useCoverSrc } from './useCoverSrc';
 import { useTalking } from './useTalking';
 import type { NowPlayingTrack, SessionTurn } from '@/lib/types';
 
@@ -41,6 +42,8 @@ export function useMediaSession({
   personaName,
 }: UseMediaSessionParams): void {
   const client = useStationClient();
+  // The healed URL once a missing cover was found on a retry (lib/coverRetry.ts).
+  const coverSrc = useCoverSrc(nowPlaying?.subsonic_id);
   // True while one of the DJ's lines is being heard.
   const talking = useTalking(boothFeed, leadMs);
   // The browser renders the lock-screen play/pause glyph from this, so it stays
@@ -61,10 +64,9 @@ export function useMediaSession({
     }
     if (!('MediaMetadata' in window)) return;
 
-    const subsonicId = nowPlaying?.subsonic_id;
-    const coverArt: MediaImage | null = subsonicId
+    const coverArt: MediaImage | null = coverSrc
       ? {
-          src: client.coverUrl(subsonicId),
+          src: coverSrc,
           sizes: '512x512',
           type: 'image/jpeg',
         }
@@ -116,7 +118,7 @@ export function useMediaSession({
     nowPlaying?.title,
     nowPlaying?.artist,
     nowPlaying?.album,
-    nowPlaying?.subsonic_id,
+    coverSrc,
     talking,
     personaAvatarUrl,
     personaName,
