@@ -2,17 +2,18 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import * as library from '../../../../../music/library.js';
 import * as analyzer from '../../../../../music/analyzer.js';
+import { soundSearchAvailable, noteSoundSearchMiss, noteSoundSearchAnswered } from '../../../../../music/sound-search-policy.js';
 import { definePickerTool } from '../defs.js';
 
-// Only registered when the audio index exists AND the analysis backend can embed
-// text through the CLAP text tower (heavy analyzer; lean builds and
-// pre-text-tower sidecars report false). CLAP text and audio vectors share one
-// space, so a described SOUND maps straight onto the stored track vectors — no
-// per-track metadata involved. null capability (not yet probed / local venv)
-// keeps the tool on; execute degrades cleanly.
+// Registered only when music/sound-search-policy.ts says the call can answer:
+// the audio index exists, the analysis backend can embed text through the CLAP
+// text tower, and its models are not known to be released (a cold reload
+// outlasts the tool's deadline). CLAP text and audio vectors share one space,
+// so a described SOUND maps straight onto the stored track vectors — no
+// per-track metadata involved.
 export default definePickerTool({
   name: 'searchBySound',
-  available: ({ hasAudioEmbeddings }) => hasAudioEmbeddings && analyzer.textEmbeddingAvailable() !== false,
+  available: ({ hasAudioEmbeddings }) => soundSearchAvailable(hasAudioEmbeddings),
   build: ({ collect, candidateLimit, emptyResult, knnExclude }) => tool({
     description: 'Describe a SOUND in words and get tracks whose actual audio matches — e.g. "dusty late-night jazz with brushed drums", "warm acoustic fingerpicking". For timbre/instrumentation/energy asks the mood vocab can\'t express; searchByLyrics matches THEMES instead.',
     // No k input, same rationale as the other similarity tools: wide fixed
@@ -31,8 +32,11 @@ export default definePickerTool({
         // inside it, and it would keep the worker busy after the pick moved on.
         const vecs = await analyzer.embedTexts([query.trim()], { timeoutMs: 8_000, coldRetry: false, signal: abortSignal });
         if (!vecs || !vecs[0]) {
-          return { error: 'sound search unavailable right now — use tracksByMood, searchByLyrics or similarSongs' };
+          // Not offered again until the cooldown passes (sound-search-policy).
+          noteSoundSearchMiss();
+          return { error: 'sound search is not ready (the analyzer is still loading its audio model) — choose from your other tool results this round' };
         }
+        noteSoundSearchAnswered();
         const list = library.tracksByAudioVector(vecs[0], candidateLimit(60), { excludeIds: knnExclude });
         const out = collect(list, 8, { similarity: { kind: 'audio', reference: query.trim() } });
         return out.length ? out : emptyResult(list.length, 'nothing in the library sounds like that — choose from your other tool results this round');
