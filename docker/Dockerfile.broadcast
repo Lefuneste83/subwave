@@ -5,8 +5,8 @@
 # shared passwords, renders icecast.xml, launches both, and exits if either
 # dies so the restart policy bounces them together.
 #
-# Liquidsoap 2.5 TEST TARGET: the rolling-release-v2.5.x build of 3 Dec 2026
-# (2.5.0+git@d21621f, savonet/liquidsoap main past 2.5.0-rc2), not
+# Liquidsoap 2.5 TEST TARGET: the rolling-release-v2.5.x build of 5 Dec 2026
+# (2.5.0+git@6ab0f53, savonet/liquidsoap main past 2.5.0-rc2), not
 # a release. The 2.5.0 final replaces it, pinned the same way, before this
 # ships. radio.liq needs 2.5 (per-source switch settings, one cross duration,
 # no file.write temp_dir); 2.4.x is sunset upstream. 2.4.6 had
@@ -19,7 +19,7 @@
 # seam whose outgoing track ends mid-frame.
 # Stock upstream image, pinned by manifest digest. Keep this stage identical
 # in both Dockerfiles (CI compares the two executables); see docker/liquidsoap/.
-FROM savonet/liquidsoap:rolling-release-v2.5.x@sha256:09171f285c2a0420b461fa2580ac36fe8428670138cea950880a526ca07d65e3 AS liquidsoap
+FROM savonet/liquidsoap:rolling-release-v2.5.x@sha256:327d3a6f8179045c955042ee6a8048c1cb77cffc3516152b547ae304ef1722a3 AS liquidsoap
 
 FROM liquidsoap AS runtime
 
