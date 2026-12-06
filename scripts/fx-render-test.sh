@@ -1230,13 +1230,15 @@ $(cat "$WORK/duck-def.liq")
 music_bus = once(single("/work/duck-music.wav"))
 # The voice becomes available at 5 s of the clock, as a pushed voice_queue
 # clip does, and unavailable when it ends.
-voice = switch(track_sensitive=false,
-  [({source.time(music_bus) >= 5.}, once(single("/work/duck-voice.wav")))])
+# 2.5: switch settings live on the child (radio.liq's legacy_switching).
+voice_clip = once(single("/work/duck-voice.wav"))
+voice = switch([({source.time(music_bus) >= 5.}, voice_clip.{track_sensitive = false})])
 $(cat "$WORK/duck-call.liq")
 radio = source(bus_tracks.{audio = ducked})
 radio = max_duration(18., radio)
 clock.assign_new(sync="none", [radio])
-output.file(%wav, fallible=true, on_stop=shutdown, "/work/duck.wav", radio)
+o = output.file(%wav, fallible=true, "/work/duck.wav", radio)
+o.on_stop(synchronous=true, shutdown)
 LIQ
   local log
   log=$(liq duck.liq) || { echo "$log" | tail -20; echo "DUCKDEPTH FAIL — the render crashed"; return 1; }
