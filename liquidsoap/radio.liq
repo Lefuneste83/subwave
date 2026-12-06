@@ -1268,8 +1268,8 @@ def dj_transition(a, b) =
       # Built on tracks (see the dissolve block): one muxer, for a_source's
       # metadata and track marks, instead of three source-level amplify
       # muxers around the add, which walked the faded track 8 times a frame
-      # (live 2.4.6 mixer, every seam a sweep, the ducks on tracks too: 13.4%
-      # of a core, now 7.8%). Same operators and summation order,
+      # (live 2.4.6 mixer, every seam a sweep, the ducks on tracks too: 12.7%
+      # of a core, now 7.9%). Same operators and summation order,
       # bit-identical render. The old add relayed a_source's metadata twice
       # (once per branch); this relays it once.
       sweep_in = source.tracks(a_source)
@@ -1383,7 +1383,7 @@ def dj_transition(a, b) =
       # filter.rc, one muxer at the end for a_source's metadata and track marks.
       # The source-level comb and makeup walked the faded track 4 times a
       # frame, now 2 (live 2.4.6 mixer, every seam a washout, the ducks on
-      # tracks too: 9.4% of a core, now 6.5%). Same operators,
+      # tracks too: 10.1% of a core, now 6.8%). Same operators,
       # bit-identical render, same metadata (one copy of a_source's).
       wash_in = source.tracks(a_source)
       washed = source({audio = track.audio.comb(delay=wd, feedback=wash_fb, wash_in.audio)})
@@ -1489,11 +1489,11 @@ def dj_transition(a, b) =
       # muxer over the effect AND its input (for the metadata), so each one
       # walks its input twice: the source-level wash reached the fading
       # track 82 times per walk, and every operator above the cross walks it
-      # again (live 2.4.6 mixer, every seam a dissolve: 22.6% of a core,
-      # against 7.8% for a plain seam). As tracks, with one muxer
+      # again (live 2.4.6 mixer, every seam a dissolve: 23.9% of a core,
+      # against 7.7% for a plain seam). As tracks, with one muxer
       # (no metadata, no track marks) for filter.rc, it is 12. The wash
       # carries no metadata now; it only ever duplicated the dry side's.
-      # With the ducks on tracks too, an all-dissolve mixer now costs 7.7%.
+      # With the ducks on tracks too, an all-dissolve mixer now costs 8.1%.
       a_audio = source.tracks(a_source).audio
       taps = track.audio.add(normalize=false,
         [track.audio.comb(delay=0.089, feedback=diss_fb, a_audio),
@@ -1686,8 +1686,8 @@ def dj_transition(a, b) =
       # at the end for a_source's metadata and track marks. As nested
       # source-level operators each stage doubled the per-frame walk: the
       # outgoing track was walked 32 times at bar 2.0, d 10, now 2 (live 2.4.6
-      # mixer, every seam a loop, the ducks on tracks too: 12.8% of a core, now
-      # 5.8%, a plain seam's cost). Same operators, bit-identical
+      # mixer, every seam a loop, the ducks on tracks too: 12.9% of a core, now
+      # 6.3%, a plain seam's cost). Same operators, bit-identical
       # render, same metadata (one copy of a_source's, as before).
       loop_in = source.tracks(a_source)
       gated  = track.audio.amplify(override=null, loop_dry, loop_in.audio)
@@ -2679,19 +2679,21 @@ music_bus =
 # each frame and that walks its whole subgraph, uncached: through the three
 # source-level layers and the limiter's muxer the top of the chain walked
 # `cross` 16 times a frame, now 4, and the cost of every transition below was
-# paid that many times over (live 2.4.6 mixer: plain seams 7.8% of a core,
-# now 6.0%; no seam at all 5.7%, now 4.4%; with every gesture on tracks too,
-# every seam a sweep 13.4% -> 7.8%, a dissolve 22.6% -> 7.7%). One muxer after
+# paid that many times over (live 2.4.6 mixer: plain seams 7.7% of a core,
+# now 6.3%; no seam at all 5.7%, now 4.2%; with every gesture on tracks too,
+# every seam a sweep 12.7% -> 7.9%, a dissolve 23.9% -> 8.1%). One muxer after
 # the third layer puts back music_bus's metadata and track marks. The ducks
 # and the dead-air guard render bit-identical.
 # Behaviour change, metadata only: the voice, intro and sfx clips' metadata
 # and track marks no longer reach the bus (the stdlib `add` relayed them).
 # Nothing reads them there: the output strips all metadata (METADATA below).
 # Timing only: whether the jingle rotate's first pick after boot is a song or
-# a stinger is a race, and this chain shifts its odds (measured on 2.4.6: a
-# song first in 8 of 27 boots, against 0 of 18 with the stdlib smooth_add).
-# Nothing depends on it; scripts/liquidsoap-jingle-swap.py used to, and now
-# times from the stinger.
+# a stinger is a race, with this chain and the stdlib's alike (a song first in
+# 7 of 24 boots each on 2.4.6). After a song-first boot a song's now-playing
+# marker can land at the start of the stinger before it, and with this chain
+# scripts/liquidsoap-jingle-swap.py, which timed its swaps from that marker,
+# misfired (2 of 12 cases, none with the stdlib's); it now times from the
+# stinger. Nothing on air reads that order.
 def smooth_add_track(~duration, ~p, ~clock, ~normal, ~special) =
   p = getter.function(p)
   last_p = ref(p())

@@ -19,7 +19,7 @@
 // `amplify`/`comb` is a muxer over the effect and its input, so each one
 // doubles the walk below it: the source-level wash reached the fading track
 // 82 times per walk, the track form 12. Same DSP, bit-identical render; on a
-// live 2.4.6 mixer (ducks on tracks too) the dissolve went from 22.6% to 7.7%
+// live 2.4.6 mixer (ducks on tracks too) the dissolve went from 23.9% to 8.1%
 // of a core.
 //
 // So the shape is the fix, and a well-meaning "clearer" rewrite back to a

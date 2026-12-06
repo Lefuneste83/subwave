@@ -4,6 +4,8 @@ import { prepareEpisodeContext } from './show-preparation.js';
 import { readFile, unlink } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
+import * as queueEdit from './queue-edit-policy.js';
+import type { QueueEditRefusal, QueueMoveStep, QueueClearKeptReason } from '../schemas/queue-edit.js';
 import { basename } from 'node:path';
 import { config } from '../config.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
@@ -57,6 +59,7 @@ import { vocalRunwayMs, segmentFitsRunway } from './vocal-runway.js';
 import * as session from './session.js';
 import type { HostSpeechStamp, TurnMeta } from './session.js';
 import { promptRecapEntries, VERBATIM_META } from './prompt-memory.js';
+import { claimOperatorPress, recordSpokenPress } from './operator-lines.js';
 import { getFullContext, getClockContext, energyForDaypart, previewedShowHandover } from '../context.js';
 import * as settings from '../settings.js';
 import { showKeyAt } from './show-boundary.js';
@@ -210,8 +213,12 @@ import { notifyQueued, notifySpoken } from './voice-events.js';
 import { createHandoverEdge, notifyCoastHandover, type HandoverReason } from './coast-handover.js';
 import { coastLedger, offCoastVerdict, offCoastWarning } from './off-coast-policy.js';
 import { picksAllowed } from './dj-budget.js';
-import { aiOnAir, onStationModeChange, stationModePublic } from './station-mode.js';
-import type { StationModeView } from '../schemas/station-mode.js';
+import { aiOnAir, onStationModeChange, setAutoReturnSource, setStationMode, stationModePublic } from './station-mode.js';
+import type { StationModeAutoReturn, StationModeView } from '../schemas/station-mode.js';
+import * as autoReturn from './auto-return-policy.js';
+
+// A queue row's id (S2): short, opaque, unique enough within one queue.
+const newQid = () => randomBytes(6).toString('hex');
 
 const NOW_PLAYING_POLL_MS = 1500;
 // Two watcher ticks, so a song's opening always gets at least one offer.
@@ -561,6 +568,9 @@ class Queue {
   _emptyDjQueueStreak = 0;      // consecutive reconcile checks seeing an empty dj_queue while sent items remain — see reconcileWithDjQueue
   _resolveFailStreak = 0;       // consecutive pushes Liquidsoap never resolved — re-pick budget, see onPushResolveFailed
   _deadlinePickAt = 0;          // last deadline-pick ATTEMPT (ms epoch) — failure-retry cooldown, see maybeDeadlinePick
+  // Auto-return (S19): the clock's state. Every rule is auto-return-policy.ts.
+  _autoReturn: autoReturn.AutoReturnClock = autoReturn.STOPPED_CLOCK;
+  _autoReturnFiring = false;
   _coastHandover = createHandoverEdge(); // armed by a queued track starting, fired by the first moment picking stops (#1975, #1992)
   _pendingVoice: PendingVoice | null = null; // one boundary-deferred segment awaiting the next track start — see announceAtNextTrack
   _handoffBoundaryTimer: NodeJS.Timeout | null = null;
@@ -1220,6 +1230,7 @@ class Queue {
       }
     }
     const item = {
+      qid: newQid(),
       track, requestedBy, operator, intent, introScript, introLabelChecked: true, ...(introScript ? { introScriptChecked: true } : {}), introKind, introPersona, introHostSpeech,
       // Links are editorially scoped to the session that wrote them. Preserve
       // the key alongside the persona: persona alone cannot distinguish two
@@ -3230,7 +3241,7 @@ class Queue {
   // The scene the off-air-presenter rule judges a line in (host-name-guard.ts,
   // registered below for the writer too). On the air: the roster's host and
   // guests, and the session's host (ahead of the grid after a look-ahead roll).
-  // The next show's presenter is on the air when the line's prompt offered him
+  // The next show's presenter is on the air when the line's prompt offered them
   // (host-name-guard.ts); `handover` is the live nod, for a caller that knows
   // no other. A line may carry the station, the weather place and the tracks
   // with their requesters; persona and show names are not offered here, since
@@ -3366,8 +3377,8 @@ class Queue {
   async announce(
     text,
     kind = 'announcement',
-    { persona = null, meta = {}, pauseTalkEligible = false, sfx: selectedSfx = null, hostSpeech = null, verbatim = false, noClockClaim = false, names = [] }:
-      { persona?: Persona | null; meta?: TurnMeta; pauseTalkEligible?: boolean; sfx?: string | null; hostSpeech?: HostSpeechStamp | null; verbatim?: boolean; noClockClaim?: boolean; names?: readonly unknown[] } = {},
+    { persona = null, meta = {}, pauseTalkEligible = false, sfx: selectedSfx = null, hostSpeech = null, verbatim = false, noClockClaim = false, names = [], credits = [] }:
+      { persona?: Persona | null; meta?: TurnMeta; pauseTalkEligible?: boolean; sfx?: string | null; hostSpeech?: HostSpeechStamp | null; verbatim?: boolean; noClockClaim?: boolean; names?: readonly unknown[]; credits?: readonly unknown[] } = {},
   ): Promise<AnnounceOutcome> {
     // Single-voice paths leak the label too — a styled POST /dj/say came back as
     // "Iris : Bonsoir…" with one persona and one voice (#1707).
@@ -3383,7 +3394,7 @@ class Queue {
     // The stand-in gate exempts only RAW operator text (meta.verbatim); the
     // clock check (M1) also spares a styled /dj/say (`verbatim`), a manual action.
     const standInExempt = meta?.verbatim === true;
-    const { text: checked, dropped } = this.speakableLine(written, kind, { verbatim: standInExempt, persona: speaker, names: [...names, ...writerSources(text)] });
+    const { text: checked, dropped } = this.speakableLine(written, kind, { verbatim: standInExempt, persona: speaker, names: [...names, ...writerSources(text)], credits });
     const safeText = this.clockChecked(checked, kind, speaker, { verbatim: verbatim || standInExempt });
     if (!safeText) {
       return {
@@ -3445,7 +3456,9 @@ class Queue {
       const targetFile = channel === 'intro'
         ? config.liquidsoap.introFile
         : config.liquidsoap.sayFile;
-      const seg: SegmentDesc = { kind, channel, text: safeText, meta, persona };
+      // An operator's say, segment or skill rides its first accepted line
+      // (operator-lines.ts), and onSpoken writes the press when it airs.
+      const seg: SegmentDesc = { kind, channel, text: safeText, meta: { ...meta, ...claimOperatorPress() }, persona };
       if (hostSpeech && !session.isHostSpeechCurrent(hostSpeech)) {
         return { accepted: false, deferred: false, completed: Promise.resolve(false) };
       }
@@ -3552,6 +3565,8 @@ class Queue {
           ...(durationMs != null ? { durationMs } : {}),
         },
       });
+      // An operator's press this line carried, beside it and with its stamp.
+      recordSpokenPress(meta, airedAt);
       // An overlay ID gets the booth line and session turn every jingle gets,
       // but, like a manual or rotate jingle, no voice.* or dj.say webhook: a
       // relay posting DJ speech would otherwise post the ID every N songs.
@@ -3650,6 +3665,8 @@ class Queue {
       ...exchangeSegment(l, kind),
       settlesHandoff: kind === 'handoff' ? index === rendered.length - 1 : undefined,
     }));
+    // An operator's segment or skill rides the exchange's first line.
+    segs[0].meta = { ...segs[0].meta, ...claimOperatorPress() };
     if (!batchExchangeDelivery()) {
       for (const [index, l] of rendered.entries()) {
         if (suppressScheduledSpeechDuringHandoff(kind, session.handoffInProgress())) {
@@ -3837,6 +3854,10 @@ class Queue {
       this.log('scheduler', `Declined ${kind} — ${superseded.kind} is already waiting for the next track boundary`);
       return false;
     }
+    // An operator's say, segment or skill rides the first held clip, and
+    // onSpoken writes the press when that clip airs (operator-lines.ts).
+    const press = claimOperatorPress();
+    if (Object.keys(press).length) clips = [{ ...clips[0], meta: { ...clips[0].meta, ...press } }, ...clips.slice(1)];
     this._pendingVoice = {
       kind,
       clips,
@@ -4190,6 +4211,9 @@ class Queue {
     const segFor = (clip: PendingClip): SegmentDesc => p.exchange
       ? {
           ...exchangeSegment(clip, p.kind),
+          // A held exchange's clips carry `{}` but for an operator's press on
+          // the first one (holdForNextTrack), which must reach onSpoken.
+          meta: { ...clip.meta, ...exchangeSegment(clip, p.kind).meta },
           channel: 'intro',
           settlesHandoff: clip.settlesHandoff,
         }
@@ -5023,11 +5047,58 @@ class Queue {
   // lands (stationHoldsPicks) and reports the handover from its own tail.
   onStationModeChanged(next: StationModeView, prev: StationModeView) {
     this.log('scheduler', `station mode ${prev.mode} → ${next.mode}`
+      + (next.reason === 'auto-return' ? ` (auto-return: no DJ track queued or on air for ${prev.autoReturn.minutes} min)` : '')
       + (next.mode === 'assist' && next.runsAs === 'manual' ? ' (runs as Manual until Assist exists)' : '')
       + (next.via ? ` (${next.via === 'web-admin' ? 'web admin' : 'API'})` : ''));
     if (next.runsAs !== 'auto' && prev.runsAs === 'auto' && this.upcoming.length === 0 && !this.pickerBusy) {
       this.handOverToCoast('manual-mode');
     }
+    // Any change of mode starts the auto-return clock again (S19): a switch by
+    // hand is an operator on-air write, and a return to Auto stops it.
+    this._autoReturn = { emptySince: null, lastPress: Date.now() };
+  }
+
+  // Auto-return (S19, auto-return-policy.ts). Looks at the station, moves the
+  // clock to match, and says when it fires. Called from the watcher tick and
+  // from every read of the mode, so a read shows the same deadline the tick
+  // acts on; looking never resets a running clock.
+  autoReturnNow(now = Date.now()): { runs: boolean; minutes: number; at: number | null } {
+    // aiOnAir(), never stationModeView(): every mode view calls back in here.
+    const runs = autoReturn.clockRuns(aiOnAir() ? 'auto' : 'manual', this.upcoming, this.current);
+    this._autoReturn = autoReturn.observe(this._autoReturn, runs, now);
+    const minutes = autoReturn.autoReturnMinutes();
+    return { runs, minutes, at: autoReturn.deadline(this._autoReturn, runs, minutes) };
+  }
+
+  autoReturnView(now = Date.now()): StationModeAutoReturn {
+    const { minutes, at } = this.autoReturnNow(now);
+    return autoReturn.autoReturnView(at, minutes);
+  }
+
+  // An operator on-air write (middleware/operator-on-air.ts): the clock starts
+  // again from now. Recorded in any mode, so the last press before a switch
+  // into Manual is never older than the switch itself.
+  noteOperatorOnAir(now = Date.now()) {
+    this._autoReturn = autoReturn.press(this._autoReturn, now);
+  }
+
+  // The watcher tick's half: when the clock is due, the mode goes back to Auto
+  // through setStationMode, the path a switch by hand takes, persisted, with
+  // reason auto-return. One attempt in flight at a time; a failed write is
+  // logged and tried again on a later tick, and the station stays as it was.
+  // The write waits its turn behind any other mode write, so it asks again
+  // there: a press or a DJ track that landed meanwhile keeps the desk.
+  maybeAutoReturn(now = Date.now()) {
+    if (this._autoReturnFiring) return;
+    const isDue = () => {
+      const { runs, minutes } = this.autoReturnNow(now);
+      return autoReturn.due(this._autoReturn, runs, minutes, now);
+    };
+    if (!isDue()) return;
+    this._autoReturnFiring = true;
+    void setStationMode('auto', { reason: 'auto-return', stillWanted: isDue })
+      .catch((err: Error) => this.log('error', `auto-return: could not switch back to Auto: ${err.message}`))
+      .finally(() => { this._autoReturnFiring = false; });
   }
 
   async runArmedBoundaryHandoff({
@@ -5313,8 +5384,11 @@ class Queue {
 
       const verdict = probeVerdict({
         // Aired (onTrackStarted spliced it), cancelled, or already reconciled
-        // away — all mean this item is no longer ours to verify.
-        stillQueuedLocally: !!item.sent && this.upcoming.includes(item),
+        // away — all mean this item is no longer ours to verify. So does a
+        // row a queue edit took back and sent again (S2): that send carries a
+        // new probe id with its own probe, and this one would judge the
+        // withdrawn request as a failed push.
+        stillQueuedLocally: !!item.sent && this.upcoming.includes(item) && item.resolveProbeId === probeId,
         outcome,
       });
       if (verdict === 'pending') continue;
@@ -5552,7 +5626,7 @@ class Queue {
     await this.discardUnpublishedBlend(item);
 
     if (item.sent) {
-      const { rid, bedRid } = await liquidsoapControl.resolveDjQueueRidWithBed(trackId);
+      const { rid, bedRid } = await liquidsoapControl.resolveDjQueueRidWithBed(trackId, this.laterSentCopies(item));
       if (!rid || !(await liquidsoapControl.removeFromDjQueue(rid))) {
         return { ok: false, reason: 'already-playing' };
       }
@@ -5727,6 +5801,268 @@ class Queue {
       + (kept ? `, ${kept} already committed to the mixer and will play out` : ''),
       { blockId, removed, kept });
     return { removed, kept, label };
+  }
+
+  // ── Queue editing (S2, subwave-pro#26; rules in queue-edit-policy.ts) ──
+
+  // A row's id. Stamped by push(); a row recovered from a queue.json written
+  // before ids existed gets one here, on first read, and keeps it.
+  qidOf(item: QueueItem): string {
+    if (!item.qid) item.qid = newQid();
+    return item.qid;
+  }
+
+  // The revision of the upcoming order: what every queue read carries and
+  // every edit names (`expectRev`).
+  queueRevision(): string {
+    return queueEdit.queueRevision(this.upcoming.map(i => this.qidOf(i)));
+  }
+
+  // An edit holds the drain's own mutex while it works, so the drain is never
+  // part-way through handing a row to the mixer (a bed already queued ahead of
+  // it, its TTS rendering) while rows move or leave. It waits for a drain in
+  // flight, up to `waitMs`, and a forced drain asked for meanwhile still runs.
+  // Releasing it runs the drain, which sends the rows an edit took back.
+  async withSenderLock<T>(fn: () => Promise<T>, waitMs = 15_000): Promise<T | 'mixer-busy'> {
+    const until = Date.now() + waitMs;
+    while (this.senderBusy) {
+      if (Date.now() >= until) return 'mixer-busy';
+      await sleep(50);
+    }
+    this.senderBusy = true;
+    try {
+      return await fn();
+    } finally {
+      this.senderBusy = false;
+      const force = this.pendingForceDrain;
+      this.pendingForceDrain = false;
+      void this.drainToLiquidsoap(force);
+    }
+  }
+
+  // The head row that has left dj_queue on its way to air, or null. Only the
+  // head can be: the mixer takes rows in order. One telnet read.
+  async committedHead(): Promise<QueueItem | null> {
+    const head = this.upcoming[0];
+    if (!head?.sent) return null;
+    const { rid } = await liquidsoapControl.resolveDjQueueRidWithBed(head.track?.id || '', this.laterSentCopies(head));
+    return rid ? null : head;
+  }
+
+  // How many sent rows behind this one carry the same track. The mixer finds a
+  // row by track id, so this is how a track queued twice names the copy meant
+  // (liquidsoapControl.resolveDjQueueRidWithBed counts from the end).
+  laterSentCopies(item: QueueItem): number {
+    const id = item.track?.id;
+    const at = this.upcoming.indexOf(item);
+    if (!id || at < 0) return 0;
+    return this.upcoming.slice(at + 1).filter(i => i.sent && i.track?.id === id).length;
+  }
+
+  // Take a sent row back from the mixer so the drain sends it again, in its
+  // new place, with stamps for its new neighbours. Everything the drain stamped
+  // for the old neighbours goes: the pair crossfade, the cue points, the bed
+  // queued ahead of it, a rendered stem blend either side (the clip is pulled,
+  // the exit it replaced restored). The link stays: airIntro already drops one
+  // whose back-announce no longer matches what played before it (linkPrev).
+  // Effects the drain stripped stay stripped. An unsent row only drops an
+  // unpublished blend. Returns why it could not, and then changed nothing.
+  async takeBackForResend(item: QueueItem): Promise<'ok' | 'committed' | 'break-armed'> {
+    if (!item.sent) {
+      await this.discardUnpublishedBlend(item);
+      return 'ok';
+    }
+    // The silence of a pause-and-talk break sits in dj_queue ahead of the row
+    // with no id of its own to pull; leaving it would air dead air elsewhere.
+    if (queueEdit.breakArmedAhead(item)) return 'break-armed';
+    const id = item.track?.id || '';
+    const { rid, bedRid } = await liquidsoapControl.resolveDjQueueRidWithBed(id, this.laterSentCopies(item));
+    if (!rid || !(await liquidsoapControl.removeFromDjQueue(rid))) return 'committed';
+    // Unsent from here, before the awaits below: the reconcile sweep would
+    // otherwise find a confirmed row missing from dj_queue and drop it.
+    item.sent = false;
+    item.confirmedInLiquidsoap = false;
+    if (item.bedded && bedRid) {
+      if (!(await liquidsoapControl.removeFromDjQueue(bedRid).catch(() => false))) {
+        this.log('error', `orphan bed left in dj_queue after moving "${item.track?.title}"`);
+      }
+    }
+    if (item.stemSeam && id) {
+      const clipRid = await liquidsoapControl.resolveClipRid(id).catch(() => null);
+      if (clipRid) await liquidsoapControl.removeFromDjQueue(clipRid).catch(() => false);
+    }
+    if (item.stemBlend) {
+      const successor = this.upcoming[this.upcoming.indexOf(item) + 1];
+      if (successor?.track?.id) {
+        const clipRid = await liquidsoapControl.resolveClipRid(successor.track.id).catch(() => null);
+        const pulled = !!clipRid && await liquidsoapControl.removeFromDjQueue(clipRid).catch(() => false);
+        // The clip is this row's own render; once the mixer no longer holds it,
+        // nothing will. A clip still queued is left on disk for it to play.
+        if (pulled) await unlink(item.stemBlend.clipPath).catch(() => {});
+      }
+      const originalExit = item.stemBlend.originalExit;
+      for (const key of STEM_BLEND_EXIT_KEYS) {
+        delete item.track[key];
+        if (originalExit && key in originalExit) Object.assign(item.track, { [key]: originalExit[key] });
+      }
+      delete item.stemBlend;
+      if (successor) {
+        delete successor.stemSeam;
+        delete successor.stemCueInSec;
+        delete successor.cueInSec;
+      }
+    }
+    delete item.resolveProbeId;
+    delete item.bedded;
+    delete item.bedEntrySec;
+    delete item.bedDelaySec;
+    delete item.stemSeam;
+    delete item.stemCueInSec;
+    delete item.cueInSec;
+    delete item.cueOutSec;
+    delete item.lengthPolicyCommitted;
+    // The pair blend was sized for the old successor; the drain recomputes the
+    // ending canvas and the new pair's blend when it sends the row again.
+    delete item.track.crossSec;
+    return 'ok';
+  }
+
+  // Put the upcoming rows in `order` (row ids). Every sent row from the first
+  // place the order changes onward is taken back from the mixer first, last
+  // row first, and the drain sends them again in the new order. A row the
+  // mixer will not give back stops it there: the order stays as it was, and
+  // the rows already taken back are sent again in that order.
+  private async applyOrder(order: string[]): Promise<{ ok: true } | { ok: false; reason: 'committed' | 'break-armed' }> {
+    const before = this.upcoming.map(i => this.qidOf(i));
+    const k = queueEdit.firstDivergence(before, order);
+    if (k < 0) return { ok: true };
+    // A track queued twice needs no special case: each take-back names its own
+    // copy in the mixer (laterSentCopies), so a copy ahead of the change stays.
+    const toTake = this.upcoming.slice(k).filter(i => i.sent).reverse();
+    for (const item of toTake) {
+      const result = await this.takeBackForResend(item);
+      if (result !== 'ok') {
+        this.persist();
+        return { ok: false, reason: result };
+      }
+    }
+    // The take-backs awaited the mixer, and the queue went on living: a row
+    // pushed meanwhile is kept, after the rows the edit ordered (where push()
+    // put it), and a row that aired or was removed meanwhile stays gone.
+    const byQid = new Map(this.upcoming.map(i => [this.qidOf(i), i]));
+    this.upcoming = queueEdit.settleOrder(order, this.upcoming.map(i => this.qidOf(i)))
+      .map(q => byQid.get(q)!);
+    this.persist();
+    return { ok: true };
+  }
+
+  // Play next, up, down or to an index. See queue-edit-policy.ts for who may
+  // move what.
+  async moveUpcoming(qid: string, to: QueueMoveStep | number, expectRev: string): Promise<
+    | { ok: true; landedAfterCommitted: boolean; moved: boolean; direction?: 'next' | 'up' | 'down'; track?: { title?: string | null; artist?: string | null } }
+    | { ok: false; reason: QueueEditRefusal }
+  > {
+    // A stale edit is refused at once, never made to wait out a drain in
+    // flight first; the check runs again under the lock.
+    if (this.queueRevision() !== expectRev) return { ok: false, reason: 'queue-changed' };
+    const outcome = await this.withSenderLock(async () => {
+      if (this.queueRevision() !== expectRev) return { ok: false as const, reason: 'queue-changed' as const };
+      const item = this.upcoming.find(i => this.qidOf(i) === qid);
+      if (!item) return { ok: false as const, reason: 'not-queued' as const };
+      const refusal = queueEdit.moveRefusal(aiOnAir() ? 'auto' : 'manual', item);
+      if (refusal) return { ok: false as const, reason: refusal };
+      // Ask the mixer only when the move reaches the head. The read awaits,
+      // and a track that starts meanwhile changes the order: refused like any
+      // other stale edit, never planned from the order before it.
+      let committed: QueueItem | null = null;
+      if (queueEdit.moveReachesHead(this.upcoming.map(i => this.qidOf(i)), qid, to)) {
+        committed = await this.committedHead();
+        if (this.queueRevision() !== expectRev) return { ok: false as const, reason: 'queue-changed' as const };
+      }
+      const order = this.upcoming.map(i => this.qidOf(i));
+      const plan = queueEdit.planMove({ order, qid, to, committedQid: committed ? this.qidOf(committed) : null });
+      if (!plan.ok) return plan;
+      if (!plan.changed) return { ok: true as const, landedAfterCommitted: plan.landedAfterCommitted, moved: false };
+      const fromIdx = order.indexOf(qid);
+      const applied = await this.applyOrder(plan.order);
+      if (!applied.ok) return applied;
+      const toIdx = plan.order.indexOf(qid);
+      this.log('scheduler', `operator moved "${item.track?.title}" to ${plan.order.indexOf(qid) + 1} of ${plan.order.length}`
+        + (plan.landedAfterCommitted ? ' (after the track already on its way to air)' : ''));
+      return {
+        ok: true as const, landedAfterCommitted: plan.landedAfterCommitted, moved: true,
+        direction: to === 'next' ? 'next' as const : toIdx < fromIdx ? 'up' as const : 'down' as const,
+        track: { title: item.track?.title ?? null, artist: item.track?.artist ?? null },
+      };
+    });
+    return outcome === 'mixer-busy' ? { ok: false, reason: 'mixer-busy' } : outcome;
+  }
+
+  // Remove one row, named by its id and the revision it was read at (S2). The
+  // bare DELETE by track id stays on removeUpcoming, answering as before.
+  // `trackId` must match the row, so a stale console cannot name one row's
+  // id with another's track. A row with a break armed ahead of it stays.
+  async removeUpcomingChecked({ trackId, qid, expectRev }: { trackId: string; qid: string | null; expectRev: string | null }): Promise<
+    | { ok: true; track: { title?: string | null; artist?: string | null } }
+    | { ok: false; reason: QueueEditRefusal }
+  > {
+    // A stale edit is refused at once, never made to wait out a drain.
+    if (expectRev && this.queueRevision() !== expectRev) return { ok: false, reason: 'queue-changed' };
+    const outcome = await this.withSenderLock(async () => {
+      if (expectRev && this.queueRevision() !== expectRev) return { ok: false as const, reason: 'queue-changed' as const };
+      const item = qid
+        ? this.upcoming.find(i => this.qidOf(i) === qid && i.track?.id === trackId)
+        : this.upcoming.find(i => i.track?.id === trackId);
+      if (!item) return { ok: false as const, reason: 'not-queued' as const };
+      if (queueEdit.breakArmedAhead(item)) return { ok: false as const, reason: 'break-armed' as const };
+      const removed = await this.removeUpcomingItem(item);
+      if (!removed.ok) return { ok: false as const, reason: removed.reason === 'already-playing' ? 'committed' as const : 'not-queued' as const };
+      return { ok: true as const, track: { title: item.track?.title ?? null, artist: item.track?.artist ?? null } };
+    });
+    return outcome === 'mixer-busy' ? { ok: false, reason: 'mixer-busy' } : outcome;
+  }
+
+  // Clear upcoming: every row the mixer can still give back, in one press.
+  // Listener requests stay in Auto (queue-edit-policy.ts planClear). Then the
+  // same empty-slot gate a track start asks: in Auto the DJ picks again, in
+  // Manual the fallback playlist takes over.
+  async clearUpcoming(expectRev: string): Promise<
+    | { ok: true; removed: number; kept: { qid: string; reason: QueueClearKeptReason }[] }
+    | { ok: false; reason: QueueEditRefusal }
+  > {
+    if (this.queueRevision() !== expectRev) return { ok: false, reason: 'queue-changed' };
+    const outcome = await this.withSenderLock(async () => {
+      if (this.queueRevision() !== expectRev) return { ok: false as const, reason: 'queue-changed' as const };
+      const runsAs = aiOnAir() ? 'auto' : 'manual';
+      const plan = queueEdit.planClear(runsAs, this.upcoming.map(i => ({ ...i, qid: this.qidOf(i) })));
+      const kept: { qid: string; reason: QueueClearKeptReason }[] = [...plan.keep];
+      let removed = 0;
+      // Last first, so the head (the one row that may be committed) is asked last.
+      const byQid = new Map(this.upcoming.map(i => [this.qidOf(i), i]));
+      for (const qid of [...plan.remove].reverse()) {
+        const item = byQid.get(qid);
+        if (!item) continue;
+        // Its pause-and-talk silence sits in dj_queue with no id to pull, and
+        // would air as dead air with the row gone.
+        if (queueEdit.breakArmedAhead(item)) {
+          kept.push({ qid, reason: 'break-armed' });
+          continue;
+        }
+        const result = await this.removeUpcomingItem(item, 'operator cleared the queue —');
+        if (result.ok) removed++;
+        else kept.push({ qid, reason: result.reason === 'already-playing' ? 'committed' : 'mixer-refused' });
+      }
+      this.log('scheduler', `operator cleared the queue: ${removed} removed`
+        + (kept.length ? `, ${kept.length} kept (${[...new Set(kept.map(k => k.reason))].join(', ')})` : ''));
+      return { ok: true as const, removed, kept };
+    });
+    if (outcome === 'mixer-busy') return { ok: false, reason: 'mixer-busy' };
+    if (outcome.ok && this.upcoming.length === 0 && !this.pickerBusy) {
+      const closed = this.pickGateClosed();
+      if (closed) this.handOverToCoast(closed);
+      else this.runPickCycle({ isAutonomous: true });
+    }
+    return outcome;
   }
 
   // When will this queued item reach air? A FORECAST, and named as one.
@@ -6340,6 +6676,10 @@ class Queue {
       // from here (cheap: senderBusy + an immediate hold-break otherwise).
       this.maybeDeadlinePick();
       void this.drainToLiquidsoap();
+      // Auto-return (S19) rides this tick rather than a timer of its own: the
+      // deadline moves with every press and every queue change, and 1.5s is
+      // well inside a clock counted in minutes.
+      this.maybeAutoReturn();
     };
     void tick();
     setInterval(tick, NOW_PLAYING_POLL_MS);
@@ -6348,6 +6688,9 @@ class Queue {
 
   snapshot() {
     const mapItem = (i: QueueItem) => ({
+      // The row's own id, which a queue edit addresses (S2). Opaque and per
+      // row: a track id is not unique in the queue.
+      qid: this.qidOf(i),
       // Track id rides along so the admin dash can target rows for the
       // queue-cancel button (DELETE /dj/queue/:trackId); named to match the
       // subsonic_id already public on /now-playing.
@@ -6401,6 +6744,9 @@ class Queue {
       // off itself (schemas/transitions.ts seamReadSchema says the same on
       // GET /dj/seam). Absent on a station whose airsAt is the previous end.
       airsAtIs: 'fade-start' as const,
+      // The revision of the upcoming order (S2, queue-edit-policy.ts): an edit
+      // sends the one it read, and a stale one is refused with this order.
+      queueRev: this.queueRevision(),
       history: this.history.map(mapItem),
       // One operator-facing answer for the imminent FINALISED seam. Effect
       // flags live on opposite sides of the pair and remain proposals until
@@ -6497,6 +6843,7 @@ onJingleRotateOwnerChange(owner => {
 // The station mode's side effects on the queue live on the queue; the mode
 // module stays free of a queue import.
 onStationModeChange((next, prev) => queue.onStationModeChanged(next, prev));
+setAutoReturnSource(() => queue.autoReturnView());
 
 // The station-ID and hourly prompts read their kind's recent frames through
 // broadcast/kind-openers.ts, which never imports the queue.

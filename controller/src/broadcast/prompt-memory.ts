@@ -33,10 +33,10 @@ export function withheldFromPrompts(turn: { meta?: { verbatim?: unknown } | null
 // show to another persona) keeps the editorial session, so the lines the
 // previous host aired stay in it. Offered to the new host they read as a
 // guest's words at best and as the station's voice at worst: the previous
-// host's greeting naming the show before ("Tom Avro") sat in a new host's
-// "You said these things on-air recently" block, every ident by the new host
-// then aired "with Tom Avro", and each one fed the next prompt as his own
-// words. So the change is a prompt-memory boundary for spoken lines, the way a
+// host's greeting naming the show before sat in a new host's "You said these
+// things on-air recently" block, every ident by the new host then aired
+// "with" the previous host, and each one fed the next prompt as the new
+// host's own words. So the change is a prompt-memory boundary for spoken lines, the way a
 // show handoff is: before the LATEST change, a line attributed to anyone but
 // the current host (`meta.personaId`, which every automatic host path stamps)
 // is withheld, so an A -> B -> A change keeps A's first lines and never B's.

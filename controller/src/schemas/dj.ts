@@ -9,8 +9,9 @@
 // routes/dj.ts.
 import { z } from 'zod';
 
-/** What a block is a block OF. */
-export const QUEUE_BLOCK_KINDS = ['album', 'artist'] as const;
+/** What a block is a block OF. `playlist` (S2) is a Navidrome playlist by
+ *  id, queued in its own order or shuffled, up to the same cap. */
+export const QUEUE_BLOCK_KINDS = ['album', 'artist', 'playlist'] as const;
 export type QueueBlockKind = (typeof QUEUE_BLOCK_KINDS)[number];
 
 /**
@@ -69,7 +70,7 @@ const idField = z.string().trim().min(1).max(200);
  */
 export const queueBlockSchema = z
   .object({
-    kind: z.enum(QUEUE_BLOCK_KINDS, { message: "kind must be 'album' or 'artist'" }),
+    kind: z.enum(QUEUE_BLOCK_KINDS, { message: "kind must be 'album', 'artist' or 'playlist'" }),
     /** Any admin track row's id — the server resolves the album/artist off it. */
     trackId: idField.optional(),
     /** A pre-resolved album or artist id. */
@@ -95,6 +96,12 @@ export const queueBlockSchema = z
   })
   .refine((b) => !(b.kind === 'album' && b.limit != null), {
     message: 'limit is not valid for an album — a record is queued whole',
+  })
+  .refine((b) => !(b.kind === 'playlist' && !b.id), {
+    message: 'a playlist block takes id, the playlist\'s id',
+  })
+  .refine((b) => !(b.kind === 'playlist' && (b.trackId || b.artist)), {
+    message: 'trackId and artist are not valid for a playlist — a playlist block takes id',
   });
 
 export type QueueBlockBody = z.infer<typeof queueBlockSchema>;
@@ -118,6 +125,28 @@ export type QueueBlockBody = z.infer<typeof queueBlockSchema>;
  */
 export const SKIP_REFUSAL_REASONS = ['track-changed', 'jingle-on-air', 'bed-on-air', 'break-on-air'] as const;
 export type SkipRefusalReason = (typeof SKIP_REFUSAL_REASONS)[number];
+
+/**
+ * The scripted segments `POST /dj/segment` fires on demand, defined once.
+ * Each one needs a runner (routes/dj.ts `SEGMENTS`), a public booth label
+ * (broadcast/operator-lines.ts) and a place in MCP's `subwave_dj_segment`
+ * enum, and all three are typed from this list, so a type added here without
+ * one of them does not compile (#2485).
+ */
+export const DJ_SEGMENT_TYPES = [
+  'station-id',
+  'hourly',
+  'link',
+  'banter',
+  'programme-intro',
+  'programme-feature',
+  'programme-outro',
+] as const;
+export type DjSegmentType = (typeof DJ_SEGMENT_TYPES)[number];
+
+export function isDjSegmentType(value: unknown): value is DjSegmentType {
+  return typeof value === 'string' && (DJ_SEGMENT_TYPES as readonly string[]).includes(value);
+}
 
 /**
  * Body for `POST /dj/skip`.

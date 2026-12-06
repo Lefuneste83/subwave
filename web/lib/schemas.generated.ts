@@ -187,8 +187,9 @@ export const blockEntrySchema = z.object({
 // air — lives in broadcast/block-queue.ts, broadcast/skip-policy.ts and
 // routes/dj.ts.
 
-/** What a block is a block OF. */
-export const QUEUE_BLOCK_KINDS = ['album', 'artist'] as const;
+/** What a block is a block OF. `playlist` (S2) is a Navidrome playlist by
+ *  id, queued in its own order or shuffled, up to the same cap. */
+export const QUEUE_BLOCK_KINDS = ['album', 'artist', 'playlist'] as const;
 export type QueueBlockKind = (typeof QUEUE_BLOCK_KINDS)[number];
 
 /**
@@ -247,7 +248,7 @@ const idField = z.string().trim().min(1).max(200);
  */
 export const queueBlockSchema = z
   .object({
-    kind: z.enum(QUEUE_BLOCK_KINDS, { message: "kind must be 'album' or 'artist'" }),
+    kind: z.enum(QUEUE_BLOCK_KINDS, { message: "kind must be 'album', 'artist' or 'playlist'" }),
     /** Any admin track row's id — the server resolves the album/artist off it. */
     trackId: idField.optional(),
     /** A pre-resolved album or artist id. */
@@ -273,6 +274,12 @@ export const queueBlockSchema = z
   })
   .refine((b) => !(b.kind === 'album' && b.limit != null), {
     message: 'limit is not valid for an album — a record is queued whole',
+  })
+  .refine((b) => !(b.kind === 'playlist' && !b.id), {
+    message: 'a playlist block takes id, the playlist\'s id',
+  })
+  .refine((b) => !(b.kind === 'playlist' && (b.trackId || b.artist)), {
+    message: 'trackId and artist are not valid for a playlist — a playlist block takes id',
   });
 
 export type QueueBlockBody = z.infer<typeof queueBlockSchema>;
@@ -296,6 +303,28 @@ export type QueueBlockBody = z.infer<typeof queueBlockSchema>;
  */
 export const SKIP_REFUSAL_REASONS = ['track-changed', 'jingle-on-air', 'bed-on-air', 'break-on-air'] as const;
 export type SkipRefusalReason = (typeof SKIP_REFUSAL_REASONS)[number];
+
+/**
+ * The scripted segments `POST /dj/segment` fires on demand, defined once.
+ * Each one needs a runner (routes/dj.ts `SEGMENTS`), a public booth label
+ * (broadcast/operator-lines.ts) and a place in MCP's `subwave_dj_segment`
+ * enum, and all three are typed from this list, so a type added here without
+ * one of them does not compile (#2485).
+ */
+export const DJ_SEGMENT_TYPES = [
+  'station-id',
+  'hourly',
+  'link',
+  'banter',
+  'programme-intro',
+  'programme-feature',
+  'programme-outro',
+] as const;
+export type DjSegmentType = (typeof DJ_SEGMENT_TYPES)[number];
+
+export function isDjSegmentType(value: unknown): value is DjSegmentType {
+  return typeof value === 'string' && (DJ_SEGMENT_TYPES as readonly string[]).includes(value);
+}
 
 /**
  * Body for `POST /dj/skip`.
@@ -2819,6 +2848,68 @@ export const OPENAI_COMPATIBLE_GATEWAYS: readonly OpenAICompatibleGateway[] = LL
     return gw ? [gw] : [];
   });
 
+// ─── from controller/src/schemas/queue-edit.ts ───────────────────────────
+
+// Queue editing (S2, subwave-pro#26): play next, move, clear upcoming. Every
+// edit names the queue revision it was read at (`expectRev`), and the station
+// refuses a stale one with 409 `queue-changed` and the order as it is now, so
+// a console never moves the wrong row. The rules are broadcast/queue-edit-
+// policy.ts; this file is only the shapes.
+//
+// Zod only: mirrored into the web bundle.
+
+/** Where a row goes. `next`: to the front (after the one row already on its
+ *  way to air, if there is one). `up`/`down`: one place. A number: that index
+ *  in the upcoming list, 0 first. */
+export const QUEUE_MOVE_STEPS = ['next', 'up', 'down'] as const;
+export type QueueMoveStep = (typeof QUEUE_MOVE_STEPS)[number];
+
+const qidField = z.string({ error: 'qid is required' }).trim().min(1, 'qid is required').max(64, 'qid is too long');
+const revField = z.string({ error: 'expectRev is required' }).trim().min(1, 'expectRev is required').max(64, 'expectRev is too long');
+
+/** POST /dj/queue/move. */
+export const queueMoveBodySchema = z.object({
+  qid: qidField,
+  to: z.union([
+    z.enum(QUEUE_MOVE_STEPS),
+    z.number().int().min(0, 'to must be 0 or more'),
+  ], { error: "to must be 'next', 'up', 'down' or an index" }),
+  expectRev: revField,
+});
+export type QueueMoveBody = z.infer<typeof queueMoveBodySchema>;
+
+/** POST /dj/queue/clear. */
+export const queueClearBodySchema = z.object({
+  expectRev: revField,
+});
+export type QueueClearBody = z.infer<typeof queueClearBodySchema>;
+
+/** Why an edit changed nothing (the `reason` of its refusal).
+ *
+ *   * `queue-changed`: the queue is not the one `expectRev` was read from.
+ *     The answer carries the order now.
+ *   * `not-queued`: no upcoming row has that qid (it aired or was removed).
+ *   * `committed`: the row has left the mixer's queue on its way to air, or
+ *     the move would put a row ahead of one that has. Nothing goes ahead of it.
+ *   * `break-armed`: a pause-and-talk break is queued in the mixer ahead of the
+ *     row, and the break cannot be taken back with it.
+ *   * `ai-pick`: in Auto, the AI's own picks keep their places; the operator's
+ *     rows and listener requests move around them.
+ *   * `out-of-range`: up from the top, down from the bottom, or an index past
+ *     the end.
+ *   * `mixer-busy`: the station was handing a track to the mixer for longer
+ *     than an edit waits. Nothing moved; try again.
+ */
+export const QUEUE_EDIT_REFUSALS = [
+  'queue-changed', 'not-queued', 'committed', 'break-armed', 'ai-pick', 'out-of-range', 'mixer-busy',
+] as const;
+export type QueueEditRefusal = (typeof QUEUE_EDIT_REFUSALS)[number];
+
+/** Why Clear upcoming left a row in place. `break-armed`: a pause-and-talk
+ *  break is in the mixer ahead of it, and its silence cannot be taken back. */
+export const QUEUE_CLEAR_KEPT_REASONS = ['committed', 'listener-request', 'mixer-refused', 'break-armed'] as const;
+export type QueueClearKeptReason = (typeof QUEUE_CLEAR_KEPT_REASONS)[number];
+
 // ─── from controller/src/schemas/reasoning.ts ────────────────────────────
 
 // The reasoning level an LLM leg can ask for while `llm.reasoning` is on
@@ -4112,6 +4203,25 @@ export const handoverOffsetMinutesSchema = settingsIntLike(
 
 export const handoverPatchSchema = settingsBlockOf({
   offsetMinutes: handoverOffsetMinutesSchema,
+});
+
+// Auto-return (S19, getsubwave/desktop#20): how long a station in Manual (or
+// Assist, which runs as Manual) may sit with no DJ track queued before it goes
+// back to Auto by itself. The clock and its rules are broadcast/auto-return-
+// policy.ts. The floor is 1, never 0: an operator may change the time but may
+// never turn the return off (decided 2026-12-02), so there is no "off" value
+// for this schema to accept. Two hours is the ceiling, long enough for a DJ who
+// steps away mid-set and short enough that a forgotten desk still comes back.
+export const AUTO_RETURN_MINUTES_BOUNDS: SettingsNumericBound = { min: 1, max: 120 };
+export const AUTO_RETURN_MINUTES_DEFAULT = 10;
+
+export const autoReturnMinutesSchema = settingsIntLike(
+  AUTO_RETURN_MINUTES_BOUNDS,
+  `autoReturn.minutes must be int in [${AUTO_RETURN_MINUTES_BOUNDS.min}, ${AUTO_RETURN_MINUTES_BOUNDS.max}]`,
+);
+
+export const autoReturnPatchSchema = settingsBlockOf({
+  minutes: autoReturnMinutesSchema,
 });
 
 // Per-effect kill switches for the DJ transition kit (#1565). A nested block
@@ -6627,8 +6737,9 @@ export type StationMode = (typeof STATION_MODES)[number];
 /** What the station does on air while in a mode: Assist answers as Manual. */
 export const STATION_MODE_RUNS_AS = ['auto', 'manual'] as const;
 
-/** Why the mode last changed. Only `operator` is written today; `auto-return`
- *  (S19) and `schedule` (S12) are reserved so a console can name them. */
+/** Why the mode last changed: `operator` (a switch by hand), `auto-return`
+ *  (S19, the station went back to Auto after its queue sat empty in Manual) and
+ *  `schedule` (S12), reserved so a console can name it. */
 export const STATION_MODE_REASONS = ['operator', 'auto-return', 'schedule'] as const;
 export type StationModeReason = (typeof STATION_MODE_REASONS)[number];
 
@@ -6643,7 +6754,21 @@ export const stationModeBodySchema = z.object({
 });
 export type StationModeBody = z.infer<typeof stationModeBodySchema>;
 
-/** The mode as GET/POST /dj/mode report it, to an operator. `changedAt`,
+/** Auto-return (S19, broadcast/auto-return-policy.ts). `minutes` is always
+ *  there, so a console can state the rule before a switch out of Auto. `at` is
+ *  the ISO instant the station goes back to Auto, present only while the clock
+ *  runs: the mode runs as Manual and no DJ track is queued or on air, so from
+ *  the moment the DJ's last track ends. A console counts
+ *  down from it and keeps no timer of its own. Station time, not shifted by the
+ *  listener buffer. */
+export const stationModeAutoReturnSchema = z.object({
+  minutes: z.number().int(),
+  at: z.string().optional(),
+});
+export type StationModeAutoReturn = z.infer<typeof stationModeAutoReturnSchema>;
+
+/** The mode as GET/POST /dj/mode report it, to an operator, with the
+ *  auto-return clock, which only this admin read carries. `changedAt`,
  *  `reason` and `via` are absent on a station whose mode was never set, which
  *  runs in Auto as it always did. */
 export const stationModeViewSchema = z.object({
@@ -6654,12 +6779,16 @@ export const stationModeViewSchema = z.object({
   changedAt: z.string().optional(),
   reason: z.enum(STATION_MODE_REASONS).optional(),
   via: z.enum(STATION_MODE_VIA).optional(),
+  autoReturn: stationModeAutoReturnSchema,
 });
 export type StationModeView = z.infer<typeof stationModeViewSchema>;
 
 /** The mode as the public GET /state reports it: what the station is doing,
  *  without the change record. When, why and from which surface it last changed
- *  is operator activity, and stays on the admin read. */
+ *  is operator activity, and stays on the admin read. So does the auto-return
+ *  clock (S19): its deadline moves with every operator press, so it would
+ *  publish when the operator last pressed something, and its minutes are a
+ *  behaviour dial. */
 export const stationModePublicSchema = stationModeViewSchema.pick({
   mode: true,
   runsAs: true,

@@ -197,16 +197,16 @@ const STATS_INDEXES: Array<[name: string, sql: string]> = [
   // Library → Transitions (music/transition-readiness.ts): the tracks side of
   // its pass and of its inputs key, so neither reads the wide rows.
   ['idx_tracks_transitions', 'CREATE INDEX IF NOT EXISTS idx_tracks_transitions ON tracks(id, bpm, stems_at)'],
-  // The counts line's Discogs read (library-overview.ts discogsTagsById): only
-  // the rows that opt-in has tagged, so it costs nothing on a station without.
-  // Names a column added by name, like idx_tracks_era_open, so it goes last.
-  ['idx_tracks_discogs_tags', 'CREATE INDEX IF NOT EXISTS idx_tracks_discogs_tags ON tracks(id, discogs_tags) WHERE discogs_tags IS NOT NULL'],
   // The Library's album and artist catalogue (library-catalogue.ts) reads
   // idx_tracks_overview for most of a row and this for the four columns that
   // index lacks, joined by id, so neither pass visits a wide row. Slim on
   // purpose: a second copy of the overview's tag lists would cost several
   // times the bytes. It names columns added by name too, so it stays last.
   ['idx_tracks_catalogue', 'CREATE INDEX IF NOT EXISTS idx_tracks_catalogue ON tracks(id, year, tagged_at, album_artist, album_artist_id)'],
+  // The counts line's Discogs read (library-overview.ts discogsTagsById): only
+  // the rows that opt-in has tagged, so it costs nothing on a station without.
+  // Names a column added by name, like idx_tracks_era_open, so it goes last.
+  ['idx_tracks_discogs_tags', 'CREATE INDEX IF NOT EXISTS idx_tracks_discogs_tags ON tracks(id, discogs_tags) WHERE discogs_tags IS NOT NULL'],
 ];
 // Fork: the pre-review counts line built this index on fork stations (upstream
 // never shipped it); replaced by one of the above, dropped at open so it stops

@@ -5,6 +5,8 @@ import express from 'express';
 import cron from 'node-cron';
 import AdmZip from 'adm-zip';
 import { requireAdmin } from '../middleware/auth.js';
+import { recordOperatorPress, withOperatorPress } from '../broadcast/operator-lines.js';
+import { operatorOnAir } from '../middleware/operator-on-air.js';
 import * as blocklist from '../music/blocklist.js';
 import { zipUpload } from '../middleware/upload.js';
 import { queue } from '../broadcast/queue.js';
@@ -29,6 +31,10 @@ import {
 import { validateBody } from '../middleware/validate.js';
 import { setStationMode, stationModeView, switchHeldMessage } from '../broadcast/station-mode.js';
 import { stationModeBodySchema, type StationModeBody } from '../schemas/station-mode.js';
+import {
+  queueClearBodySchema, queueMoveBodySchema,
+  type QueueClearBody, type QueueEditRefusal, type QueueMoveBody,
+} from '../schemas/queue-edit.js';
 import { firstMessage } from '../util/zod-error.js';
 import { writeSkillFile, msToCooldownStr, resetBuiltinSkill } from '../skills/scaffold.js';
 import {
@@ -62,6 +68,9 @@ import {
   type QueueBlockBody,
   type SkipBody,
   type SkipRefusalReason,
+  DJ_SEGMENT_TYPES,
+  isDjSegmentType,
+  type DjSegmentType,
 } from '../schemas/dj.js';
 import { SKIP_REFUSAL_MESSAGES } from '../broadcast/skip-policy.js';
 
@@ -712,7 +721,7 @@ router.delete('/dj/skills/:slug', requireAdmin, async (req, res) => {
 // trigger, ignores the settings.sfx.enabled autonomy toggle. A raw line is
 // stamped verbatim so later prompts never read it back (#1908); a styled one is
 // the model's own words and stays in its memory like any other segment.
-router.post('/dj/say', requireAdmin, async (req, res) => {
+router.post('/dj/say', requireAdmin, operatorOnAir, async (req, res) => {
   const text = (typeof req.body?.text === 'string' ? req.body.text : '').trim().slice(0, SAY_TEXT_MAX);
   if (!text) return res.status(400).json({ error: 'text is required' });
 
@@ -740,7 +749,13 @@ router.post('/dj/say', requireAdmin, async (req, res) => {
     // Operator text is a manual action: its words air as typed, a stated time
     // included (queue.clockChecked). RAW text is also stamped verbatim so later
     // prompts never read it back (#1908, prompt-memory.withheldFromPrompts).
-    const outcome = await queue.announce(spoken, kind, { verbatim: true, ...(mode === 'raw' ? { meta: { ...VERBATIM_META } } : {}) });
+    // A styled line's presenter names come from the operator's instruction when
+    // it names them: the off-air-presenter guard takes the instruction as the
+    // line's credits, as generateAdLib's writer does (host-name-policy.ts).
+    // The booth line for this press is written when the line airs, beside it
+    // (operator-lines.ts); a line that never airs writes none.
+    const outcome = await withOperatorPress({ action: 'say' }, () =>
+      queue.announce(spoken, kind, { verbatim: true, ...(mode === 'raw' ? { meta: { ...VERBATIM_META } } : { credits: [text] }) }));
     // Only a styled line can be one (raw is exempt). No voice, so no effect
     // under it, and an error so the Say box keeps the text for a retry.
     if (outcome.reason === 'stand-in') {
@@ -751,7 +766,8 @@ router.post('/dj/say', requireAdmin, async (req, res) => {
     if (outcome.reason === 'script-leak') {
       return res.status(502).json({ error: 'the DJ\'s line slipped into another writing system, so nothing aired' });
     }
-    // A presenter of this station who is not on the air, named in the line.
+    // A presenter of this station who is not on the air, named in the line
+    // though the instruction did not name them.
     if (outcome.reason === 'wrong-host') {
       return res.status(502).json({ error: 'the DJ\'s line named another presenter who is not on the air, so nothing aired' });
     }
@@ -763,8 +779,9 @@ router.post('/dj/say', requireAdmin, async (req, res) => {
   }
 });
 
-// Fire a voice segment on demand.
-const SEGMENTS = {
+// Fire a voice segment on demand. Keyed on the one list (schemas/dj.ts
+// DJ_SEGMENT_TYPES), so a type there without a runner does not compile.
+const SEGMENTS: Record<DjSegmentType, () => Promise<string | null>> = {
   'station-id': runStationId,
   hourly: runHourlyCheck,
   link: runLink,
@@ -777,17 +794,20 @@ const SEGMENTS = {
   'programme-outro': runProgrammeOutro,
 };
 
-router.post('/dj/segment', requireAdmin, async (req, res) => {
+router.post('/dj/segment', requireAdmin, operatorOnAir, async (req, res) => {
   const type = req.body?.type;
-  const run = SEGMENTS[type];
-  if (!run) {
-    return res.status(400).json({ error: `type must be one of: ${Object.keys(SEGMENTS).join(', ')}` });
+  // The list, never a property lookup: `SEGMENTS[type]` also answered an
+  // inherited name ("constructor") with a function that was not a runner.
+  if (!isDjSegmentType(type)) {
+    return res.status(400).json({ error: `type must be one of: ${DJ_SEGMENT_TYPES.join(', ')}` });
   }
+  const run = SEGMENTS[type];
   try {
     // null: the queue refused the line. An error, not a success in the words of
     // a line that never aired: the dash toast prints `spoken` as "on air", and
     // the booth log already says why.
-    const spoken = await run();
+    // Its booth line is written when the line airs (operator-lines.ts).
+    const spoken = await withOperatorPress({ action: 'segment', type }, () => run());
     if (spoken === null) return res.status(502).json({ error: 'nothing aired, see the booth log' });
     res.json({ ok: true, type, spoken });
   } catch (err) {
@@ -797,7 +817,7 @@ router.post('/dj/segment', requireAdmin, async (req, res) => {
 });
 
 // Run a named skill on demand (operator override).
-router.post('/dj/skill', requireAdmin, async (req, res) => {
+router.post('/dj/skill', requireAdmin, operatorOnAir, async (req, res) => {
   const name = req.body?.name;
   if (!name || typeof name !== 'string') {
     return res.status(400).json({ error: 'name is required' });
@@ -805,7 +825,10 @@ router.post('/dj/skill', requireAdmin, async (req, res) => {
   try {
     // `aired: false` is a 200, not an error: the skill ran and had nothing worth
     // saying (#1412), and the operator gets the reason.
-    const run = await runCapability(name, await getFullContext());
+    // Its booth line is written when the line airs (operator-lines.ts); a run
+    // with nothing to say writes none. Never the skill's name: skills stay off
+    // the public reads.
+    const run = await withOperatorPress({ action: 'skill' }, async () => runCapability(name, await getFullContext()));
     res.json({
       ok: true,
       name,
@@ -850,13 +873,15 @@ router.post('/dj/auto-link', requireAdmin, (req, res) => {
 // The station mode (subwave-pro#25, broadcast/station-mode.ts). Its own on-air
 // route, not a settings field: a token with the `air` scope will be allowed to
 // switch it (S6), never the admin settings write. Setting the mode it already
-// has changes and stamps nothing. The surface is the web admin when the
-// request carries X-Subwave-Console (lib/adminAuth.ts sends it), else the API.
+// has changes and stamps nothing, but is still an on-air press, so it restarts
+// the auto-return clock (S19, operatorOnAir); both answers carry that clock as
+// `autoReturn`. The surface is the web admin when the request carries
+// X-Subwave-Console (lib/adminAuth.ts sends it), else the API.
 router.get('/dj/mode', requireAdmin, (_req, res) => {
   res.json(stationModeView());
 });
 
-router.post('/dj/mode', requireAdmin, validateBody(stationModeBodySchema), async (req, res) => {
+router.post('/dj/mode', requireAdmin, operatorOnAir, validateBody(stationModeBodySchema), async (req, res) => {
   const { mode } = req.body as StationModeBody;
   try {
     const via = req.get('X-Subwave-Console') ? 'web-admin' : 'api';
@@ -892,7 +917,7 @@ router.get('/dj/seam', requireAdmin, (_req, res) => {
 // again after it, immediately before the telnet skip, because the song can end
 // inside that wait. A refusal after the commit leaves the pick committed; it
 // airs next anyway, as the admin queue shows. No id: the bare skip, unchanged.
-router.post('/dj/skip', requireAdmin, validateBody(skipBodySchema), async (req, res) => {
+router.post('/dj/skip', requireAdmin, operatorOnAir, validateBody(skipBodySchema), async (req, res) => {
   const { expectId } = req.body as SkipBody;
   const refuse = (
     refusal: { reason: SkipRefusalReason; onAirId: string | null },
@@ -900,6 +925,8 @@ router.post('/dj/skip', requireAdmin, validateBody(skipBodySchema), async (req, 
   ) => {
     const error = SKIP_REFUSAL_MESSAGES[refusal.reason];
     queue.log('scheduler', `operator skip refused — ${error}`, { reason: refusal.reason, expectId });
+    // The operator meant to end a track and it played on: say so.
+    recordOperatorPress({ action: 'skip-refused', reason: refusal.reason });
     return res.status(409).json({ error, reason: refusal.reason, onAirId: refusal.onAirId, pending: prep.pending, committed: prep.committed });
   };
   try {
@@ -912,7 +939,10 @@ router.post('/dj/skip', requireAdmin, validateBody(skipBodySchema), async (req, 
       const refusal = await queue.skipTargetRefusal(expectId);
       if (refusal) return refuse(refusal, prep);
     }
+    // The track the skip ends, read before it does.
+    const skipped = queue.current?.track ?? null;
     await skipTrack();
+    recordOperatorPress({ action: 'skip', track: skipped });
     if (prep.pending && !prep.committed) {
       queue.log('scheduler', `track skipped by operator — queued pick not confirmed in dj_queue after ${Math.round(prep.waitedMs / 1000)}s; the auto playlist may fill the slot first`);
     } else {
@@ -925,11 +955,102 @@ router.post('/dj/skip', requireAdmin, validateBody(skipBodySchema), async (req, 
   }
 });
 
+// ── Queue editing (S2, subwave-pro#26) ─────────────────────────────────────
+// Rules in broadcast/queue-edit-policy.ts. Every answer, success or refusal,
+// carries the order as it is now (`queueRev` and `upcoming`, the same rows as
+// GET /state), so a console redraws from it rather than guessing. Admin only;
+// a token will need the `air` scope (S6).
+
+const QUEUE_EDIT_STATUS: Record<QueueEditRefusal, number> = {
+  'queue-changed': 409,
+  'not-queued': 409,
+  committed: 409,
+  'break-armed': 409,
+  'ai-pick': 403,
+  'out-of-range': 400,
+  'mixer-busy': 503,
+};
+
+const QUEUE_EDIT_MESSAGES: Record<QueueEditRefusal, string> = {
+  'queue-changed': 'the queue changed before your edit, so nothing moved: this is the order now',
+  'not-queued': 'that row is no longer in the queue',
+  committed: 'that track has already left the queue for the mixer: nothing can move it or go ahead of it',
+  'break-armed': 'a pause-and-talk break is queued ahead of that track, so it cannot move',
+  'ai-pick': 'in Auto the DJ\'s own picks keep their places: move your rows around them, or switch to Manual',
+  'out-of-range': 'there is no place there to move it to',
+  'mixer-busy': 'the station was busy handing a track to the mixer, so nothing moved: try again',
+};
+
+/** The order as it is now: the revision and the upcoming rows of GET /state. */
+function queueOrderNow() {
+  const snap = queue.snapshot() as { queueRev: string; upcoming: unknown[] };
+  return { queueRev: snap.queueRev, upcoming: snap.upcoming };
+}
+
+function refuseQueueEdit(res: express.Response, reason: QueueEditRefusal) {
+  return res.status(QUEUE_EDIT_STATUS[reason]).json({ error: QUEUE_EDIT_MESSAGES[reason], reason, ...queueOrderNow() });
+}
+
+// Play next, one place up or down, or to an index.
+// Body: { qid, to: 'next' | 'up' | 'down' | number, expectRev }.
+// 200 { ok, moved, landedAfterCommitted, queueRev, upcoming }. `moved: false`
+// when the row was already there; `landedAfterCommitted` when Play next put it
+// second, behind the one track already on its way to air.
+router.post('/dj/queue/move', requireAdmin, operatorOnAir, validateBody(queueMoveBodySchema), async (req, res) => {
+  const { qid, to, expectRev } = req.body as QueueMoveBody;
+  try {
+    const result = await queue.moveUpcoming(qid, to, expectRev);
+    if (!result.ok) return refuseQueueEdit(res, result.reason);
+    if (result.moved) {
+      recordOperatorPress(result.direction === 'next'
+        ? { action: 'play-next', track: result.track }
+        : { action: 'move', direction: result.direction === 'up' ? 'up' : 'down', track: result.track });
+    }
+    res.json({ ok: true, moved: result.moved, landedAfterCommitted: result.landedAfterCommitted, ...queueOrderNow() });
+  } catch (err) {
+    queue.log('error', `/dj/queue/move failed: ${(err as Error).message}`);
+    res.status(502).json({ error: (err as Error).message, ...queueOrderNow() });
+  }
+});
+
+// Clear upcoming. Body: { expectRev }.
+// 200 { ok, removed, kept: [{ qid, reason }], queueRev, upcoming }. The one
+// track already on its way to air stays (`committed`), and in Auto so do
+// listener requests (`listener-request`).
+router.post('/dj/queue/clear', requireAdmin, operatorOnAir, validateBody(queueClearBodySchema), async (req, res) => {
+  const { expectRev } = req.body as QueueClearBody;
+  try {
+    const result = await queue.clearUpcoming(expectRev);
+    if (!result.ok) return refuseQueueEdit(res, result.reason);
+    if (result.removed > 0) recordOperatorPress({ action: 'clear', removed: result.removed });
+    res.json({ ok: true, removed: result.removed, kept: result.kept, ...queueOrderNow() });
+  } catch (err) {
+    queue.log('error', `/dj/queue/clear failed: ${(err as Error).message}`);
+    res.status(502).json({ error: (err as Error).message, ...queueOrderNow() });
+  }
+});
+
 // Remove a not-yet-aired track. 409 once it has left Liquidsoap's dj_queue (that
 // is /dj/skip territory). Admin-only, mirroring skip.
-router.delete('/dj/queue/:trackId', requireAdmin, async (req, res) => {
+//
+// S2 adds two optional query parameters, so an older console's bare
+// DELETE works exactly as before: `qid` names the row (a track id is not unique
+// in a block), and `expectRev` makes it a checked edit, refused with 409
+// `queue-changed` and the order now when the queue moved first. A checked
+// remove answers with the order now as well.
+router.delete('/dj/queue/:trackId', requireAdmin, operatorOnAir, async (req, res) => {
+  const qid = typeof req.query?.qid === 'string' && req.query.qid ? req.query.qid : null;
+  const expectRev = typeof req.query?.expectRev === 'string' && req.query.expectRev ? req.query.expectRev : null;
   try {
+    if (qid || expectRev) {
+      const result = await queue.removeUpcomingChecked({ trackId: req.params.trackId, qid, expectRev });
+      if (!result.ok) return refuseQueueEdit(res, result.reason);
+      recordOperatorPress({ action: 'remove', track: result.track });
+      return res.json({ removed: true, ...queueOrderNow() });
+    }
+    const track = queue.upcoming.find(i => i.track?.id === req.params.trackId)?.track ?? null;
     const result = await queue.removeUpcoming(req.params.trackId);
+    if (result.ok) recordOperatorPress({ action: 'remove', track });
     if (!result.ok) {
       const msg = result.reason === 'already-playing'
         ? 'too late to cancel — the track already left the queue'
@@ -1061,7 +1182,7 @@ router.get('/dj/recent', requireAdmin, async (req, res) => {
 
 // Push a /dj/search result to the queue. No DJ intro is generated; an auto-link
 // still fires if auto-link is on.
-router.post('/dj/queue-track', requireAdmin, async (req, res) => {
+router.post('/dj/queue-track', requireAdmin, operatorOnAir, async (req, res) => {
   const track = req.body || {};
   if (!track.id || !track.title) {
     return res.status(400).json({ error: 'id and title are required' });
@@ -1126,6 +1247,20 @@ router.post('/dj/queue-track', requireAdmin, async (req, res) => {
 async function resolveBlockSource(body: QueueBlockBody): Promise<{ songs: BlockSong[]; name: string | null; artist: string | null }> {
   const fail = (status: number, error: string) => Object.assign(new Error(error), { status });
 
+  // A Navidrome playlist (S2), by id: its own order, or shuffled. The name is
+  // read off the playlist list, since getPlaylist answers with songs only.
+  if (body.kind === 'playlist') {
+    let songs: BlockSong[] = [];
+    try { songs = await subsonic.getPlaylist(body.id!); } catch { /* reported below */ }
+    if (!songs.length) throw fail(404, 'that playlist is empty or does not exist');
+    let name: string | null = null;
+    try {
+      const lists = await subsonic.getPlaylists();
+      name = (Array.isArray(lists) ? lists : []).find((p: { id?: string }) => p.id === body.id)?.name ?? null;
+    } catch { /* the label falls back to "Playlist" */ }
+    return { songs, name, artist: null };
+  }
+
   // A seed track resolves BOTH kinds, because the admin row UI never sees an
   // albumId or an artistId — the same reason POST /library/blocklist resolves
   // from a trackId.
@@ -1176,6 +1311,7 @@ async function resolveBlockSource(body: QueueBlockBody): Promise<{ songs: BlockS
 router.post(
   '/dj/queue-block',
   requireAdmin,
+  operatorOnAir,
   // verbatim: every message in queueBlockSchema names its own field, so the
   // default dotted-path prefix would double the location — the same narrow
   // exception POST /library/blocklist/rules takes.
@@ -1191,7 +1327,7 @@ router.post(
         kind: body.kind,
         songs,
         order: body.order,
-        limit: body.kind === 'artist' ? (body.limit ?? QUEUE_BLOCK_ARTIST_LIMIT_DEFAULT) : null,
+        limit: body.kind === 'artist' ? (body.limit ?? QUEUE_BLOCK_ARTIST_LIMIT_DEFAULT) : body.kind === 'playlist' ? (body.limit ?? null) : null,
         // Matched against the SOURCE song, not a projection of it: the row
         // shape drops albumId/artistId, which would demote an album or artist
         // block to its normalised-name fallback (the same note toAdminRow
@@ -1287,7 +1423,7 @@ router.post(
       // ONE booth-log line for the whole press — push() stays silent for block
       // members precisely so this is what the operator reads back.
       queue.log('queued',
-        `${body.kind === 'album' ? 'album' : 'artist block'}: ${label} — ${queued} track${queued === 1 ? '' : 's'}`
+        `${body.kind === 'album' ? 'album' : body.kind === 'playlist' ? 'playlist' : 'artist block'}: ${label} — ${queued} track${queued === 1 ? '' : 's'}`
         + (skipped.length ? `, ${skipped.length} skipped (never-play)` : '')
         + (plan.truncated ? `, ${plan.truncated} over the ${QUEUE_BLOCK_MAX_TRACKS}-track limit` : '')
         + (runsPastShowChange ? `, running ${Math.round(runsPastShowChange.bySec / 60)}min past the next show change` : ''),
@@ -1330,7 +1466,7 @@ router.post(
 // two-segment path, so a block id can never be read as a track id. Kept beside
 // the route that creates a block rather than beside the one it resembles.
 // ---------------------------------------------------------------------------
-router.delete('/dj/queue/block/:blockId', requireAdmin, async (req, res) => {
+router.delete('/dj/queue/block/:blockId', requireAdmin, operatorOnAir, async (req, res) => {
   try {
     const result = await queue.removeUpcomingBlock(req.params.blockId);
     if (!result.removed && !result.kept) {

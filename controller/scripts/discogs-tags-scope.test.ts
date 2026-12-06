@@ -87,13 +87,18 @@ function snapshot() {
   };
 }
 
-async function enrichRun(ids: string[], cfg: Record<string, unknown>, opts: { discogsBackfill?: boolean } = {}) {
+async function enrichRun(
+  ids: string[],
+  cfg: Record<string, unknown>,
+  opts: { discogsBackfill?: boolean; rescan?: boolean } = {},
+  reEnrich = false,
+) {
   await coldLoadSettings({ embedding: { enrichment: { lyrics: false, originalYear: false, ...cfg } } });
   const lines: string[] = [];
   runlog.resetRunLog();
   runlog.setRunLogSink((_k, text) => { lines.push(text); });
   try {
-    await phaseEnrich(ids, false, Infinity, runlog.step('enrich', 'Fetch track details'), opts);
+    await phaseEnrich(ids, reEnrich, Infinity, runlog.step('enrich', 'Fetch track details'), opts);
   } finally {
     runlog.setRunLogSink(null);
   }
@@ -154,7 +159,7 @@ test('new tracks: asked once per album, written only to them; a known album cost
   processed('x4', 'The Lanterns', 'Harmony', ['synth-pop']);
   // Old and answered before: its answer is the album's.
   processed('z1', 'Known Act', 'Known Record', null);
-  db.recordDiscogsTags(['z1'], { tags: ['house'], ref: 'master/9' });
+  db.recordDiscogsTags(['z1'], { tags: ['house'], ref: 'master/9', via: 'album' });
   // New this run.
   track('x3', 'The Lanterns', 'Harmony');
   track('y1', 'New Act', 'First Light');
@@ -166,7 +171,7 @@ test('new tracks: asked once per album, written only to them; a known album cost
   const scope = discogsTagScope(db.discogsAlbumRows(), { reEnrich: false, ids, limit: Infinity, order: (xs) => xs });
   assert.deepEqual(scope.albums.map((a) => [a.search.artist, a.ids]), [['The Lanterns', ['x3']], ['New Act', ['y1', 'y2']]]);
   assert.equal(scope.albums[0].fragment, false, 'the album\'s size is the library\'s, not the run\'s share of it');
-  assert.deepEqual(scope.copies, [{ ids: ['z2'], tags: ['house'], ref: 'master/9' }]);
+  assert.deepEqual(scope.copies, [{ ids: ['z2'], tags: ['house'], ref: 'master/9', via: 'album' }]);
 
   const lanternsFirst = (u: URL) => u.searchParams.get('artist') === 'The Lanterns';
   // Asking order is shuffled: answer by artist.
@@ -213,6 +218,24 @@ test('--discogs-backfill looks up the old tracks, on request only, and marks not
   const lines = await enrichRun([], { lastfmTags: false, discogsTags: true }, { discogsBackfill: true });
   assert.equal(stamped('o1'), true);
   assert.ok(lines.some((l) => l.includes('2 tracks on 1 album for Discogs genres and styles (the whole library, on request)')), lines.join('\n'));
+});
+
+test('a --rescan re-enrich (the Re-scan tab) keeps the Discogs answers; a scoped --re-enrich asks again', async () => {
+  processed('r1', 'Old Act', 'Old Record', ['rock']);
+  processed('r2', 'Old Act', 'Old Record', null);
+  processed('r3', 'Old Act', 'Old Record', null);
+  processed('r4', 'Old Act', 'Old Record', null);
+  db.recordDiscogsTags(['r1', 'r2', 'r3', 'r4'], { tags: ['house'], ref: 'master/9', via: 'album' });
+  const ids = ['r1', 'r2', 'r3', 'r4'];
+  const lines = await enrichRun(ids, { lastfmTags: false, lyrics: true, discogsTags: true }, { rescan: true }, true);
+  assert.equal(seen.filter((u) => u.hostname === 'api.discogs.com').length, 0, 'no Discogs request over the already-enriched library');
+  assert.ok(!lines.some((l) => /for Discogs genres and styles|Discogs genres and styles for \d/.test(l)), lines.join('\n'));
+  assert.deepEqual(db.getTrack('r1')!.discogsTags, ['house']);
+
+  reply(hit(10, 'Old Act - Old Record', ['Dub']));
+  await enrichRun(ids, { lastfmTags: false, lyrics: true, discogsTags: true }, {}, true);
+  assert.equal(seen.filter((u) => u.hostname === 'api.discogs.com').length, 1, '--re-enrich without --rescan re-asks its albums');
+  assert.deepEqual(db.getTrack('r4')!.discogsTags, ['dub', 'electronic']);
 });
 
 test('run log: the scope says which tracks and why the rest is not asked', () => {

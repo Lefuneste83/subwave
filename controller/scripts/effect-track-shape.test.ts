@@ -9,11 +9,12 @@
 // it (savonet/liquidsoap#5733). Measured on the live 2.4.6 mixer (mp3 only,
 // --cpus 2, every seam forced to the gesture), before -> after, the ducks on
 // tracks too:
-//   plain    7.8% ->  6.0% of a core
-//   loop    12.8% ->  5.8%   (32 walks of the outgoing track -> 2)
-//   sweep   13.4% ->  7.8%   (8 walks of the faded track -> 3)
-//   washout  9.4% ->  6.5%   (4 -> 2)
-//   dissolve 22.6% -> 7.7%
+//   steady   5.7% ->  4.2% of a core (no seam in the window)
+//   plain    7.7% ->  6.3%
+//   loop    12.9% ->  6.3%   (32 walks of the outgoing track -> 2)
+//   sweep   12.7% ->  7.9%   (8 walks of the faded track -> 3)
+//   washout 10.1% ->  6.8%   (4 -> 2)
+//   dissolve 23.9% -> 8.1%
 // The three source-level duck layers multiplied every one of those walks by 8
 // (the limiter's muxer makes it 16; with the ducks on tracks, 4).
 // Each rewrite renders bit-identical.

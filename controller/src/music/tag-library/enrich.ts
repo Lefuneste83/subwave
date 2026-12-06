@@ -17,6 +17,7 @@ import * as runlog from '../run-log.js';
 import * as F from '../run-log-format.js';
 import { DISCOGS_WHERE, LASTFM_WHERE, navidromeWhere } from '../run-log-where.js';
 import { discogsTagsEnabled } from '../discogs-tags.js';
+import { discogsReAsks } from '../discogs-tags-policy.js';
 import { backfillDiscogsTags, discogsTagScope, type DiscogsTagScope } from './discogs-tags-pass.js';
 
 // What the enrich step fetches this run, by the operator's switches: its
@@ -33,13 +34,15 @@ export function enrichSwitches(): F.EnrichSwitches {
 
 // `discogsBackfill` (--discogs-backfill): the Discogs pass takes every track
 // of the library still without an answer, not only this run's
-// (discogs-tags-policy.discogsTrackInScope).
+// (discogs-tags-policy.discogsTrackInScope). `rescan` (--rescan): a re-enrich
+// over the already-enriched library, which keeps the stored Discogs answers
+// (discogs-tags-policy.discogsReAsks).
 export async function phaseEnrich(
   ids: string[],
   reEnrich: boolean,
   limit: number = Infinity,
   step: runlog.Step = runlog.step('enrich', 'Fetch track details'),
-  opts: { discogsBackfill?: boolean } = {},
+  opts: { discogsBackfill?: boolean; rescan?: boolean } = {},
 ): Promise<void> {
   const enrichCfg = (settings.get() as any).embedding?.enrichment ?? {};
   // With a Last.fm api_key we hit the API directly (it returns tags); the
@@ -59,7 +62,9 @@ export async function phaseEnrich(
   // tracks enriched: the pass takes the tracks the loop enriches.
   const discogsBackfill = opts.discogsBackfill === true;
   const discogsScope: DiscogsTagScope | null = discogsTagsEnabled(enrichCfg)
-    ? discogsTagScope(db.discogsAlbumRows(), { reEnrich, ids, limit, backfill: discogsBackfill })
+    ? discogsTagScope(db.discogsAlbumRows(), {
+      reEnrich: discogsReAsks({ reEnrich, rescan: opts.rescan === true }), ids, limit, backfill: discogsBackfill,
+    })
     : null;
   const discogsAlbums = discogsScope?.albums.length ?? 0;
   const discogsWork = discogsAlbums > 0 || (discogsScope?.copies.length ?? 0) > 0;
@@ -101,7 +106,7 @@ export async function phaseEnrich(
   reportProgress({ phase: 'enrich', label: 'Enriching metadata', done: 0, total: ids.length });
   // One key gate for the whole step, artist and track lookups alike: a key Last.fm
   // refuses is asked once and reported once.
-  const gate = lastfmKeyGate();
+  const gate = createStepKeyGate();
   // Memoize on the in-flight PROMISE, not the value, so the pool below shares one
   // API call per artist.
   const artistTags = memoizeByKey<string[]>(artist =>
@@ -179,7 +184,7 @@ export async function phaseEnrich(
 }
 
 // The step's gate: its one line when Last.fm refuses the key (lastfm.ts).
-function lastfmKeyGate(): lastfm.LastfmKeyGate {
+function createStepKeyGate(): lastfm.LastfmKeyGate {
   return lastfm.createLastfmKeyGate((refusal) => runlog.problem('warning', lastfmKeyRefusedLine(refusal)));
 }
 
@@ -195,7 +200,7 @@ export async function backfillLastfmTrackTags(
   ids: string[],
   concurrency: number,
   pacer: LastfmPacer = createLastfmPacer(),
-  gate: lastfm.LastfmKeyGate = lastfmKeyGate(),
+  gate: lastfm.LastfmKeyGate = createStepKeyGate(),
 ): Promise<number> {
   if (!ids.length || gate.refusal) return 0;
   runlog.debug(`track tags: ${ids.length} tracks to look up via Last.fm (~4/s)`);

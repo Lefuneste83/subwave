@@ -50,10 +50,12 @@ and a source-level `amplify`/`comb`/`add` (the stdlib `fade.scale` and
 nested one doubles the walk below it. `radio.liq` therefore builds its
 transition gestures and its three ducks on tracks (`track.audio.*`, one muxer
 per chain for the metadata). On the live 2.4.6 mixer (mp3 only, 2 CPUs) that
-took a plain seam from 7.8% to 6.0% of a core and an all-dissolve mixer from
-22.6% to 7.7%, every render bit-identical. `smooth_add_track` copies the
+took a plain seam from 7.7% to 6.3% of a core and an all-dissolve mixer from
+23.9% to 8.1%, every render bit-identical. `smooth_add_track` copies the
 2.4.6 stdlib `smooth_add`: recheck it against the stdlib on every upgrade
-(the 2.5 stdlib's form passes 2.4.6's `--check` but airs no voice there).
+(the 2.5 stdlib's form passes 2.4.6's `--check` but airs no voice there);
+`scripts/fx-render-test.sh duckdepth` renders it and fails a duck that does not
+duck.
 
 Moving to a new release: run `scripts/fx-render-test.sh` and
 `scripts/stem-seam-test.sh` with `LIQ_IMAGE` set to it, check `radio.liq` with

@@ -8,13 +8,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { removeTempDir } from './test-utils/temp-dir.js';
+import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 
-const stateDir = mkdtempSync(join(tmpdir(), 'subwave-discogs-dryrun-'));
+const stateDir = createTempDir(join(tmpdir(), 'subwave-discogs-dryrun-'));
 process.env.STATE_DIR = stateDir;
 
 const dry = await import('./discogs-tags-dryrun.mjs');
@@ -206,7 +206,7 @@ test('the dry run picks the same next-run tracks as the controller', async () =>
       db.upsertTrackMeta(id, { title: `Song ${id}`, artist: 'Act', album, year: 1990, genres: [], duration: 200 });
       if (opts.enriched) db.upsertTrackEnrichment(id, { lastfmTags: null, lyricExcerpt: null });
       if (opts.tagged) db.upsertTrackTags(id, { moods: ['calm'], energy: 'low', source: 'llm' });
-      if (opts.stamped) db.recordDiscogsTags([id], { tags: [], ref: null });
+      if (opts.stamped) db.recordDiscogsTags([id], { tags: [], ref: null, via: 'album' });
       if (opts.due) db.markDiscogsDue([id]);
     };
     seed('n1', 'One');
