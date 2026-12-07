@@ -215,6 +215,19 @@ export function mixTempoFor(track: any): number | null {
   return mixTempoOf(db.mixTempoFacts(track.id));
 }
 
+// What a History row of a DJ Hot Mix seam shows beside its tier: the track's
+// Hot Mix tempo (mixTempoFor, the applied grid's) and the key it opens in, the
+// one the seam mixed into (Camelot). Read now, not at air time: a later
+// re-analysis shows here. Nulls for a track with neither.
+export function historyMixFacts(trackId: string | null | undefined): { mixBpm: number | null; mixKey: string | null } {
+  if (!trackId) return { mixBpm: null, mixKey: null };
+  const bpm = mixTempoFor({ id: trackId });
+  return {
+    mixBpm: bpm == null ? null : Math.round(bpm * 10) / 10,
+    mixKey: bpmKeyFor({ id: trackId }).keyStart ?? null,
+  };
+}
+
 // bpmKeyFor for a pick: in a Hot Mix pick (`hotMix` true) the tempo is
 // mixTempoFor's, so no ranking, prompt or filter of that pick reads a tempo
 // the window calls unknown; otherwise bpmKeyFor exactly.

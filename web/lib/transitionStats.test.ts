@@ -112,3 +112,14 @@ test('historySeamLine names a Hot Mix seam by its tier, with its meaning in the 
 test('effectSeamCount leaves a Hot Mix seam that came to a crossfade out', () => {
   assert.equal(effectSeamCount({ 'Hot Mix · Beat': 3, 'Hot Mix · Crossfade': 2, Normal: 5 }), 3);
 });
+
+test('historySeamLine adds a Hot Mix seam\'s tempo and key after its tier, when known', () => {
+  assert.deepEqual(historySeamLine({ transition: 'Hot Mix · Phrase', mixBpm: 123, mixKey: '4A' }), {
+    text: 'Hot Mix · Phrase · 123 BPM · 4A',
+    title: 'Came in on: Hot Mix · Phrase · 123 BPM · 4A\nBeat-matched and placed on the phrases',
+  });
+  assert.equal(historySeamLine({ transition: 'Hot Mix · Beat', mixBpm: 122.5, mixKey: null })?.text, 'Hot Mix · Beat · 122.5 BPM');
+  assert.equal(historySeamLine({ transition: 'Hot Mix · Safe', mixBpm: null, mixKey: '8A' })?.text, 'Hot Mix · Safe · 8A');
+  // Only a Hot Mix seam carries them.
+  assert.equal(historySeamLine({ transition: 'Washout', mixBpm: 120, mixKey: '1A' })?.text, 'in on Washout');
+});
