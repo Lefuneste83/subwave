@@ -3,8 +3,9 @@
 // the SDK's retries and withTransientRetry decide in the same per-attempt
 // scope, so the two never disagree.
 //
-//   refusal       — a refused or unresolvable host: not coming back within a
-//                   retry backoff, so the backup decides at once.
+//   refusal       — a refused, unresolvable or connect-timed-out host: not
+//                   coming back within a retry backoff, so the backup decides
+//                   at once (pure.ts isConnectionRefused).
 //   slow failure  — a request that took SLOW_FAILURE_MS or more to fail. A
 //                   retry would re-pay that wait for an answer the leg has
 //                   already refused once: a gateway 500 that took ~43 s per
