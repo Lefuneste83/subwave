@@ -96,7 +96,9 @@ export function historySeamLine(p: SeamRecord): { text: string; title: string } 
   // 'After jingle' / 'After bed' / 'After break': something the mixer placed
   // between the two songs owned the seam, so it reads as what came before.
   const after = seam?.startsWith('After ') ? seam.slice('After '.length).toLowerCase() : null;
-  const seamText = !seam ? null : after ? `after a ${after}` : `in on ${seam}`;
+  // A Hot Mix seam names itself ("Hot Mix · Beat"): it reads as the seam's
+  // kind, where an effect reads as what the track came in on.
+  const seamText = !seam ? null : after ? `after a ${after}` : hotMixTierOf(seam) ? seam : `in on ${seam}`;
   const text = [seamText, drops].filter(Boolean).join(' · ');
   const cameIn = p.transition == null ? null
     : p.transition === 'Normal' ? 'Came in on a plain crossfade'
