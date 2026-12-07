@@ -193,6 +193,9 @@ export interface PlayEntry {
   // (Camelot) key it opens in, read when the History is, not at air time.
   mixBpm?: number | null;
   mixKey?: string | null;
+  // Why a Hot Mix seam stopped short of the phrase mix (a HOT_MIX_REASONS
+  // code); null on any other row and on rows written before it was stored.
+  transitionWhy?: string | null;
 }
 
 export interface SettingsResponse {

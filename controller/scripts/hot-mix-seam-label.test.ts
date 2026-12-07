@@ -120,3 +120,13 @@ test('the capped-exit washout is no drop under a Hot Mix seam; an asked one is',
   queue.noteHotMixExitDrops(loop as never);
   assert.deepEqual(loop.mixDrops, [{ effect: 'loop', reason: 'hot-mix' }]);
 });
+
+test('the play record keeps why a Hot Mix seam stopped short, and nothing else does', () => {
+  const beatOut = { track: {}, mixOut: { id: 'b' } };
+  assert.equal(seamRecordAtPlay(beatOut, { track: {}, mixIn: { id: 'b' }, hotMixWhy: 'short-intro' as const }, null).why, 'short-intro');
+  assert.equal(seamRecordAtPlay({ track: {}, mixOut: { id: 'p', phrase: true } }, { track: {}, mixIn: { id: 'p' }, hotMixWhy: 'short-intro' as const }, null).why, undefined,
+    'a phrase seam carries none, whatever was left on the item');
+  assert.equal(seamRecordAtPlay(beatOut, { track: {}, mixIn: { id: 'b' }, hotMixWhy: 'short-intro' as const }, 'jingle').why, undefined);
+  assert.equal(seamRecordAtPlay(beatOut, { track: {}, stemSeam: true, hotMixWhy: 'tempo-gap' as const }, null).why, undefined, 'a stem blend owns the seam');
+  assert.equal(seamRecordAtPlay({ track: {} }, { track: {} }, null).why, undefined);
+});

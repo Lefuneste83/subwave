@@ -29,23 +29,27 @@ interface PlayRecord {
   transition: string | null;            // seam label into this play, as armed
   transitionAsk: string | null;         // the DJ's ask on this pick, before any strip
   transitionDrops: PlayMixDrop[] | null; // armed gestures a strip took back
+  // Why a Hot Mix seam stopped short of the phrase mix (schemas/transitions.ts
+  // HOT_MIX_REASONS); null otherwise and on every row written before it.
+  transitionWhy: string | null;
 }
 
 // The seam fields are optional on write so a caller that predates them (or a
 // test) still records a play; absent is stored as NULL.
-export type PlayWrite = Omit<PlayRecord, 'id' | 'transition' | 'transitionAsk' | 'transitionDrops'>
-  & Partial<Pick<PlayRecord, 'transition' | 'transitionAsk' | 'transitionDrops'>>;
+export type PlayWrite = Omit<PlayRecord, 'id' | 'transition' | 'transitionAsk' | 'transitionDrops' | 'transitionWhy'>
+  & Partial<Pick<PlayRecord, 'transition' | 'transitionAsk' | 'transitionDrops' | 'transitionWhy'>>;
 
 export function recordPlay(p: PlayWrite): void {
   requireDb().prepare(`
     INSERT INTO plays (track_id, title, artist, album, played_at, source, requested_by, show_id, show_name,
-                       transition, transition_ask, transition_drops)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       transition, transition_ask, transition_drops, transition_why)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     p.trackId, p.title, p.artist, p.album, p.playedAt,
     p.source, p.requestedBy, p.showId, p.showName,
     p.transition ?? null, p.transitionAsk ?? null,
     p.transitionDrops?.length ? JSON.stringify(p.transitionDrops) : null,
+    p.transitionWhy ?? null,
   );
 }
 
@@ -179,13 +183,14 @@ export function listPlays(opts: { limit?: number; offset?: number } = {}): { tot
   const total = (d.prepare('SELECT COUNT(*) AS n FROM plays').get() as { n: number }).n;
   const rows = (d.prepare(`
     SELECT id, track_id, title, artist, album, played_at, source, requested_by, show_id, show_name,
-           transition, transition_ask, transition_drops
+           transition, transition_ask, transition_drops, transition_why
     FROM plays ORDER BY id DESC LIMIT ? OFFSET ?
   `).all(limit, offset) as Array<{
     id: number; track_id: string | null; title: string | null; artist: string | null;
     album: string | null; played_at: string; source: string | null;
     requested_by: string | null; show_id: string | null; show_name: string | null;
     transition: string | null; transition_ask: string | null; transition_drops: string | null;
+    transition_why: string | null;
   }>).map((r) => ({
     id: r.id,
     trackId: r.track_id,
@@ -200,6 +205,7 @@ export function listPlays(opts: { limit?: number; offset?: number } = {}): { tot
     transition: r.transition,
     transitionAsk: r.transition_ask,
     transitionDrops: parseDrops(r.transition_drops),
+    transitionWhy: r.transition_why,
   }));
   return { total, rows };
 }

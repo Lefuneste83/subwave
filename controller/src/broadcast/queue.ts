@@ -18,6 +18,8 @@ import { aboveKnownTrackCeiling } from '../music/track-duration.js';
 import { anyCleanShow, heldBackFromShow } from '../music/explicit-policy.js';
 import * as silenceTrim from '../music/silence-trim.js';
 import * as hotMixSeam from '../music/hot-mix-seam.js';
+import { hotMixReasonOf } from '../music/hot-mix-reason.js';
+import { gridDecision } from '../music/grid-policy.js';
 import * as bassPots from '../music/bass-pot-policy.js';
 import * as safeOutPolicy from '../music/safe-out-policy.js';
 import * as percussionPhase from '../music/percussion-phase.js';
@@ -1435,6 +1437,14 @@ class Queue {
     drops.push(effect === 'washout' && track.washoutAuto ? { effect, reason, auto: true } : { effect, reason });
   }
 
+  // Why the Hot Mix seam into `successor` stopped short of the phrase mix, as
+  // the code its seam record keeps (music/hot-mix-reason.ts decides). The last
+  // reason wins: a phrase miss, then a beat mix the planner refused.
+  noteHotMixWhy(successor: QueueItem, why: string, aGrid: ReturnType<typeof getGrid>, bGrid: ReturnType<typeof getGrid>) {
+    const grid = (side: 'in' | 'out') => (side === 'in' ? bGrid : aGrid);
+    successor.hotMixWhy = hotMixReasonOf(why, side => gridDecision(grid(side)).bars);
+  }
+
   // A Hot Mix seam out of this track (the beat mix or the safe transition)
   // takes its exit gesture back. A washout the DJ asked for is a drop; the
   // controller's own capped-exit washout (washoutAuto) is not: nobody asked
@@ -2213,6 +2223,7 @@ class Queue {
     const next = idx >= 0 ? this.upcoming[idx + 1] ?? null : null;
     if (action === 'drop-seam-in' && this.liveMixIn(item)) {
       delete item.mixIn;
+      item.hotMixWhy = 'landing-unknown';
       this.log('mix', `Hot Mix: the seam into "${item.track.title}" stands down (cue-in landing unknown: ${reason}): the outgoing track's safe transition plays it`);
       if (next && !next.sent && (item.mixOut || item.safeOut)) {
         // From the plain seam the first plan started from: its overlap must
@@ -2230,6 +2241,7 @@ class Queue {
         return false;
       }
       delete next.mixIn;
+      next.hotMixWhy = 'landing-unknown';
       this.log('mix', `Hot Mix: the seam "${item.track.title}" → "${next.track.title}" stands down (the outgoing cue-in landing is unknown: ${reason}): the safe transition plays it`);
     }
     return false;
@@ -2258,6 +2270,7 @@ class Queue {
     delete successor.mixIn;
     delete successor.safeIn;
     delete successor.hotMixSeam;
+    delete successor.hotMixWhy;
     const mixCfg = hotMixOf(this.selectionShow(successor));
     if (!mixCfg) return;
     const pairTitle = `"${item.track.title}" → "${successor.track.title}"`;
@@ -2276,7 +2289,10 @@ class Queue {
     const mixIn = this.liveMixIn(item);
     const aCues = positiveCues([mixIn?.inCueSec ?? this.liveSafeIn(item)?.inCueSec, ctx.trim.cueInSec]);
     const ends = positiveCues(ctx.endSecs);
-    if (!ends.length) return plain('the outgoing track has no known length');
+    if (!ends.length) {
+      this.noteHotMixWhy(successor, 'the outgoing track has no known length', aGrid, bGrid);
+      return plain('the outgoing track has no known length');
+    }
     // Anything that cannot be beat-matched takes the safe transition instead
     // of an unsynced overlap (music/safe-out-policy.ts), on a mixer that has it.
     const safe = (why: string) => this.stampSafeOut(item, successor, {
@@ -2328,7 +2344,10 @@ class Queue {
           why = v.reason;
         }
       }
-      if (!phrase) this.log('mix', `Hot Mix: phrase mix not used for ${pairTitle} (${why}): beat mix as before`);
+      if (!phrase) {
+        this.log('mix', `Hot Mix: phrase mix not used for ${pairTitle} (${why}): beat mix as before`);
+        this.noteHotMixWhy(successor, why, aGrid, bGrid);
+      }
     }
     verdict ??= hotMixSeam.planHotMixSeam(seamInput);
     if (!verdict.ok) return safe(verdict.reason);
@@ -2456,6 +2475,7 @@ class Queue {
     aGrid: ReturnType<typeof getGrid>; bGrid: ReturnType<typeof getGrid>;
     endSec: number; aCueInSec: number;
   }): Promise<void> {
+    this.noteHotMixWhy(successor, s.why, s.aGrid, s.bGrid);
     const plain = (why: string) => this.log('mix', `Hot Mix: plain crossfade ${s.pairTitle} (${why})`);
     if (!(await this._hotMixSafeBuilt())) return plain(`${s.why}; the mixer has no safe transition: rebuild the broadcast image`);
     const usable = (g: ReturnType<typeof getGrid>) => (g?.status === 'ok' ? g : null);
@@ -4903,6 +4923,7 @@ class Queue {
       transition: seam.label,
       transitionAsk,
       transitionDrops,
+      transitionWhy: seam.why ?? null,
     });
 
     // Durable play history (library.db `plays`) — backs the admin Library
@@ -4921,6 +4942,7 @@ class Queue {
       transition: seam.label,
       transitionAsk,
       transitionDrops,
+      transitionWhy: seam.why ?? null,
     });
 
     // `sourceTrackId` is the id from the music backend (Subsonic/Navidrome, or

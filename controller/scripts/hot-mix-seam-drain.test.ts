@@ -326,6 +326,7 @@ test('phrase mix on, structure on both sides: the seam sits on the kicks', async
   assert.match(logText(), /Hot Mix seam [\s\S]*phrase mix: out after bar 100 \(last hard kick\) \+8 bars, in at bar 57, first hard kick bar 65 at \+16s/);
   assert.doesNotMatch(logText(), /phrase mix not used/);
   assert.equal(nextTransitionLabel(item, { ...successor, sent: true }), 'Hot Mix · Phrase');
+  assert.equal(successor.hotMixWhy, undefined, 'a phrase seam has nothing to explain');
   // The mixer's bass move reads them: A rides its bass down, B punches on its kick.
   const keys = (uri: string) => uri.slice(0, uri.indexOf(':subhttp:'));
   const out = keys(getAnnotatedUri(item.track, { mixOut: item.mixOut, cueOutSec: item.mixOut.outCueSec }));
@@ -386,6 +387,7 @@ test('phrase mix on, a mixer without the bass move: never the placed seam (the t
   await plan(item, successor);
   assert.ok(item.mixOut && successor.mixIn, logText());
   assert.match(logText(), /Hot Mix: phrase mix not used for "out-120" → "in-123" \(the mixer has no bass move: rebuild the broadcast image\): beat mix as before/);
+  assert.equal(successor.hotMixWhy, 'mixer');
   assert.ok(Math.abs(successor.mixIn.inCueSec - bBarSec(57)) > 1, 'the searched seam, not the window');
   assert.equal(item.mixOut.bassRide, undefined);
   assert.equal(successor.mixIn.punchSec, undefined);
@@ -399,6 +401,9 @@ test('phrase mix on, no structure on the incoming track: one booth line, then th
   const lines = queue.djLog.filter((l) => /phrase mix not used/.test(l.message));
   assert.equal(lines.length, 1);
   assert.match(lines[0].message, /^Hot Mix: phrase mix not used for "out-120" → "top-121" \(no structure measured on the incoming track\): beat mix as before$/);
+  // The seam record's reason: Z's grid holds trusted bars, so its structure is
+  // simply not measured yet, never "bars unsure".
+  assert.equal(successor.hotMixWhy, 'no-structure-in');
   assert.equal(successor.mixIn.inCueSec, 0, 'the searched seam: B on its first downbeat');
   assert.equal(item.mixOut.bassRide, undefined);
   assert.equal(successor.mixIn.punchSec, undefined);
@@ -411,6 +416,7 @@ test('phrase mix on, a window it cannot use: the searched seam, and the booth sa
   let p = pairOf(A, B);
   await queue.planHotMixSeam(p.item, p.successor, { trim: NO_TRIM, endSecs: [45], boundaryCueSec: null });
   assert.match(logText(), /phrase mix not used for "out-120" → "in-123" \(the outgoing track ends before an 8-bar transition fits\): beat mix as before/);
+  assert.equal(p.successor.hotMixWhy, 'outro-shape');
   assert.ok(p.item.mixOut && p.item.mixOut.outCueSec <= 45, 'the searched seam still plans');
   // The grid does not hold it: bars stored 100 ms off the grid's downbeats.
   queue.djLog.length = 0;
@@ -429,6 +435,7 @@ test('phrase mix on, a window it cannot use: the searched seam, and the booth sa
   p = pairOf(A, D);
   await plan(p.item, p.successor);
   assert.match(logText(), /phrase mix not used for "out-120" → "in-deep-123" \(the entry at bar 73 is \d+s into the incoming track \(over 56 bars\)\): beat mix as before/);
+  assert.equal(p.successor.hotMixWhy, 'intro-shape');
   assert.equal(p.successor.mixIn?.inCueSec, 0.2);
   assert.equal(p.successor.mixIn?.punchSec, undefined);
   // An exit that would leave more than a DJ outro: a last hard kick on bar 40
@@ -479,6 +486,7 @@ test('a gap past twice the step: the safe transition, stamped on both sides, tie
   assert.equal(item.mixOut, undefined);
   assert.ok(item.safeOut && successor.safeIn, queue.djLog.map((l) => l.message).join('\n'));
   assert.equal(item.safeOut.id, successor.safeIn.id);
+  assert.equal(successor.hotMixWhy, 'tempo-gap');
   // A's bar lines at 0.5 + 2k s; the latest with a bar after it inside 300 s.
   assert.equal(item.safeOut.barSec, 2);
   assert.equal(item.safeOut.outCueSec, 298.5);

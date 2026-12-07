@@ -11,7 +11,7 @@ import { DRAIN_DEADLINE_SEC, playableDurationSec } from '../drain-policy.js';
 import type { QueueItem, Track } from './types.js';
 import type { HostSpeechStamp } from '../session.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
-import { HOT_MIX_SEAM_LABELS, type HotMixSeamTier } from '../../schemas/transitions.js';
+import { HOT_MIX_SEAM_LABELS, type HotMixReason, type HotMixSeamTier } from '../../schemas/transitions.js';
 
 interface TransitionItem {
   track: Track;
@@ -24,6 +24,7 @@ interface TransitionItem {
   mixIn?: { id: string } | null;
   safeOut?: { id: string } | null;
   hotMixSeam?: boolean;
+  hotMixWhy?: HotMixReason;
 }
 
 // How far a DJ Hot Mix seam got (schemas/transitions.ts HOT_MIX_SEAM_TIERS),
@@ -111,17 +112,25 @@ const INTERPOSED_LABEL: Record<Interposed, string> = {
 //   * the outgoing song's exit gesture went into whatever was interposed, never
 //     into this track, so it is not this seam's.
 // Null when the song before is unknown (the first track after a boot).
+// `why`: on a Hot Mix seam that stopped short of the phrase mix, the code its
+// planner left on the incoming item (queue.noteHotMixWhy); absent on every
+// other seam, the phrase mix and an interposed clip included.
 export function seamRecordAtPlay(
   outgoing: TransitionItem | null | undefined,
   incoming: TransitionItem,
   interposed: Interposed | null,
-): { label: string | null; stranded: Array<(typeof ENTRY_EFFECTS)[number]> } {
+): { label: string | null; stranded: Array<(typeof ENTRY_EFFECTS)[number]>; why?: HotMixReason } {
   if (interposed) {
     const stranded = interposed === 'jingle' ? ENTRY_EFFECTS.filter(k => incoming.track[k] === true) : [];
     return { label: INTERPOSED_LABEL[interposed], stranded };
   }
   if (!outgoing) return { label: null, stranded: [] };
-  return { label: nextTransitionLabel(outgoing, { ...incoming, sent: true }), stranded: [] };
+  const label = nextTransitionLabel(outgoing, { ...incoming, sent: true });
+  // Only when the label IS the Hot Mix tier (a stem blend or a show fade wins).
+  const tier = hotMixSeamTier(outgoing, incoming);
+  const hotMix = tier != null && label === HOT_MIX_SEAM_LABELS[tier];
+  const why = hotMix && tier !== 'phrase' ? incoming.hotMixWhy : undefined;
+  return why ? { label, stranded: [], why } : { label, stranded: [] };
 }
 
 // How many transition asks the anti-streak ledger keeps, and so how many the
