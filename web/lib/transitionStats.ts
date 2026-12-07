@@ -4,7 +4,10 @@
 // come from the mirrored schema, so a code the controller stores is labelled
 // the same way everywhere it is shown.
 
-import { MIX_DROP_REASON_LABELS, type MixDropReason } from './schemas.generated';
+import {
+  HOT_MIX_SEAM_LABELS, HOT_MIX_SEAM_MEANINGS, HOT_MIX_SEAM_TIERS, MIX_DROP_REASON_LABELS,
+  type HotMixSeamTier, type MixDropReason,
+} from './schemas.generated';
 
 export interface TransitionDrop {
   effect: string;
@@ -43,12 +46,19 @@ export function countRows(
     .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 }
 
-// Seams that carried an effect. Neither a plain crossfade ('Normal') nor a seam
-// owned by something the mixer placed between the songs ('After jingle', 'After
-// bed', 'After break') is one — the latter are the seams an effect could not ride.
+// The Hot Mix tier a stored seam label names, or null for any other seam.
+export function hotMixTierOf(label: string | null | undefined): HotMixSeamTier | null {
+  return HOT_MIX_SEAM_TIERS.find(t => HOT_MIX_SEAM_LABELS[t] === label) ?? null;
+}
+
+// Seams that carried an effect. Neither a plain crossfade ('Normal', or a Hot
+// Mix seam that came to one) nor a seam owned by something the mixer placed
+// between the songs ('After jingle', 'After bed', 'After break') is one — the
+// latter are the seams an effect could not ride.
 export function effectSeamCount(bySeam: Record<string, number | undefined> | null | undefined): number {
   return Object.entries(bySeam ?? {})
-    .filter(([label, n]) => label !== 'Normal' && !label.startsWith('After ') && typeof n === 'number' && n > 0)
+    .filter(([label, n]) => label !== 'Normal' && label !== HOT_MIX_SEAM_LABELS.crossfade
+      && !label.startsWith('After ') && typeof n === 'number' && n > 0)
     .reduce((sum, [, n]) => sum + (n as number), 0);
 }
 
@@ -92,8 +102,11 @@ export function historySeamLine(p: SeamRecord): { text: string; title: string } 
     : p.transition === 'Normal' ? 'Came in on a plain crossfade'
     : after ? `Came in after a ${after}`
     : `Came in on: ${p.transition}`;
+  // A Hot Mix seam says in words how far the mix got.
+  const tier = hotMixTierOf(p.transition);
   const title = [
     cameIn,
+    tier ? HOT_MIX_SEAM_MEANINGS[tier] : null,
     p.transitionAsk ? `DJ asked for: ${effectLabel(p.transitionAsk)}` : null,
     drops,
   ].filter(Boolean).join('\n');

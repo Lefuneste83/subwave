@@ -55,6 +55,23 @@ export function effectsActive(persona: unknown = getEffectivePersona()): boolean
   return !!(persona as { djMode?: unknown } | null | undefined)?.djMode;
 }
 
+// The transition-effects choice for ONE pick: its guidance, its `transition`
+// field and the flags its enqueue keeps. DJ mode on (effectsActive), and the
+// show the pick airs in (`show`: resolvePickShow at the pick's own showAt) is
+// not a DJ Hot Mix show. A Hot Mix seam owns every seam of its show: the beat
+// mix and the safe transition strip each gesture (queue planHotMixSeam /
+// stampSafeOut, drop reason 'hot-mix'), so asking there spends tokens on a
+// choice that never airs and fills the History with its drops. Every pick site
+// asks this one question, so the prompt, the schema and the enqueue agree.
+export function pickEffectsActive(show: unknown, persona: unknown = getEffectivePersona()): boolean {
+  return effectsActive(persona) && !hotMixShow(show);
+}
+
+// Whether `show` is a DJ Hot Mix show, through the load path's own repair.
+export function hotMixShow(show: unknown): boolean {
+  return repairHotMix((show as { hotMix?: unknown } | null | undefined)?.hotMix).enabled;
+}
+
 // True only when the effective persona's linkStyle is explicitly 'announce'.
 // Absent/invalid (normalisation already repairs those to 'natural') reads as
 // false, so a station that never touched the field keeps its old links.

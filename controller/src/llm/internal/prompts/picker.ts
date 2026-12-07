@@ -26,8 +26,11 @@ export const PICKER_CRITERIA = instruction('pick-criteria', 'criteria');
 // description. The station validates every ask against the audio analysis
 // (queue.applyMixTransition), so the prompt only needs to teach WHEN to reach
 // for each effect — trigger + counter-indication — not how the audio works.
-export function effectsGuidance(): string {
-  if (!settings.effectsActive()) return '';
+// `show`: the show the pick airs in (resolvePickShow at its showAt). A DJ Hot
+// Mix show gets no block at all (settings.pickEffectsActive): its mixer owns
+// every seam. Omitted (benches, tests), the show on air now.
+export function effectsGuidance(show: unknown = settings.resolvePickShow()): string {
+  if (!settings.pickEffectsActive(show)) return '';
   // Per-effect operator switches (#1565). The catalogue in pick-criteria.md
   // stays whole and a closing line names what is switched off, rather than the
   // bullets being filtered out of the markdown: the coaching paragraphs are
@@ -59,7 +62,7 @@ export function transitionEnumValues(): [string, ...string[]] {
 }
 
 type ShowEra = { fromYear?: number | null; toYear?: number | null };
-export type ShowMusic = { name: string; topic: string; moods?: string[]; genres?: string[]; eras?: ShowEra[]; energies?: string[]; vocals?: string | null; filtersStrict?: boolean };
+export type ShowMusic = { name: string; topic: string; moods?: string[]; genres?: string[]; eras?: ShowEra[]; energies?: string[]; vocals?: string | null; filtersStrict?: boolean; hotMix?: unknown };
 
 // One era window as prose ("1990–1999", "1970 onward", "up to 1989").
 function eraWindowText(e: ShowEra): string {
@@ -197,9 +200,10 @@ export async function pickNextTrack({ candidates, recentPlays, context, show = n
   // no history to poison — when effects are off the field simply doesn't exist.
   // Both halves must agree: with every effect switched off there is no
   // guidance and no `transition` field either, which is the same prompt an
-  // effectsActive:false persona gets.
-  const fxActive = settings.effectsActive() && enabledEffects().length > 0;
-  const fxGuidance = effectsGuidance();
+  // effectsActive:false persona gets. A Hot Mix show gets that prompt too
+  // (settings.pickEffectsActive): its mixer owns every seam.
+  const fxActive = settings.pickEffectsActive(show) && enabledEffects().length > 0;
+  const fxGuidance = effectsGuidance(show);
   const fxHistory = fxActive && recentTransitions.length
     ? `\n\nYour recent transition choices, oldest first: ${recentTransitions.join(', ')} — the station strips a third repeat, so vary deliberately.`
     : '';

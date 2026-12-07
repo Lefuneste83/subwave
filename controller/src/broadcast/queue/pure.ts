@@ -11,11 +11,38 @@ import { DRAIN_DEADLINE_SEC, playableDurationSec } from '../drain-policy.js';
 import type { QueueItem, Track } from './types.js';
 import type { HostSpeechStamp } from '../session.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
+import { HOT_MIX_SEAM_LABELS, type HotMixSeamTier } from '../../schemas/transitions.js';
 
 interface TransitionItem {
   track: Track;
   sent?: boolean;
   stemSeam?: boolean;
+  // DJ Hot Mix stamps (queue/types.ts): the beat-mixed seam's pair ids, the
+  // safe transition on the outgoing side, and the incoming item's mark that a
+  // Hot Mix show planned the seam into it.
+  mixOut?: { id: string; phrase?: boolean; safeFallback?: unknown } | null;
+  mixIn?: { id: string } | null;
+  safeOut?: { id: string } | null;
+  hotMixSeam?: boolean;
+}
+
+// How far a DJ Hot Mix seam got (schemas/transitions.ts HOT_MIX_SEAM_TIERS),
+// from the stamps the queue armed, the way radio.liq reads them: the pair ids
+// meet → beat-matched (on the phrases when the plan placed it there); the
+// outgoing track carries the safe transition, or a planned partner did not
+// arrive and its armed fallback plays → safe; a Hot Mix plan that ended in the
+// plain crossfade, or a planned partner with no fallback → crossfade. Null for
+// a seam no Hot Mix show planned.
+export function hotMixSeamTier(
+  outgoing: TransitionItem | null | undefined,
+  incoming: TransitionItem,
+): HotMixSeamTier | null {
+  const out = outgoing?.mixOut ?? null;
+  if (out && incoming.mixIn?.id === out.id) return out.phrase ? 'phrase' : 'beat';
+  if (outgoing?.safeOut) return 'safe';
+  if (out?.safeFallback) return 'safe';
+  if (out || incoming.hotMixSeam) return 'crossfade';
+  return null;
 }
 
 // Human-readable description of the NEXT FINALISED seam the operator will
@@ -36,6 +63,10 @@ export function nextTransitionLabel(
   // radio.liq reads liq_show_fade off the OUTGOING track and disarms all six
   // gestures, on both sides of the seam: what airs is the plain crossfade.
   if (outgoing?.track.showFade) return 'Normal';
+  // A DJ Hot Mix seam: the mixer stood every gesture down on it, so the label
+  // says how far the mix got instead.
+  const tier = hotMixSeamTier(outgoing, incoming);
+  if (tier) return HOT_MIX_SEAM_LABELS[tier];
 
   const labels: string[] = [];
   const washing = outgoing?.track.washout === true;
