@@ -869,6 +869,9 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
             energies: activeShow.energies,
             vocals: activeShow.vocals,
             filtersStrict: activeShow.filtersStrict,
+            // Read by the effects gate only (settings.pickEffectsActive): a
+            // Hot Mix show's seams are the mixer's, never the DJ's gestures.
+            hotMix: activeShow.hotMix,
           }
         : null,
       candidates: candidates.map(c => {

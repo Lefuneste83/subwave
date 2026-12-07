@@ -7151,6 +7151,37 @@ export const MIX_DROP_REASON_LABELS: Record<MixDropReason, string> = {
 };
 
 // ---------------------------------------------------------------------------
+// The seam a DJ Hot Mix show made, as the seam record names it (`plays.
+// transition`, the History row, the Stats card; queue/pure.ts hotMixSeamTier
+// decides). On a Hot Mix show the mixer owns every seam, so no DJ gesture airs
+// there and the label says how far the mix got instead, best first:
+//   phrase    — beat-matched, placed on both tracks' phrases (phrase mix);
+//   beat      — beat-matched on the grids, no phrase placement;
+//   safe      — could not be beat-matched: the outgoing bass rides out and
+//               the incoming track starts on a downbeat (safe-out-policy.ts);
+//   crossfade — nothing better was possible: a plain crossfade.
+// What the controller ARMED, like every seam label: a mixer older than the
+// controller can still differ. Labels are STORED, so they are append-only.
+export const HOT_MIX_SEAM_TIERS = ['phrase', 'beat', 'safe', 'crossfade'] as const;
+
+export type HotMixSeamTier = (typeof HOT_MIX_SEAM_TIERS)[number];
+
+export const HOT_MIX_SEAM_LABELS: Record<HotMixSeamTier, string> = {
+  phrase: 'Hot Mix · Phrase',
+  beat: 'Hot Mix · Beat',
+  safe: 'Hot Mix · Safe',
+  crossfade: 'Hot Mix · Crossfade',
+};
+
+// One line each for the hover on a History row.
+export const HOT_MIX_SEAM_MEANINGS: Record<HotMixSeamTier, string> = {
+  phrase: 'Beat-matched and placed on the phrases',
+  beat: 'Beat-matched on the beat grids',
+  safe: 'Not beat-matched: bass out, in on a downbeat',
+  crossfade: 'Not beat-matched: plain crossfade',
+};
+
+// ---------------------------------------------------------------------------
 // The admin seam read (GET /dj/seam): what the controller ARMED for each seam,
 // read from the queue's memory, for a console that draws the station mixing
 // each join. Admin only, never part of a public allowlist.

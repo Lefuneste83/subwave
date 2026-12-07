@@ -248,7 +248,9 @@ export interface QueueItem {
   // partner that does not arrive (safe-out-policy.ts fallbackForPlannedCut),
   // annotated beside the mix stamps as liq_safe_out/liq_safe_lead; it never
   // moves the cut.
-  mixOut?: (MixOutStamps & { outCueSec: number; safeFallback?: SafeFallback }) | null;
+  // `phrase`: the plan placed the seam on both tracks' phrases (phrase mix),
+  // read only by the seam record (queue/pure.ts hotMixSeamTier).
+  mixOut?: (MixOutStamps & { outCueSec: number; safeFallback?: SafeFallback; phrase?: boolean }) | null;
   // `waitSec`: the beat-phase shift its cue-in could not take (hotMixSeam.shiftInCue).
   mixIn?: (MixInStamps & { inCueSec: number; waitSec?: number }) | null;
   // DJ Hot Mix safe transition (music/safe-out-policy.ts), for a Hot Mix seam
@@ -259,6 +261,9 @@ export interface QueueItem {
   // pre-roll), matched by id like mixIn.
   safeOut?: SafeOutStamps | null;
   safeIn?: { id: string; inCueSec: number } | null;
+  // A DJ Hot Mix show planned the seam INTO this item (planHotMixSeam), so a
+  // plan that ended in the plain crossfade is still labelled as Hot Mix's.
+  hotMixSeam?: boolean;
   // The exit's crossfade before a Hot Mix plan sized it (planHotMixSeam keeps
   // the first), so a re-plan (settleUnknownLanding) starts from the plain seam.
   crossSecBeforeSeam?: number | null;

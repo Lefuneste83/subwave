@@ -16,6 +16,7 @@ process.env.STATE_DIR = stateDir;
 const settings = await import('../src/settings.js');
 const db = await import('../src/music/library-db.js');
 const { queue } = await import('../src/broadcast/queue.js');
+const { nextTransitionLabel } = await import('../src/broadcast/queue/pure.js');
 const { getAnnotatedUri } = await import('../src/music/subsonic.js');
 const { incomingStamps } = await import('../src/music/hot-mix-seam.js');
 const liq = await import('../src/settings/liquidsoap.js');
@@ -138,6 +139,8 @@ test('a Hot Mix show stamps both sides of the seam, tied by one id', async () =>
   assert.ok(item.mixOut && successor.mixIn, queue.djLog.map((l) => l.message).join('\n'));
   assert.equal(item.mixOut.id, successor.mixIn.id);
   assert.equal(item.mixOut.end, null, 'inside the step, the outgoing track is untouched');
+  // The seam record reads the tier off these stamps (queue/pure.ts hotMixSeamTier).
+  assert.equal(nextTransitionLabel(item, { ...successor, sent: true }), 'Hot Mix · Beat');
   assert.ok(Math.abs(successor.mixIn.tempo - 120 / 123) < 1e-5);
   assert.equal(successor.mixIn.inCueSec, 0.2);
   assert.equal(item.track.crossSec, item.mixOut.leadSec, 'an older mixer crossfades over the overlap');
@@ -181,6 +184,9 @@ test('no show, a show without Hot Mix, a gap past twice the step: no stamps', as
   await plan(p.item, p.successor);
   assert.equal(p.item.mixOut, undefined);
   assert.ok(queue.djLog.some((l) => /Hot Mix: plain crossfade .* past twice the 3 % sync limit/.test(l.message)));
+  // Still the show's seam: its record says how far it got.
+  assert.equal(p.successor.hotMixSeam, true);
+  assert.equal(nextTransitionLabel(p.item, { ...p.successor, sent: true }), p.item.safeOut ? 'Hot Mix · Safe' : 'Hot Mix · Crossfade');
 });
 
 test('it never plans for a mixer without the stretch, nor across a show change', async () => {
@@ -195,6 +201,7 @@ test('it never plans for a mixer without the stretch, nor across a show change',
   p = pairOf(A, B);
   await plan(p.item, p.successor, 200);
   assert.equal(p.item.mixOut, undefined);
+  assert.equal(p.successor.hotMixSeam, undefined, 'a show-change cut is the show fade, never a Hot Mix seam');
 });
 
 test('a re-plan clears the old stamps; a successor already sent keeps its own', async () => {
@@ -318,6 +325,7 @@ test('phrase mix on, structure on both sides: the seam sits on the kicks', async
   assert.equal(successor.mixIn.punchSec, item.mixOut.leadSec);
   assert.match(logText(), /Hot Mix seam [\s\S]*phrase mix: out after bar 100 \(last hard kick\) \+8 bars, in at bar 57, first hard kick bar 65 at \+16s/);
   assert.doesNotMatch(logText(), /phrase mix not used/);
+  assert.equal(nextTransitionLabel(item, { ...successor, sent: true }), 'Hot Mix · Phrase');
   // The mixer's bass move reads them: A rides its bass down, B punches on its kick.
   const keys = (uri: string) => uri.slice(0, uri.indexOf(':subhttp:'));
   const out = keys(getAnnotatedUri(item.track, { mixOut: item.mixOut, cueOutSec: item.mixOut.outCueSec }));

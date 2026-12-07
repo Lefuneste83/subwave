@@ -1435,6 +1435,15 @@ class Queue {
     drops.push(effect === 'washout' && track.washoutAuto ? { effect, reason, auto: true } : { effect, reason });
   }
 
+  // A Hot Mix seam out of this track (the beat mix or the safe transition)
+  // takes its exit gesture back. A washout the DJ asked for is a drop; the
+  // controller's own capped-exit washout (washoutAuto) is not: nobody asked
+  // for it, and the seam record names the Hot Mix seam that took its place.
+  noteHotMixExitDrops(track: Track) {
+    if (!track.washoutAuto) this.noteDrop(track, 'washout', 'hot-mix');
+    this.noteDrop(track, 'loop', 'hot-mix');
+  }
+
   // Drop any transition-effect flags from a track (with a logged reason) so
   // getAnnotatedUri never stamps an effect the gate rejected.
   stripEffect(track: Track, reason: string, code: MixDropReason) {
@@ -2248,11 +2257,16 @@ class Queue {
     if (successor.sent) return;
     delete successor.mixIn;
     delete successor.safeIn;
+    delete successor.hotMixSeam;
     const mixCfg = hotMixOf(this.selectionShow(successor));
     if (!mixCfg) return;
     const pairTitle = `"${item.track.title}" → "${successor.track.title}"`;
     const plain = (why: string) => this.log('mix', `Hot Mix: plain crossfade ${pairTitle} (${why})`);
     if (ctx.boundaryCueSec != null) return plain('the show changes at this seam');
+    // From here the seam is Hot Mix's whatever it comes to, plain crossfade
+    // included: the seam record names how far it got (queue/pure.ts
+    // hotMixSeamTier). A show-change cut above stays the plain show fade.
+    successor.hotMixSeam = true;
     let aGrid: ReturnType<typeof getGrid> = null;
     let bGrid: ReturnType<typeof getGrid> = null;
     try {
@@ -2361,7 +2375,7 @@ class Queue {
     const safeBuilt = await this._hotMixSafeBuilt();
     if (!this.upcoming.includes(item) || !this.upcoming.includes(successor) || successor.sent) return;
     const id = randomBytes(4).toString('hex');
-    item.mixOut = { id, leadSec: plan.leadSec, end: plan.aEnd, outCueSec: plan.outCueSec };
+    item.mixOut = { id, leadSec: plan.leadSec, end: plan.aEnd, outCueSec: plan.outCueSec, ...(phrase ? { phrase: true } : {}) };
     // A partner that does not arrive in time (a late pick lets the coast in,
     // a request lands between them) leaves the mixer this track's mix lead to
     // fill with whatever comes: the safe transition, measured to the planned
@@ -2406,9 +2420,7 @@ class Queue {
     }
     // An older mixer ignores the mix stamps: it crossfades over the overlap.
     item.track.crossSec = plan.leadSec;
-    for (const k of ['washout', 'loop'] as const) {
-      if (item.track[k]) this.noteDrop(item.track, k, 'hot-mix');
-    }
+    this.noteHotMixExitDrops(item.track);
     delete item.track.washout;
     delete item.track.washoutAuto;
     delete item.track.washoutDelay;
@@ -2463,9 +2475,7 @@ class Queue {
     if (plan.inCueSec != null) successor.safeIn = { id, inCueSec: plan.inCueSec };
     // What the mixer buffers (cross_stamps sizes it from the stamps too).
     item.track.crossSec = safeOutPolicy.safeCrossSec(plan);
-    for (const k of ['washout', 'loop'] as const) {
-      if (item.track[k]) this.noteDrop(item.track, k, 'hot-mix');
-    }
+    this.noteHotMixExitDrops(item.track);
     delete item.track.washout;
     delete item.track.washoutAuto;
     delete item.track.washoutDelay;
@@ -4737,8 +4747,9 @@ class Queue {
     // Snapshot the outgoing track BEFORE the history roll mutates `this.current`
     // — scrobble.onTrackEvent below needs the previous play + its start time
     // to compute eligibility against Last.fm's >50% / >4min rule.
+    // The Hot Mix stamps ride along for the seam record (seamRecordAtPlay).
     const outgoingPrev = this.current
-      ? { track: this.current.track, startedAt: this.current.startedAt }
+      ? { track: this.current.track, startedAt: this.current.startedAt, mixOut: this.current.mixOut, safeOut: this.current.safeOut }
       : null;
 
     // Roll previous current into history

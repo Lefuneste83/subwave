@@ -7,6 +7,7 @@ import {
   formatDrop,
   formatDrops,
   historySeamLine,
+  hotMixTierOf,
   effectSeamCount,
   reasonSummary,
 } from './transitionStats';
@@ -94,4 +95,20 @@ test('effectSeamCount counts only seams that carried an effect', () => {
   assert.equal(effectSeamCount({ Normal: 10, Sweep: 3, 'Washout + Sweep': 1, 'Stem blend': 2, 'After jingle': 4, 'After bed': 1 }), 6);
   assert.equal(effectSeamCount({ Normal: 5 }), 0);
   assert.equal(effectSeamCount(null), 0);
+});
+
+test('historySeamLine names a Hot Mix seam by its tier, with its meaning in the hover', () => {
+  assert.deepEqual(historySeamLine({ transition: 'Hot Mix · Phrase', transitionAsk: null, transitionDrops: [] }), {
+    text: 'in on Hot Mix · Phrase',
+    title: 'Came in on: Hot Mix · Phrase\nBeat-matched and placed on the phrases',
+  });
+  // A Hot Mix seam that came to a plain crossfade still gets its line: the
+  // operator reads how far each seam of the show got.
+  assert.equal(historySeamLine({ transition: 'Hot Mix · Crossfade' })?.text, 'in on Hot Mix · Crossfade');
+  assert.equal(hotMixTierOf('Hot Mix · Safe'), 'safe');
+  assert.equal(hotMixTierOf('Washout'), null);
+});
+
+test('effectSeamCount leaves a Hot Mix seam that came to a crossfade out', () => {
+  assert.equal(effectSeamCount({ 'Hot Mix · Beat': 3, 'Hot Mix · Crossfade': 2, Normal: 5 }), 3);
 });
