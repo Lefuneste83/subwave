@@ -496,7 +496,15 @@ export function isServerExhausted(err: ErrorLike | null | undefined): boolean {
 // latency before failover gets to decide, and a service mid-restart is better
 // served by the backup than by waiting out the port. EAI_AGAIN (temporary DNS
 // failure) stays retryable — it can clear in a second.
-const CONNECTION_REFUSED_CODE = new Set(['ECONNREFUSED', 'ENOTFOUND']);
+//
+// A connect timeout (undici's UND_ERR_CONNECT_TIMEOUT, "Connect Timeout
+// Error") counts too: no TCP handshake within undici's 10 s means the host or
+// its route is gone, and every retry re-pays the 10 s. The SDK's three
+// attempts under withTransientRetry's three cost ~114 s per leg in a live
+// outage before the backup was tried; each attempt fails at 10 s, under
+// SLOW_FAILURE_MS, so the slow-failure rule never caught it. A bare ETIMEDOUT
+// (a socket that stalled after connecting) stays retryable.
+const CONNECTION_REFUSED_CODE = new Set(['ECONNREFUSED', 'ENOTFOUND', 'UND_ERR_CONNECT_TIMEOUT']);
 
 export function isConnectionRefused(err: ErrorLike | null | undefined): boolean {
   const seen = new Set<ErrorLike>();
@@ -506,7 +514,7 @@ export function isConnectionRefused(err: ErrorLike | null | undefined): boolean 
     const inner = unwrapSdkError(err);
     if (inner !== err) { err = inner; continue; }
     if (typeof err.code === 'string' && CONNECTION_REFUSED_CODE.has(err.code)) return true;
-    if (/connect ECONNREFUSED|ENOTFOUND/i.test(providerMessage(err))) return true;
+    if (/connect ECONNREFUSED|ENOTFOUND|Connect Timeout Error|UND_ERR_CONNECT_TIMEOUT/i.test(providerMessage(err))) return true;
     err = err.cause;
   }
   return false;

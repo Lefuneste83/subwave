@@ -141,6 +141,32 @@ test('an eligible primary skips SDK refusal retries before switching to backup',
   assert.equal(requests, 1);
 });
 
+// A primary whose host drops packets fails each request with undici's 10 s
+// connect timeout. The SDK's retries under withTransientRetry's once cost
+// ~114 s per leg in a live outage before the backup was tried: one attempt,
+// then the backup.
+test('an eligible primary skips connect-timeout retries before switching to backup', async (t) => {
+  const llm = configure(t);
+  Object.assign(llm, { provider: 'openai-compatible', baseUrl: 'http://primary.invalid/v1' });
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    requests++;
+    const timeout = Object.assign(new Error('Connect Timeout Error (attempted address: primary.invalid:443, timeout: 10000ms)'), { code: 'UND_ERR_CONNECT_TIMEOUT', name: 'ConnectTimeoutError' });
+    throw new TypeError('fetch failed', { cause: timeout });
+  });
+  const attempts: string[] = [];
+  assert.equal(await withFailover('sdk-connect-timeout', failExtra, (leg) => {
+    attempts.push(leg.label);
+    if (leg.label === backupLabel) return Promise.resolve(answer('backup'));
+    return withTransientRetry('sdk-connect-timeout', async () => {
+      await generateText({ model: leg.model, prompt: 'test' });
+      return answer('unexpected primary');
+    });
+  }), 'backup');
+  assert.deepEqual(attempts, ['openai-compatible:primary', backupLabel]);
+  assert.equal(requests, 1);
+});
+
 test('an unsupported hosted probe cannot clear the sticky window', async (t) => {
   const llm = configure(t);
   Object.assign(llm, { provider: 'openai', model: 'hosted', keys: { openai: 'test-key' } });
