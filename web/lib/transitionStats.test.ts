@@ -99,12 +99,12 @@ test('effectSeamCount counts only seams that carried an effect', () => {
 
 test('historySeamLine names a Hot Mix seam by its tier, with its meaning in the hover', () => {
   assert.deepEqual(historySeamLine({ transition: 'Hot Mix · Phrase', transitionAsk: null, transitionDrops: [] }), {
-    text: 'in on Hot Mix · Phrase',
+    text: 'Hot Mix · Phrase',
     title: 'Came in on: Hot Mix · Phrase\nBeat-matched and placed on the phrases',
   });
   // A Hot Mix seam that came to a plain crossfade still gets its line: the
   // operator reads how far each seam of the show got.
-  assert.equal(historySeamLine({ transition: 'Hot Mix · Crossfade' })?.text, 'in on Hot Mix · Crossfade');
+  assert.equal(historySeamLine({ transition: 'Hot Mix · Crossfade' })?.text, 'Hot Mix · Crossfade');
   assert.equal(hotMixTierOf('Hot Mix · Safe'), 'safe');
   assert.equal(hotMixTierOf('Washout'), null);
 });
