@@ -189,6 +189,10 @@ export interface PlayEntry {
   transition?: string | null;
   transitionAsk?: string | null;
   transitionDrops?: TransitionDrop[] | null;
+  // On a DJ Hot Mix seam's row only: the track's Hot Mix tempo and the
+  // (Camelot) key it opens in, read when the History is, not at air time.
+  mixBpm?: number | null;
+  mixKey?: string | null;
 }
 
 export interface SettingsResponse {

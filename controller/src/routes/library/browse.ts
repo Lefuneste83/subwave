@@ -12,6 +12,7 @@ import { soundKnnWidth } from '../../util/similar-tracks.js';
 import { genreSuggest } from '../../music/genre-suggest.js';
 import { parseList, parseIntSafe } from './params.js';
 import { compileSearch } from '../../music/search-query.js';
+import { HOT_MIX_SEAM_LABELS } from '../../schemas/transitions.js';
 
 export const router = express.Router();
 
@@ -100,7 +101,12 @@ router.get('/library/history', requireAdmin, async (req, res) => {
     const limit = Math.min(Math.max(parseIntSafe(req.query?.limit, 50), 1), 200);
     const offset = Math.max(parseIntSafe(req.query?.offset, 0), 0);
     const { total, rows } = db.listPlays({ limit, offset });
-    res.json({ total, rows });
+    // A DJ Hot Mix seam's row also names the tempo and key it mixed into.
+    const hotMix = new Set<string>(Object.values(HOT_MIX_SEAM_LABELS));
+    res.json({
+      total,
+      rows: rows.map(r => (r.transition && hotMix.has(r.transition) ? { ...r, ...library.historyMixFacts(r.trackId) } : r)),
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

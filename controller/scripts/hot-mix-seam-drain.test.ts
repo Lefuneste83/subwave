@@ -679,3 +679,15 @@ test('the drain settles every unknown Hot Mix landing through settleUnknownLandi
   assert.match(src, /if \(unknownLandingAction\(seamCue\) === 'keep'\) \{\n\s+this\.log\('mix', `cue landing unknown \(\$\{why\}\) — \$\{seamCue\} aligned on the stamped cue`\);/);
   assert.match(src, /const replanned = await this\.settleUnknownLanding\(item, seamCue, why,/);
 });
+
+test('a History row of a Hot Mix seam reads the track\'s Hot Mix tempo, and nulls for none', async () => {
+  const library = await import('../src/music/library.js');
+  assert.equal(db.applyGridToTrack(B.id, { force: true }), 'applied');
+  await library.load();
+  const facts = library.historyMixFacts(B.id);
+  assert.equal(facts.mixBpm, library.mixTempoFor(B), 'the same tempo the Hot Mix pick read');
+  assert.equal(facts.mixBpm, 123, 'the applied grid\'s tempo');
+  assert.equal(facts.mixKey, null, 'no key measured');
+  assert.deepEqual(library.historyMixFacts(null), { mixBpm: null, mixKey: null });
+  assert.deepEqual(library.historyMixFacts('not-in-library'), { mixBpm: null, mixKey: null });
+});

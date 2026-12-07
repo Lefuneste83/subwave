@@ -83,6 +83,16 @@ export interface SeamRecord {
   transition?: string | null;
   transitionAsk?: string | null;
   transitionDrops?: TransitionDrop[] | null;
+  // A Hot Mix seam's tempo and key, shown after its tier.
+  mixBpm?: number | null;
+  mixKey?: string | null;
+}
+
+// "Hot Mix · Phrase · 123 BPM · 4A": a Hot Mix seam's tier, then the tempo and
+// key it mixed into when known.
+function hotMixSeamText(seam: string, p: SeamRecord): string {
+  const bpm = typeof p.mixBpm === 'number' && Number.isFinite(p.mixBpm) && p.mixBpm > 0 ? `${p.mixBpm} BPM` : null;
+  return [seam, bpm, p.mixKey || null].filter(Boolean).join(' · ');
 }
 
 // The History row's one-line summary, or null when there is nothing worth a
@@ -98,11 +108,12 @@ export function historySeamLine(p: SeamRecord): { text: string; title: string } 
   const after = seam?.startsWith('After ') ? seam.slice('After '.length).toLowerCase() : null;
   // A Hot Mix seam names itself ("Hot Mix · Beat"): it reads as the seam's
   // kind, where an effect reads as what the track came in on.
-  const seamText = !seam ? null : after ? `after a ${after}` : hotMixTierOf(seam) ? seam : `in on ${seam}`;
+  const seamText = !seam ? null : after ? `after a ${after}` : hotMixTierOf(seam) ? hotMixSeamText(seam, p) : `in on ${seam}`;
   const text = [seamText, drops].filter(Boolean).join(' · ');
   const cameIn = p.transition == null ? null
     : p.transition === 'Normal' ? 'Came in on a plain crossfade'
     : after ? `Came in after a ${after}`
+    : hotMixTierOf(p.transition) ? `Came in on: ${hotMixSeamText(p.transition, p)}`
     : `Came in on: ${p.transition}`;
   // A Hot Mix seam says in words how far the mix got.
   const tier = hotMixTierOf(p.transition);
