@@ -5,8 +5,8 @@
 // the same way everywhere it is shown.
 
 import {
-  HOT_MIX_SEAM_LABELS, HOT_MIX_SEAM_MEANINGS, HOT_MIX_SEAM_TIERS, MIX_DROP_REASON_LABELS,
-  type HotMixSeamTier, type MixDropReason,
+  HOT_MIX_REASON_LABELS, HOT_MIX_SEAM_LABELS, HOT_MIX_SEAM_MEANINGS, HOT_MIX_SEAM_TIERS, MIX_DROP_REASON_LABELS,
+  type HotMixReason, type HotMixSeamTier, type MixDropReason,
 } from './schemas.generated';
 
 export interface TransitionDrop {
@@ -86,13 +86,25 @@ export interface SeamRecord {
   // A Hot Mix seam's tempo and key, shown after its tier.
   mixBpm?: number | null;
   mixKey?: string | null;
+  // Why a Hot Mix seam stopped short of the phrase mix (a HOT_MIX_REASONS code).
+  transitionWhy?: string | null;
 }
 
-// "Hot Mix · Phrase · 123 BPM · 4A": a Hot Mix seam's tier, then the tempo and
-// key it mixed into when known.
+// A stored reason code as its label; one this build does not know (a newer
+// controller) shows as itself rather than disappearing.
+export function hotMixReasonLabel(code: string): string {
+  return Object.prototype.hasOwnProperty.call(HOT_MIX_REASON_LABELS, code)
+    ? HOT_MIX_REASON_LABELS[code as HotMixReason]
+    : code;
+}
+
+// "Hot Mix · Beat · 123 BPM · 4A · Bars unsure (in)": a Hot Mix seam's tier,
+// the tempo and key it mixed into, and why it stopped short of the phrase mix,
+// each when known.
 function hotMixSeamText(seam: string, p: SeamRecord): string {
   const bpm = typeof p.mixBpm === 'number' && Number.isFinite(p.mixBpm) && p.mixBpm > 0 ? `${p.mixBpm} BPM` : null;
-  return [seam, bpm, p.mixKey || null].filter(Boolean).join(' · ');
+  const why = p.transitionWhy ? hotMixReasonLabel(p.transitionWhy) : null;
+  return [seam, bpm, p.mixKey || null, why].filter(Boolean).join(' · ');
 }
 
 // The History row's one-line summary, or null when there is nothing worth a

@@ -285,6 +285,11 @@ test('transitionStats rolls up the window, skipping legacy rows and older plays'
 
   const legacy = db.listPlays({ limit: 200 }).rows.find(r => r.source === 'request');
   assert.equal(legacy?.transitionDrops, null, 'a malformed drops column reads as none, not a failed listing');
+  assert.equal(legacy?.transitionWhy, null);
+
+  // A Hot Mix seam's reason rides the same row.
+  db.recordPlay({ ...base, playedAt: at(5), source: 'hm', transition: 'Hot Mix · Beat', transitionWhy: 'bars-unsure-in' });
+  assert.equal(db.listPlays({ limit: 200 }).rows.find(r => r.source === 'hm')?.transitionWhy, 'bars-unsure-in');
 });
 
 test('the v28 migration adds the columns, and re-running it on a database that has them is harmless', async () => {
@@ -299,7 +304,10 @@ test('the v28 migration adds the columns, and re-running it on a database that h
   library.shutdown();
   await library.load();
   assert.equal(db.getDb()!.pragma('user_version', { simple: true }), 39);
-  assert.equal(cols().filter(c => c.startsWith('transition')).length, 3);
+  // The three seam columns, plus the Hot Mix reason added by name (schema.ts
+  // ensurePlaysWhyColumn), which no user_version step owns.
+  assert.equal(cols().filter(c => c.startsWith('transition')).length, 4);
+  assert.ok(cols().includes('transition_why'));
 });
 
 // Transition ask ledger and prompt visibility.

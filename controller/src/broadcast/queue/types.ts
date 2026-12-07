@@ -7,7 +7,7 @@ import type { TrackOutro, TrackKeyRange } from '../../music/library-db.js';
 import type { HostSpeechStamp } from '../session.js';
 import type { ClipSeamCues } from '../stem-seam.js';
 import type { TransitionEffect } from '../../settings/vocab.js';
-import type { MixDropReason } from '../../schemas/transitions.js';
+import type { HotMixReason, MixDropReason } from '../../schemas/transitions.js';
 import type { MixInStamps, MixOutStamps } from '../../music/hot-mix-seam.js';
 import type { SafeFallback, SafeOutStamps } from '../../music/safe-out-policy.js';
 
@@ -264,6 +264,9 @@ export interface QueueItem {
   // A DJ Hot Mix show planned the seam INTO this item (planHotMixSeam), so a
   // plan that ended in the plain crossfade is still labelled as Hot Mix's.
   hotMixSeam?: boolean;
+  // Why that seam stopped short of the phrase mix (schemas/transitions.ts
+  // HOT_MIX_REASONS, queue.noteHotMixWhy), for the seam record.
+  hotMixWhy?: HotMixReason;
   // The exit's crossfade before a Hot Mix plan sized it (planHotMixSeam keeps
   // the first), so a re-plan (settleUnknownLanding) starts from the plain seam.
   crossSecBeforeSeam?: number | null;

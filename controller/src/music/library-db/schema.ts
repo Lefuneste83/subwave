@@ -652,6 +652,7 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
   ensureSearchIndex(d);
 
   ensureNamedColumns(d);
+  ensurePlaysWhyColumn(d);
 
   // Reconcile the requested embedding dim against what physically exists. The
   // vec0 table's FLOAT[N] schema is the authority for what inserts accept, not
@@ -863,6 +864,14 @@ function vecCount(d: Database.Database): number {
 function ensureLoudnessCurveColumn(d: Database.Database): void {
   const have = new Set((d.pragma('table_info(tracks)') as Array<{ name: string }>).map((c) => c.name));
   if (!have.has('loudness_curve_json')) d.exec('ALTER TABLE tracks ADD COLUMN loudness_curve_json TEXT');
+}
+
+// Why a Hot Mix seam stopped short of the phrase mix (plays.ts transitionWhy),
+// beside the seam record's other columns. By name, like ensureNamedColumns, so
+// it cannot collide with a user_version a parallel change claims. Idempotent.
+function ensurePlaysWhyColumn(d: Database.Database): void {
+  const have = new Set((d.pragma('table_info(plays)') as Array<{ name: string }>).map((c) => c.name));
+  if (have.size && !have.has('transition_why')) runDdl(d, 'ALTER TABLE plays ADD COLUMN transition_why TEXT');
 }
 
 // Columns added by name when missing rather than as a numbered migration, so

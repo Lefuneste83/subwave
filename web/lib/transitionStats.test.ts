@@ -7,6 +7,7 @@ import {
   formatDrop,
   formatDrops,
   historySeamLine,
+  hotMixReasonLabel,
   hotMixTierOf,
   effectSeamCount,
   reasonSummary,
@@ -122,4 +123,12 @@ test('historySeamLine adds a Hot Mix seam\'s tempo and key after its tier, when 
   assert.equal(historySeamLine({ transition: 'Hot Mix · Safe', mixBpm: null, mixKey: '8A' })?.text, 'Hot Mix · Safe · 8A');
   // Only a Hot Mix seam carries them.
   assert.equal(historySeamLine({ transition: 'Washout', mixBpm: 120, mixKey: '1A' })?.text, 'in on Washout');
+});
+
+test('historySeamLine ends a Hot Mix row with why it stopped short of the phrase mix', () => {
+  assert.equal(historySeamLine({ transition: 'Hot Mix · Beat', mixBpm: 123, mixKey: '4A', transitionWhy: 'bars-unsure-in' })?.text,
+    'Hot Mix · Beat · 123 BPM · 4A · Bars unsure (in)');
+  assert.equal(historySeamLine({ transition: 'Hot Mix · Safe', transitionWhy: 'tempo-gap' })?.text, 'Hot Mix · Safe · Tempo gap');
+  assert.equal(hotMixReasonLabel('short-intro'), 'Short intro');
+  assert.equal(hotMixReasonLabel('from-the-future'), 'from-the-future', 'an unknown code shows as itself');
 });

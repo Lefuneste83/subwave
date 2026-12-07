@@ -76,6 +76,57 @@ export const HOT_MIX_SEAM_MEANINGS: Record<HotMixSeamTier, string> = {
   crossfade: 'Not beat-matched: plain crossfade',
 };
 
+// Why a DJ Hot Mix seam stopped short of the phrase mix, as the seam record
+// keeps it (`plays.transition_why`, music/hot-mix-reason.ts classifies the
+// planner's own sentence; the full sentence stays in the booth log). Absent on
+// a phrase seam, a show with the phrase mix off, and every non-Hot Mix seam.
+// Codes are STORED, so they are append-only.
+//   bars-unsure-*   — the grid's bar line is not trusted, so no structure was
+//                     measured on that track (grid-policy.ts gridDecision bars)
+//   no-structure-*  — bars trusted, structure not (yet) measured on this grid
+//   short-intro     — fewer than the phrase's bars before the first hard kick
+//   intro-shape     — the entry would skip full bars or sit too deep
+//   outro-shape     — the outgoing track ends early or the cut skips full bars
+//   no-full-section — a track has no full section to mix on
+//   grid-unsteady   — the window or the overlap is off a trusted grid
+//   no-grid         — no beat grid measured
+//   no-downbeat     — no downbeat near the incoming track's start
+//   tempo-gap       — the tempos are too far apart to sync
+//   too-short       — a track is too short for the transition
+//   no-length       — the outgoing track's length is unknown
+//   mixer           — the mixer image lacks a Hot Mix capability
+//   not-in-library  — a track outside the library
+//   landing-unknown — a cue-in landing nobody measured stood the seam down
+export const HOT_MIX_REASONS = [
+  'bars-unsure-in', 'bars-unsure-out', 'no-structure-in', 'no-structure-out',
+  'short-intro', 'intro-shape', 'outro-shape', 'no-full-section', 'grid-unsteady',
+  'no-grid', 'no-downbeat', 'tempo-gap', 'too-short', 'no-length', 'mixer',
+  'not-in-library', 'landing-unknown', 'other',
+] as const;
+
+export type HotMixReason = (typeof HOT_MIX_REASONS)[number];
+
+export const HOT_MIX_REASON_LABELS: Record<HotMixReason, string> = {
+  'bars-unsure-in': 'Bars unsure (in)',
+  'bars-unsure-out': 'Bars unsure (out)',
+  'no-structure-in': 'No structure (in)',
+  'no-structure-out': 'No structure (out)',
+  'short-intro': 'Short intro',
+  'intro-shape': 'Intro shape',
+  'outro-shape': 'Outro shape',
+  'no-full-section': 'No full section',
+  'grid-unsteady': 'Grid unsteady',
+  'no-grid': 'No grid',
+  'no-downbeat': 'No downbeat',
+  'tempo-gap': 'Tempo gap',
+  'too-short': 'Too short',
+  'no-length': 'Unknown length',
+  'mixer': 'Mixer',
+  'not-in-library': 'Not in library',
+  'landing-unknown': 'Landing unknown',
+  'other': 'Other',
+};
+
 // ---------------------------------------------------------------------------
 // The admin seam read (GET /dj/seam): what the controller ARMED for each seam,
 // read from the queue's memory, for a console that draws the station mixing
