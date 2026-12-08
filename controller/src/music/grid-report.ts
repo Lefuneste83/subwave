@@ -16,12 +16,14 @@
 //   - the grid's own confidence (beats on the grid, the share of the track on
 //     the main tempo, downbeat agreement), and the write step 4 would make under
 //     its proposed gate (GRID_WRITE_GATE), so the operator approves a rule, not
-//     a list.
+//     a list. The bars' rule is grid-policy.ts's, mirrored in the CLI's
+//     summary line: coverage, or (with `audio.barsOnMainSegment` on) the main
+//     segment for a grid whose tempo refines the head's, then the downbeats.
 // Pure except for the CLI at the bottom (grid-report-cli.ts).
 
 import { soundWords, trackAcoustics, type AcousticsFields } from './sound-line.js';
 import type { GridPhaseSource, GridSegment, TrackGrid } from './library-db/grid.js';
-import { gridDecision } from './grid-policy.js';
+import { gridDecision, type GridPolicyOptions } from './grid-policy.js';
 
 export type TempoRelation = 'same' | 'double' | 'half' | 'three-halves' | 'two-thirds' | 'other' | 'no-stored-bpm';
 
@@ -138,13 +140,16 @@ export interface GridReportRow {
   wouldWriteBars: boolean;
   // The BPM passes only by refining the head's tempo (grid-policy.ts).
   refined: boolean;
+  // The bars pass on the main segment, not on coverage (grid-policy.ts, the
+  // main-segment case: only with its switch on).
+  barsOnMainSegment: boolean;
   heldBecause: string | null;
 }
 
 const round = (v: number | null | undefined, d = 2) =>
   v == null || !Number.isFinite(v) ? null : Math.round(v * 10 ** d) / 10 ** d;
 
-export function compareGrid(t: GridReportTrack, g: TrackGrid): GridReportRow | null {
+export function compareGrid(t: GridReportTrack, g: TrackGrid, opts: GridPolicyOptions = {}): GridReportRow | null {
   if (g.status !== 'ok' || g.bpm == null || !g.segments.length) return null;
   const before = soundWords(trackAcoustics(t)).measured;
   const after = soundWords(trackAcoustics({ ...t, bpm: g.bpm })).measured;
@@ -152,7 +157,7 @@ export function compareGrid(t: GridReportTrack, g: TrackGrid): GridReportRow | n
   const offset = firstBar != null ? barOffsetBeats(g, firstBar) : null;
   // The head's tempo is the decision's reference (grid-policy.ts, the
   // refinement): `t` already carries it (withHeadValues).
-  const decision = gridDecision(g, t.bpm);
+  const decision = gridDecision(g, t.bpm, opts);
   const confident = decision.bpm;
   const steady = decision.steadyShare;
   return {
@@ -182,6 +187,7 @@ export function compareGrid(t: GridReportTrack, g: TrackGrid): GridReportRow | n
     wouldWriteBpm: confident,
     wouldWriteBars: decision.bars,
     refined: decision.refined,
+    barsOnMainSegment: decision.mainSegment,
     heldBecause: decision.held.length ? decision.held.join('; ') : null,
   };
 }
@@ -193,6 +199,7 @@ export interface GridReportSummary {
   wouldWriteBpm: number;
   wouldWriteBars: number;
   refined: number;              // of wouldWriteBpm, by the refinement alone
+  barsOnMainSegment: number;    // of wouldWriteBars, by the main-segment case
   reEmbeds: number;
   barShifts: number;            // among those step 4 would write bars for
   held: number;
@@ -210,6 +217,7 @@ export function summariseGridReport(rows: readonly GridReportRow[]): GridReportS
     wouldWriteBpm: rows.filter((r) => r.wouldWriteBpm).length,
     wouldWriteBars: rows.filter((r) => r.wouldWriteBars).length,
     refined: rows.filter((r) => r.refined).length,
+    barsOnMainSegment: rows.filter((r) => r.barsOnMainSegment).length,
     reEmbeds: rows.filter((r) => r.reEmbed).length,
     barShifts: rows.filter((r) => r.wouldWriteBars && r.barShift).length,
     held: rows.filter((r) => !r.wouldWriteBpm).length,

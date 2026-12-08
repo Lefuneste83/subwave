@@ -12,6 +12,7 @@ import {
 } from './structure.js';
 import { deleteGridRow, forgetGridHead, getGrid, recordGridFailure, recordGridUnmeasurable, setGridApplied, setGridOutro, writeGrid, type GridAnswer, type TrackGrid } from './grid.js';
 import { gridBarsWithin, gridBeatsWithin, gridDecision, gridTempoWithin, headWindowEndMs, type GridDecision } from '../grid-policy.js';
+import { gridPolicyOptions } from '../grid-policy-options.js';
 import type { FileInfo, TagWrite, TrackEnrichment, TrackKeyRange, TrackMeta, TrackOutro, TrackPaceSpan, TrackRecord, TrackRow, TrackSection } from './types.js';
 import { normaliseExplicitStatus, normaliseYear, parseMsArray, rowToTrack, safeParseArray } from './rows.js';
 import { SQL_KEPT_YEAR_SOURCES, type OriginalYearOutcome, type YearSource } from '../original-year-policy.js';
@@ -1712,8 +1713,11 @@ export function applyGridToTrack(id: string, opts: { force?: boolean } = {}): Gr
       ? { bpm: g.headBpm, beatsJson: g.headBeatsJson, barsJson: g.headBarsJson }
       : { bpm: row.bpm, beatsJson: row.beats_json, barsJson: row.bars_json };
     // The decision compares the grid with the head's own tempo (the kept one
-    // once written), so a grid refining it passes without the coverage.
-    const decision = gridDecision(g, head.bpm);
+    // once written), so a grid refining it passes without the coverage. The
+    // switches are the station's (grid-policy-options.ts): with the
+    // main-segment case off again, a grid it rescued writes the head's beats
+    // and bars back here, its tempo kept (the refinement passed it).
+    const decision = gridDecision(g, head.bpm, gridPolicyOptions());
     if (!decision.bpm) {
       if (g.applied !== 1) {
         if (g.applied === -1) setGridApplied(d, id, 0, null);
@@ -1867,7 +1871,7 @@ export function revertGridOnTrack(id: string): boolean {
       d.prepare('UPDATE tracks SET bpm = ?, beats_json = ?, bars_json = ? WHERE id = ?')
         .run(g.headBpm, g.headBeatsJson, g.headBarsJson, id);
     }
-    applyGridToOutro(d, id, g, gridDecision(g, g.headBpm), true);
+    applyGridToOutro(d, id, g, gridDecision(g, g.headBpm, gridPolicyOptions()), true);
     setGridApplied(d, id, -1, null);
     if (g.applied === 1) markTextVectorDirtyIfSoundChanged(id, ['measured']);
     return g.applied === 1;

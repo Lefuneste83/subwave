@@ -241,6 +241,18 @@ function toGrid(r: GridRow): TrackGrid {
   };
 }
 
+// The head's tempo the grid decision compares a track's grid with
+// (grid-policy.ts headTempoOf): the kept head of a row the grid is written
+// over, else the stored tempo. Null with neither (or no library row).
+export function gridHeadTempo(id: string, d: Database.Database = requireDb()): number | null {
+  const r = d.prepare(
+    `SELECT CASE WHEN g.applied = 1 THEN g.head_bpm ELSE t.bpm END AS head
+       FROM tracks t LEFT JOIN track_grid g ON g.track_id = t.id WHERE t.id = ?`,
+  ).get(id) as { head: number | null } | undefined;
+  const v = r?.head;
+  return v != null && Number.isFinite(v) && v > 0 ? v : null;
+}
+
 export function getGrid(id: string, d: Database.Database = requireDb()): TrackGrid | null {
   const r = d.prepare('SELECT * FROM track_grid WHERE track_id = ?').get(id) as GridRow | undefined;
   return r ? toGrid(r) : null;

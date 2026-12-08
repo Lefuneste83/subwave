@@ -1120,7 +1120,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     // The structure is measured on the track's trusted-bars grid, read now and
     // sent with the request; a grid that lost its bars since the plan was made
     // is not asked about (its row reads no-bars already).
-    const structureGrid = facets.includes('structure') ? db.structureGridOf(db.getGrid(id)) : null;
+    const structureGrid = facets.includes('structure') ? db.structureGridOf(db.getGrid(id), db.gridHeadTempo(id)) : null;
     const requestedFacets = facets.filter(f =>
       !(f === 'vocal' && lyricVocal) && !(f === 'stems' && !stems_dir) && !(f === 'structure' && !structureGrid));
     // The run's copy of a track read whole (stage-policy.ts): only a request

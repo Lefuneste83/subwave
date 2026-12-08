@@ -30,7 +30,9 @@
 // failure count, nor the other way round; rolling back is dropping the table.
 //
 // It needs bars it can trust: a grid that passes grid-policy.ts gridDecision
-// with its bars. Its facet row is derived (deriveStructureRow):
+// with its bars, asked with the head's tempo and the station's switches
+// (grid-policy-options.ts; the main-segment case trusts more bars while
+// `audio.barsOnMainSegment` is on). Its facet row is derived (deriveStructureRow):
 //   - no grid row: no structure row, and the track is not due (the planner
 //     skips it as `no-grid`);
 //   - a grid without trusted bars: `unmeasurable / no-bars`, settled, never
@@ -47,7 +49,8 @@
 import type Database from 'better-sqlite3';
 import { requireDb } from './handle.js';
 import { parseSegments, phaseSourceOrNull, type GridSegment } from './grid.js';
-import { gridDecision } from '../grid-policy.js';
+import { GRID_WRITE_GATE, barsRevoked, gridDecision, type GridPolicyOptions } from '../grid-policy.js';
+import { gridPolicyOptions } from '../grid-policy-options.js';
 
 // The analyzer's structure answer version (analyze_worker.STRUCTURE_VERSION).
 export const STRUCTURE_FACET_VERSION = 1;
@@ -139,17 +142,24 @@ export function ensureStructureTable(d: Database.Database): void {
 
 // The facet derivation's view of this table and of the grid it needs, as
 // columns of a `FROM tracks` select (FACET_SOURCE_SELECT): primary-key probes.
+// The track's grid row as JSON, beside the head's tempo (the kept head of a
+// row the grid is written over, else the stored tempo: grid-policy.ts
+// headTempoOf). Reads `tracks` from the enclosing query.
+const STRUCTURE_GRID_JSON = `(SELECT json_object('status', g.status, 'bpm', g.bpm, 'beatsPerBar', g.beats_per_bar,
+      'segments', g.segments_json, 'coverage', g.coverage, 'downbeatAgreement', g.downbeat_agreement,
+      'downbeatHalfbar', g.downbeat_halfbar, 'downbeatDropDb', g.downbeat_drop_db, 'downbeatPhase', g.downbeat_phase,
+      'mainShare', g.main_share, 'residualMs', g.residual_ms,
+      'headBpm', CASE WHEN g.applied = 1 THEN g.head_bpm ELSE tracks.bpm END,
+      'decodedMs', g.decoded_ms, 'measuredAt', g.measured_at)
+      FROM track_grid g WHERE g.track_id = tracks.id)`;
+
 export const STRUCTURE_SOURCE_SELECT =
   `(SELECT s.status   FROM track_structure s WHERE s.track_id = tracks.id) AS structure_status,
    (SELECT s.version  FROM track_structure s WHERE s.track_id = tracks.id) AS structure_version,
    (SELECT s.reason   FROM track_structure s WHERE s.track_id = tracks.id) AS structure_reason,
    (SELECT s.attempts FROM track_structure s WHERE s.track_id = tracks.id) AS structure_attempts,
    (SELECT s.grid_at  FROM track_structure s WHERE s.track_id = tracks.id) AS structure_grid_at,
-   (SELECT json_object('status', g.status, 'bpm', g.bpm, 'beatsPerBar', g.beats_per_bar,
-      'segments', g.segments_json, 'coverage', g.coverage, 'downbeatAgreement', g.downbeat_agreement,
-      'downbeatHalfbar', g.downbeat_halfbar, 'downbeatDropDb', g.downbeat_drop_db, 'downbeatPhase', g.downbeat_phase,
-      'decodedMs', g.decoded_ms, 'measuredAt', g.measured_at)
-      FROM track_grid g WHERE g.track_id = tracks.id) AS structure_grid`;
+   ${STRUCTURE_GRID_JSON} AS structure_grid`;
 
 export interface StructureSourceRow {
   structure_status?: StructureStatus | null;
@@ -171,29 +181,45 @@ export interface StructureGrid {
 type GridShape = Parameters<typeof gridDecision>[0] & { measuredAt?: string };
 
 // The trusted-bars grid, or null (no grid, or bars the grid policy holds).
-export function structureGridOf(g: GridShape | null | undefined): StructureGrid | null {
-  if (!g || !gridDecision(g).bars || !g.beatsPerBar || !g.measuredAt) return null;
+// `headBpm` is the head's tempo the decision compares the grid with
+// (grid-policy.ts headTempoOf): the main-segment case needs it, and without it
+// the decision is the coverage rule alone. The switches are the station's
+// (grid-policy-options.ts) unless given.
+export function structureGridOf(
+  g: GridShape | null | undefined,
+  headBpm?: number | null,
+  opts: GridPolicyOptions = gridPolicyOptions(),
+): StructureGrid | null {
+  if (!g || !gridDecision(g, headBpm, opts).bars || !g.beatsPerBar || !g.measuredAt) return null;
   return { gridAt: g.measuredAt, beatsPerBar: g.beatsPerBar, segments: [...g.segments], decodedMs: g.decodedMs ?? null };
 }
 
-function gridOfRow(json: string | null | undefined): { present: boolean; grid: StructureGrid | null } {
-  if (!json) return { present: false, grid: null };
+// The grid row as STRUCTURE_SOURCE_SELECT's JSON carries it, with the head's
+// tempo the decision compares it with; null when unreadable.
+function gridShapeOfJson(json: string): { grid: GridShape; headBpm: number | null } | null {
   try {
     const v = JSON.parse(json) as Record<string, unknown>;
     const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
     return {
-      present: true,
-      grid: structureGridOf({
+      grid: {
         status: v.status as GridShape['status'], bpm: num(v.bpm), beatsPerBar: num(v.beatsPerBar),
         segments: parseSegments(typeof v.segments === 'string' ? v.segments : null), coverage: num(v.coverage),
         downbeatAgreement: num(v.downbeatAgreement), downbeatHalfbar: num(v.downbeatHalfbar),
         downbeatDropDb: num(v.downbeatDropDb), downbeatPhase: phaseSourceOrNull(v.downbeatPhase), decodedMs: num(v.decodedMs),
+        mainShare: num(v.mainShare), residualMs: num(v.residualMs),
         measuredAt: typeof v.measuredAt === 'string' ? v.measuredAt : undefined,
-      }),
+      },
+      headBpm: num(v.headBpm),
     };
   } catch {
-    return { present: true, grid: null };
+    return null;
   }
+}
+
+function gridOfRow(json: string | null | undefined): { present: boolean; grid: StructureGrid | null } {
+  if (!json) return { present: false, grid: null };
+  const parsed = gridShapeOfJson(json);
+  return { present: true, grid: parsed ? structureGridOf(parsed.grid, parsed.headBpm) : null };
 }
 
 export interface DerivedStructureRow {
@@ -332,6 +358,29 @@ export function structureBarsFor(ids: readonly string[], d: Database.Database = 
     `SELECT track_id, bars_json FROM track_structure WHERE track_id IN (${chunk.map(() => '?').join(',')})`,
   ).all(...chunk) as Array<{ track_id: string; bars_json: string | null }>);
   return new Map(rows.map((r) => [r.track_id, parseStoredBars(r.bars_json)]));
+}
+
+// Of these ids, the ones whose structure must not be read because the grid
+// policy's main-segment case alone trusted their bars and its switch is now
+// off (grid-policy.ts barsRevoked). Only rows under the coverage gate can be:
+// the narrow probe reads just those. Empty with the switch on.
+export function barsRevokedFor(
+  ids: readonly string[],
+  opts: GridPolicyOptions = gridPolicyOptions(),
+  d: Database.Database = requireDb(),
+): Set<string> {
+  const out = new Set<string>();
+  if (opts.barsOnMainSegment === true || !ids.length) return out;
+  const rows = chunked(ids, (chunk) => d.prepare(
+    `SELECT tracks.id AS id, ${STRUCTURE_GRID_JSON} AS grid FROM tracks
+     WHERE tracks.id IN (${chunk.map(() => '?').join(',')})
+       AND EXISTS (SELECT 1 FROM track_grid g WHERE g.track_id = tracks.id AND COALESCE(g.coverage, 0) < ?)`,
+  ).all(...chunk, GRID_WRITE_GATE.minCoverage) as Array<{ id: string; grid: string | null }>);
+  for (const r of rows) {
+    const parsed = r.grid ? gridShapeOfJson(r.grid) : null;
+    if (parsed && barsRevoked(parsed.grid, parsed.headBpm, opts)) out.add(r.id);
+  }
+  return out;
 }
 
 // Ids with a measured structure, for the report.

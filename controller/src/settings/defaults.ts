@@ -745,6 +745,12 @@ export const DEFAULTS = {
     // the bypass is turning this off. ANALYZE_QUIET_ONLY=1 also enables it.
     analyzeQuietOnly: false,
     analyzeQuietMinutes: 10,
+    // Bars study P1 (music/grid-policy.ts, the main-segment case): trust the
+    // bar line of a grid whose tempo passed by refining the head's on its main
+    // segment instead of whole-track coverage. Off: the decision before it.
+    // Flipping it takes effect on the readers at once; `npm run grid-apply`
+    // then writes (on) or takes back (off) those tracks' beats and bars.
+    barsOnMainSegment: false,
   },
   // Transition scheduling + stem-blend rendering (docs/stem-transitions-research.md).
   transitions: {

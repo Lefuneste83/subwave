@@ -127,7 +127,9 @@ import {
 } from './schemas/settings.js';
 import { jinglePlacement, jingleRotateOwner, setJingleRotateOwner } from './broadcast/jingle-rotate.js';
 import { scheduleArmChanged } from './music/tag-schedule-policy.js';
-import { minTrackSeconds, peek, setCache } from './settings/store.js';
+import { minTrackSeconds, onCacheChange, peek, setCache } from './settings/store.js';
+import { gridPolicyOptionsOf } from './music/grid-policy.js';
+import { setGridPolicyOptions } from './music/grid-policy-options.js';
 import {
   SKILL_RENAMES,
   normalizeArchiveRetentionDays,
@@ -371,6 +373,10 @@ const storedRuntime = (v: unknown): 'agentic' | 'direct' | undefined =>
 // Shortlist by load(). Remembered so the operator is TOLD — in the booth at boot
 // and in DJ Doc — until a save writes the route down and the note retires.
 let candidatePoolMigrated = false;
+// The grid policy's switches (music/grid-policy-options.ts) follow every
+// load and update, so a flip reaches the grid readers with no restart.
+onCacheChange(() => setGridPolicyOptions(gridPolicyOptionsOf(peek())));
+
 export function migratedFromCandidatePool(): boolean {
   return candidatePoolMigrated;
 }
@@ -1294,6 +1300,9 @@ export async function load() {
       analyzeQuietMinutes: Number.isFinite(stored.audio?.analyzeQuietMinutes)
         ? Math.max(1, Math.min(120, Math.floor(stored.audio.analyzeQuietMinutes)))
         : DEFAULTS.audio.analyzeQuietMinutes,
+      // Only a stored true turns it on: absent or malformed is off, the grid
+      // decision before the switch existed (music/grid-policy.ts).
+      barsOnMainSegment: stored.audio?.barsOnMainSegment === true,
     },
     transitions: {
       pairDrain: typeof stored.transitions?.pairDrain === 'boolean' ? stored.transitions.pairDrain : DEFAULTS.transitions.pairDrain,
@@ -2571,6 +2580,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       'analyzeQuietOnly',
       'analyzeQuietMinutes',
       'stemOrphanPurgeEnabled',
+      'barsOnMainSegment',
     ] as const) {
       if (au[k] !== undefined) (next.audio as Record<string, unknown>)[k] = au[k];
     }

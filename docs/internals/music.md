@@ -1010,6 +1010,32 @@ Rows measured before the share existed hold null and decide exactly as before.
 GRID_VERSION is not bumped (a bump would re-plan every grid), so the affected
 band is re-measured explicitly: `npm run analyze -- --facets grid --where all
 --ids-file <ids>`.
+**Bars on the main segment** (bars study P1, `audio.barsOnMainSegment`, off by
+default; off, every decision is the one above, pinned against a verbatim copy
+of it by `scripts/grid-bars-main-segment.test.ts`). Coverage is hits over every
+detected beat, so extra sub-beat detections and the lost beats of a breakdown
+pull it under 0.8 on grids whose main body is as clean as a trusted one's. With
+the switch on, a grid whose tempo passed by the refinement may take its bars on
+the main segment: coverage ≥ 0.6, main segment on ≥ 0.8 of the track, residual
+≤ 8 ms, main tempo on ≥ 0.9, 4 beats a bar (`GRID_WRITE_GATE.mainSegment`;
+2-beat grids leave the 1-vs-3 question open and are never rescued), then the
+same downbeat gate. On the study's extract it rescues 638 grids without a
+structure (the study's 636, plus 2 whose half-bar line a clear drop placed). The
+switch reaches the decision through `music/grid-policy-options.ts`, which
+`settings.ts` updates on every load and save, so `POST /settings
+{"audio":{"barsOnMainSegment":true}}` takes effect without a restart; a CLI
+reads it from `state/settings.json` (`grid-apply`, `grid-report` and `analyze`
+load the settings first). Applying it: flip it on, `npm run grid-apply` (it
+writes the grid's beats and bars for the rescued rows and re-derives their
+facet rows, so the structure facet stops reading `no-bars`), then
+`npm run analyze -- --facets structure`. **Rolling it back**: flip it off. At
+once, every reader that would use a structure measured meanwhile refuses it
+(`grid-policy.ts` `barsRevoked`: the queue's phrase window, the phrase-ready
+ranking, the Transitions count and the History reason, which reads
+`bars-unsure-*`); `npm run grid-apply` then puts the head's beats and bars back
+on those tracks (their tempo stays the grid's: the refinement passed it) and
+settles their structure facet as `no-bars` again. The measured structure rows
+are kept, unread, and read again at once if the switch comes back on.
 The same decision covers the ENDING (`outro_json`'s `bpm`, `beats`, `bars`, every
 other outro field untouched): the tempo of the grid segment covering the tail
 window (an outro that slows keeps its own), and the grid's beats and downbeat
