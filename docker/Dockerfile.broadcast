@@ -5,7 +5,9 @@
 # shared passwords, renders icecast.xml, launches both, and exits if either
 # dies so the restart policy bounces them together.
 #
-# v2.4.6 minimum. 2.4.4's per-pull clock scan let the per-transition DJ effect
+# v2.4.7 pinned, v2.4.6 minimum. 2.4.7 is 2.4.6 plus security and fade
+# fixes (docker/liquidsoap/README.md); the mixer renders bit-identical on both.
+# 2.4.4's per-pull clock scan let the per-transition DJ effect
 # chains (~30 operators) peg a core and stall the stream clock at every
 # crossfade ("Latency is too high" → dead-air source resets); 2.4.5 made clock
 # propagation push-based/O(1). 2.4.5 in turn grows unifier reference chains
@@ -15,7 +17,7 @@
 # beat error on every stem-blend clip seam whose outgoing track ends mid-frame.
 # Stock upstream release, pinned by manifest digest. Keep this stage identical
 # in both Dockerfiles (CI compares the two executables); see docker/liquidsoap/.
-FROM savonet/liquidsoap:v2.4.6@sha256:1d4ecfc1b53851c5f018d1ada430302a0678f789a6e96f6de5264255f679689c AS liquidsoap
+FROM savonet/liquidsoap:v2.4.7@sha256:df13c9fd44a38b0dc5f7bf6f9123906384bd7618041647ca3fa999d8e1b94797 AS liquidsoap
 
 FROM liquidsoap AS runtime
 

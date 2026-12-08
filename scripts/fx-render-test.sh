@@ -71,7 +71,7 @@
 
 set -euo pipefail
 
-IMAGE="${LIQ_IMAGE:-savonet/liquidsoap:v2.4.6}"
+IMAGE="${LIQ_IMAGE:-savonet/liquidsoap:v2.4.7}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WORK="$HERE/.fx-render"
 mkdir -p "$WORK"

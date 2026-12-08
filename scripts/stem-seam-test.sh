@@ -19,7 +19,7 @@
 # mixer and correctly fails on a checkout missing the required fix.
 #
 # Needs controller/node_modules (npm ci), Python with numpy + soundfile
-# (or ANALYZER_IMAGE), and savonet/liquidsoap:v2.4.6 (or LIQ_BIN).
+# (or ANALYZER_IMAGE), and savonet/liquidsoap:v2.4.7 (or LIQ_BIN).
 # Output: scripts/.fx-render/stemseam/ or STEM_SEAM_WORK.
 # Frame-boundary buffering: `cross` can buffer a frame (20ms) less than a
 # seam's stamp. radio.liq's clip seam alignment absorbs that, so the beat grid
@@ -28,7 +28,7 @@
 # check tolerates the frame and the alignment slack separately.
 set -euo pipefail
 
-IMAGE="${LIQ_IMAGE:-savonet/liquidsoap:v2.4.6}"
+IMAGE="${LIQ_IMAGE:-savonet/liquidsoap:v2.4.7}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 WORK="${STEM_SEAM_WORK:-$HERE/.fx-render/stemseam}"
@@ -166,7 +166,7 @@ done
 if [ "$verdict" = 0 ]; then
   echo "STEMSEAM PASS: controller cues held ${SEAM_TOLERANCE_MS:-5}ms and clip -> Y placement ${SEAM_PLACEMENT_SAMPLES:-2} samples at station crossfades [$stations], predecessor trims [$trims], Y [$yformats] ($IMAGE)"
 else
-  echo "STEMSEAM FAIL: controller cues missed ${SEAM_TOLERANCE_MS:-5}ms or clip -> Y placement ${SEAM_PLACEMENT_SAMPLES:-2} samples ($IMAGE; the clip seam's blank() delay is sample-accurate on Liquidsoap 2.4.6 only)"
+  echo "STEMSEAM FAIL: controller cues missed ${SEAM_TOLERANCE_MS:-5}ms or clip -> Y placement ${SEAM_PLACEMENT_SAMPLES:-2} samples ($IMAGE; the clip seam's blank() delay is sample-accurate on Liquidsoap 2.4.6 and 2.4.7 only)"
 fi
 echo "Renders and logs: $WORK"
 exit "$verdict"
