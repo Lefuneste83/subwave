@@ -124,7 +124,7 @@ export function historySeamLine(p: SeamRecord): { text: string; title: string } 
   // Every other seam names itself: "Crossfade", "Dissolve", "Washout + Sweep",
   // "Hot Mix · Beat · 123 BPM · 4A".
   const seamText = !seam ? null
-    : after ? `after a ${after}`
+    : after ? `After a ${after}`
     : seam === 'Normal' ? 'Crossfade'
     : hotMixTierOf(seam) ? hotMixSeamText(seam, p)
     : seam;
