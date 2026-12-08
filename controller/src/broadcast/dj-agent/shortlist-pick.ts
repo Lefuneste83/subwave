@@ -177,8 +177,8 @@ export function shortlistCandidateForPick(candidate: PickerCandidate): Record<st
   const {
     id, title, artist, album, year, genre, moods, energy, instrumental,
     bpm, key, pace, sections, similarity, unaired, duration_sec, intro_ms, play_count, last_played_days_ago,
-    artist_play_count, artist_last_played_days_ago,
-  } = candidate;
+    artist_play_count, artist_last_played_days_ago, phrase_ready,
+  } = candidate as PickerCandidate & { phrase_ready?: unknown };
   // Zero is a measured immediate start; absent/invalid measurements are unknown.
   const introMs = typeof intro_ms === 'number' && Number.isFinite(intro_ms) && intro_ms >= 0 ? intro_ms : undefined;
   return Object.fromEntries(Object.entries({
@@ -187,6 +187,9 @@ export function shortlistCandidateForPick(candidate: PickerCandidate): Record<st
     intro_ms: introMs,
     artist_play_count, artist_last_played_days_ago,
     source: candidate.shortlistSources?.[0],
+    // A Hot Mix show's phrase-ready flag (music/phrase-ready-policy.ts): only
+    // ever true, absent everywhere else.
+    phrase_ready: phrase_ready === true ? true : undefined,
   }).filter(([, value]) => value !== undefined && value !== null));
 }
 

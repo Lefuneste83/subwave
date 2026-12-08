@@ -289,6 +289,51 @@ export function getStructure(id: string, d: Database.Database = requireDb()): Tr
   return r ? toStructure(r) : null;
 }
 
+// What the Hot Mix phrase-ready ranking (music/phrase-ready.ts) reads of a
+// candidate list, in two narrow passes so a pick never parses bars it does not
+// need: first each row's state beside its grid's (no bars), then the bars of
+// only the rows that could be phrase-ready and are not already judged. Keyed
+// probes on the two primary keys, a bounded IN list at a time.
+export interface PhraseReadyRow {
+  status: StructureStatus;
+  measuredAt: string;
+  gridAt: string | null;
+  gridStatus: string | null;
+  gridMeasuredAt: string | null;
+}
+
+const IN_CHUNK = 500;
+
+function chunked<T>(ids: readonly string[], read: (chunk: readonly string[]) => T[]): T[] {
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += IN_CHUNK) out.push(...read(ids.slice(i, i + IN_CHUNK)));
+  return out;
+}
+
+export function phraseReadyRows(ids: readonly string[], d: Database.Database = requireDb()): Map<string, PhraseReadyRow> {
+  const rows = chunked(ids, (chunk) => d.prepare(
+    `SELECT s.track_id AS id, s.status AS status, s.measured_at AS measured_at, s.grid_at AS grid_at,
+       g.status AS grid_status, g.measured_at AS grid_measured_at
+     FROM track_structure s LEFT JOIN track_grid g ON g.track_id = s.track_id
+     WHERE s.track_id IN (${chunk.map(() => '?').join(',')})`,
+  ).all(...chunk) as Array<{
+    id: string; status: StructureStatus; measured_at: string; grid_at: string | null;
+    grid_status: string | null; grid_measured_at: string | null;
+  }>);
+  const out = new Map<string, PhraseReadyRow>();
+  for (const r of rows) {
+    out.set(r.id, { status: r.status, measuredAt: r.measured_at, gridAt: r.grid_at, gridStatus: r.grid_status, gridMeasuredAt: r.grid_measured_at });
+  }
+  return out;
+}
+
+export function structureBarsFor(ids: readonly string[], d: Database.Database = requireDb()): Map<string, StructureBars | null> {
+  const rows = chunked(ids, (chunk) => d.prepare(
+    `SELECT track_id, bars_json FROM track_structure WHERE track_id IN (${chunk.map(() => '?').join(',')})`,
+  ).all(...chunk) as Array<{ track_id: string; bars_json: string | null }>);
+  return new Map(rows.map((r) => [r.track_id, parseStoredBars(r.bars_json)]));
+}
+
 // Ids with a measured structure, for the report.
 export function measuredStructureIds(): string[] {
   return (requireDb().prepare(`SELECT track_id FROM track_structure WHERE status = 'ok' ORDER BY track_id`).all() as Array<{ track_id: string }>)

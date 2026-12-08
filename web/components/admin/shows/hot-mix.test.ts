@@ -78,3 +78,18 @@ test('a new curve point lands halfway past the last one, at its tempo', () => {
   assert.deepEqual(nextCurvePoint([{ at: 50, bpm: 128 }, { at: 0, bpm: 118 }]), { at: 75, bpm: 128 });
   assert.deepEqual(nextCurvePoint([{ at: 100, bpm: 122 }]), { at: 100, bpm: 122 });
 });
+
+test('the phrase-ready preference is sent and stored only when on, so a show without it keeps its bytes', () => {
+  const on = fromDisk({ enabled: true, phraseMix: true, preferPhraseReady: true });
+  assert.equal(on.hotMix.preferPhraseReady, true);
+  const payload = showPayload(on);
+  assert.equal(payload.hotMix.preferPhraseReady, true);
+  assert.equal(schema.parse(payload).hotMix.preferPhraseReady, true);
+  // The switch turned back off writes false into the form; the wire and the
+  // stored show carry no key at all.
+  (on.hotMix as { preferPhraseReady?: unknown }).preferPhraseReady = false;
+  assert.equal('preferPhraseReady' in showPayload(on).hotMix, false);
+  assert.equal('preferPhraseReady' in schema.parse({ ...showPayload(on), hotMix: { ...showPayload(on).hotMix, preferPhraseReady: false } }).hotMix, false);
+  // Malformed reads as off, as the controller's load does.
+  assert.equal('preferPhraseReady' in fromDisk({ enabled: true, phraseMix: true, preferPhraseReady: 'yes' }).hotMix, false);
+});
