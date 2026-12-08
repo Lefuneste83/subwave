@@ -105,7 +105,7 @@
 // bars back.
 
 import type { GridSegment, TrackGrid } from './library-db/grid.js';
-import type { KickGroup } from './bar-phase-policy.js';
+import { trustedShift, type KickGroup } from './bar-phase-policy.js';
 
 export const STEADY_TEMPO_BAND = 0.04;
 export const GRID_WRITE_GATE = {
@@ -308,7 +308,10 @@ function kickDecisionOf(g: GridShape, lineable: boolean, todayBars: boolean): Ki
     return { group, verdict, shift: null, provisional: false, held: verdict === 'two-beats-off' };
   }
   const s = g.kickShift;
-  const shift = verdict === 'accepted' && s != null && Number.isInteger(s) && s >= 0 && s <= 3 ? s : null;
+  // A one-beat move stored before bar-phase-policy stopped trusting them reads
+  // as no move: provisional, so its structure is refused until grid-apply
+  // stores it as held.
+  const shift = verdict === 'accepted' && s != null && Number.isInteger(s) && trustedShift(s) ? s : null;
   return { group, verdict, shift, provisional: shift == null && verdict !== 'unconfirmed', held: false };
 }
 

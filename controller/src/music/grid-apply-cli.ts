@@ -68,7 +68,7 @@ import * as db from './library-db.js';
 import * as embeddings from './embeddings.js';
 import * as settings from '../settings.js';
 import { gridDecision, headRatio, headTempoOf, kickLineKey, type GridDecision, type KickVerdict } from './grid-policy.js';
-import { formatScores, resolveBarPhase } from './bar-phase-policy.js';
+import { formatScores, resolveBarPhase, trustedShift } from './bar-phase-policy.js';
 import { gridPolicyOptions } from './grid-policy-options.js';
 import { soundWords } from './sound-line.js';
 import type { TrackGrid } from './library-db/grid.js';
@@ -179,6 +179,14 @@ export function kickOutcomeOf(id: string, g: TrackGrid, head: number | null): Ki
     };
   }
   if (k.verdict === 'unconfirmed') return keep('unconfirmed', 'the moved line was not confirmed');
+  // A move the policy no longer trusts (a one-beat move stored before
+  // bar-phase-policy held them): held on this measurement, like any other.
+  if (k.verdict === 'accepted' && k.shift == null && g.kickShift != null && !trustedShift(g.kickShift)) {
+    return {
+      label: 'held', group: k.group, entries: '', why: `a one-beat move (+${g.kickShift}) is not trusted`,
+      stored: { shift: null, verdict: 'held', at },
+    };
+  }
   if (ok && st!.gridAt === kickLineKey(at, 0)) {
     const v = resolveBarPhase(st!.bars, k.group);
     return {
