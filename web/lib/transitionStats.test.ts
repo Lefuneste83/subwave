@@ -83,13 +83,13 @@ test('historySeamLine reads an interposed clip as what came before the song', ()
   assert.deepEqual(
     historySeamLine({ transition: 'After jingle', transitionAsk: 'sweep', transitionDrops: [{ effect: 'sweep', reason: 'jingle-seam' }] }),
     {
-      text: 'after a jingle · Sweep dropped: Jingle in between',
+      text: 'After a jingle · Sweep dropped: Jingle in between',
       title: 'Came in after a jingle\nDJ asked for: Sweep\nSweep dropped: Jingle in between',
     },
   );
   assert.deepEqual(
     historySeamLine({ transition: 'After bed', transitionAsk: null, transitionDrops: null }),
-    { text: 'after a bed', title: 'Came in after a bed' },
+    { text: 'After a bed', title: 'Came in after a bed' },
   );
 });
 
