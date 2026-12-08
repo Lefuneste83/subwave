@@ -105,7 +105,12 @@ test('phase k regroups the beats from beat k of each run', () => {
 test('four phases: the kicks find the right line, a beat late told apart', () => {
   for (const s of [0, 1, 2, 3]) {
     const v = K.resolveBarPhase(barsOf(masksOf([s, s])), 'phase');
-    assert.equal(v.shift, s, `line ${s}: ${K.formatScores(v.scores)}`);
+    // A one-beat winner holds the bars (TRUSTED_SHIFTS): found, never moved.
+    if (s % 2) {
+      assert.equal(v.shift, null, `line ${s}: ${K.formatScores(v.scores)}`);
+      assert.match(v.why, new RegExp(`one beat ${s === 1 ? 'later' : 'earlier'}: a one-beat move is not trusted`));
+      assert.equal(K.winningPhase(v.scores), s, 'the scores still find it');
+    } else assert.equal(v.shift, s, `line ${s}: ${K.formatScores(v.scores)}`);
     assert.equal(v.source, 'beats');
     const win = v.scores.find((x) => x.phase === s)!;
     assert.deepEqual([win.clean, win.straddle, win.oneBeat], [2, 0, 0]);
@@ -488,11 +493,11 @@ test('a moved line its own kicks do not confirm is held for good on that measure
   await settings.update({ audio: { barsFromKicks: true } });
   apply();
   const at = grid('unsure').measuredAt;
-  db.writeStructureResult('unsure', { structure: structureOf([1, 1]) }, `${at}#k0`);
+  db.writeStructureResult('unsure', { structure: structureOf([2, 2]) }, `${at}#k0`);
   apply();
-  assert.deepEqual([grid('unsure').kickVerdict, grid('unsure').kickShift], ['accepted', 1]);
+  assert.deepEqual([grid('unsure').kickVerdict, grid('unsure').kickShift], ['accepted', 2]);
   // Re-measured on the moved line, the kicks now say two beats on again.
-  db.writeStructureResult('unsure', { structure: structureOf([2, 2]) }, `${at}#k1`);
+  db.writeStructureResult('unsure', { structure: structureOf([2, 2]) }, `${at}#k2`);
   const r = apply();
   assert.match(r.summary, /unconfirmed 1/);
   assert.deepEqual([grid('unsure').kickVerdict, grid('unsure').kickShift], ['unconfirmed', null]);
@@ -553,4 +558,28 @@ test('the verdict columns round-trip and follow an id rotation', () => {
   assert.equal(db.parseStructureBars({ ...structureOf([0]).bars, beatKicks: [1] }), null);
   assert.deepEqual(db.parseStructureBars(structureOf([0]).bars)?.beatKicks, masksOf([0]));
   assert.equal(db.parseStructureBars(structureOf([0], false).bars)?.beatKicks, undefined);
+});
+
+test('a one-beat move is held, and one stored before the rule is refused at once', async () => {
+  seed('onebeat');
+  writeFileSync(idsFile, 'onebeat\n');
+  await settings.update({ audio: { barsFromKicks: true } });
+  apply();
+  const at = grid('onebeat').measuredAt;
+  // The kicks put the line one beat later: held, never moved.
+  db.writeStructureResult('onebeat', { structure: structureOf([1, 1]) }, `${at}#k0`);
+  const r = apply();
+  assert.match(r.summary, /held 1/);
+  assert.deepEqual([grid('onebeat').kickVerdict, grid('onebeat').kickShift], ['held', null]);
+  assert.equal(tierOf('onebeat'), 2, 'its structure is not read');
+  // A +3 move stored before the rule: its moved structure is not read, and
+  // grid-apply stores it as held.
+  db.setGridKick(db.requireDb(), 'onebeat', { shift: 3, verdict: 'accepted', at });
+  db.writeStructureResult('onebeat', { structure: structureOf([0, 0]) }, `${at}#k3`);
+  assert.equal(tierOf('onebeat'), 2, 'refused before grid-apply runs');
+  apply();
+  assert.deepEqual([grid('onebeat').kickVerdict, grid('onebeat').kickShift], ['held', null]);
+  assert.deepEqual(JSON.parse(cols('onebeat').bars_json), HEAD_BARS, 'the head\'s bars');
+  await settings.update({ audio: { barsFromKicks: false } });
+  writeFileSync(idsFile, 'phase\ntwo\nplain\n');
 });

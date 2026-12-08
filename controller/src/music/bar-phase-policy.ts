@@ -44,6 +44,15 @@
 //     counts four-beat bars from an arbitrary one of its downbeats): the line
 //     as stored and two beats on, asked only to HOLD the bars when two beats
 //     on wins; it never moves a line.
+//
+// A one-beat move is never trusted (TRUSTED_SHIFTS). The kicks may still pick
+// a line one beat from the stored one, but that verdict holds the bars rather
+// than moving them: in the operator's blind test the two-beat moves were heard
+// right 10/10 and the one-beat moves only 8/10, with a third the audio check
+// caught one beat off (8 Dec 2026), and a phrase mix one beat off is worse than
+// the plain beat mix a held track gets. `trustedShift` is the one place this is
+// decided: grid-policy reads it too, so a one-beat move stored before the rule
+// is refused at once, before grid-apply rewrites its verdict.
 
 import type { StructureBars, StructureRun } from './library-db/structure.js';
 
@@ -54,6 +63,11 @@ export const BAR_PHASE_RULE = {
   minClean: 2,
   margin: 2,
 } as const;
+
+// The moves a kick verdict may make: confirm the line, or move it two beats.
+export const TRUSTED_SHIFTS: readonly number[] = [0, 2];
+export const trustedShift = (shift: number | null | undefined): boolean =>
+  shift != null && TRUSTED_SHIFTS.includes(shift);
 
 export type KickGroup = 'halfbar' | 'phase' | 'two-beat';
 
@@ -193,12 +207,16 @@ export function resolveBarPhase(
   if (!bars || !bars.kicks.length) return { shift: null, scores: [], source: null, why: 'no structure' };
   const scored = scorePhases(bars, group);
   if (!scored) return { shift: null, scores: [], source: null, why: 'no per-beat kicks (structure measured before the worker sent them)' };
-  const shift = winningPhase(scored.scores);
+  const won = winningPhase(scored.scores);
   const total = scored.scores.reduce((n, s) => n + s.clean + s.straddle + s.oneBeat, 0);
-  const why = shift != null
-    ? (shift === 0 ? 'the kicks confirm the line' : `the kicks put the line ${shift} beat${shift === 1 ? '' : 's'} later`)
+  if (won != null && !trustedShift(won)) {
+    return { shift: null, scores: scored.scores, source: scored.source,
+      why: `the kicks put the line one beat ${won === 1 ? 'later' : 'earlier'}: a one-beat move is not trusted` };
+  }
+  const why = won != null
+    ? (won === 0 ? 'the kicks confirm the line' : `the kicks put the line ${won} beats later`)
     : total === 0 ? 'no kick entry' : 'the kick entries do not agree on one line';
-  return { shift, scores: scored.scores, source: scored.source, why };
+  return { shift: won, scores: scored.scores, source: scored.source, why };
 }
 
 // The scores as one short report cell: `+0 c3 s0 o1 | +2 c0 s3 o1`.
