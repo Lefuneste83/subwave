@@ -24,6 +24,7 @@ import { parseSegments, phaseSourceOrNull, type GridApplied, type GridStatus } f
 import { parseStoredBars, type StructureBars, type StructureStatus } from './library-db/structure.js';
 import * as settings from '../settings.js';
 import { hotMixOf } from './hot-mix-policy.js';
+import { gridPolicyKey, gridPolicyOptions } from './grid-policy-options.js';
 import { ReadinessTally, emptyShowTiers, readinessOf, type ReadinessFacts, type ShowTally } from './transition-readiness-policy.js';
 import type { TransitionReadiness } from '../schemas/transition-readiness.js';
 
@@ -45,6 +46,9 @@ interface Row {
   g_half: number | null;
   g_drop: number | null;
   g_phase: string | null;
+  g_main?: number | null;
+  g_resid?: number | null;
+  g_head?: number | null;
   g_decoded: number | null;
   g_at: string | null;
   s_status: StructureStatus | null;
@@ -61,6 +65,7 @@ export const TRANSITION_ROWS_SQL = `SELECT t.id AS id, t.bpm AS bpm, (t.stems_at
     g.status AS g_status, g.applied AS g_applied, g.bpm AS g_bpm, g.beats_per_bar AS g_bpb,
     g.segments_json AS g_segments, g.coverage AS g_coverage, g.downbeat_agreement AS g_agree,
     g.downbeat_halfbar AS g_half, g.downbeat_drop_db AS g_drop, g.downbeat_phase AS g_phase,
+    g.main_share AS g_main, g.residual_ms AS g_resid, g.head_bpm AS g_head,
     g.decoded_ms AS g_decoded, g.measured_at AS g_at,
     s.status AS s_status, s.reason AS s_reason, s.grid_at AS s_grid_at,
     CASE WHEN s.status = 'ok' THEN s.bars_json END AS s_bars
@@ -83,6 +88,9 @@ export function factsOf(r: Row): ReadinessFacts {
     downbeatHalfbar: r.g_half,
     downbeatDropDb: r.g_drop,
     downbeatPhase: phaseSourceOrNull(r.g_phase),
+    mainShare: r.g_main ?? null,
+    residualMs: r.g_resid ?? null,
+    headBpm: r.g_head ?? null,
     decodedMs: r.g_decoded,
     measuredAt: r.g_at ?? '',
   };
@@ -126,12 +134,13 @@ export async function countTransitionReadiness(now = Date.now()): Promise<Transi
   const shows = hotMixShows();
   const showTallies: ShowTally[] = shows.map((s) => ({ ...s, tiers: emptyShowTiers(), outByStoredTempo: 0 }));
   const tally = new ReadinessTally(showTallies);
+  const opts = gridPolicyOptions();
   const stmt = db.requireDb().prepare(TRANSITION_ROWS_SQL);
   let after = '';
   for (;;) {
     const rows = stmt.all(after, CHUNK) as Row[];
     for (const r of rows) {
-      tally.add(readinessOf(factsOf(r)), { stems: r.stems === 1, storedBpm: r.bpm });
+      tally.add(readinessOf(factsOf(r), opts), { stems: r.stems === 1, storedBpm: r.bpm });
     }
     if (rows.length < CHUNK) break;
     after = rows[rows.length - 1].id;
@@ -166,6 +175,7 @@ function inputsKey(showsKey: string): string {
     one('SELECT COUNT(*), MAX(measured_at), TOTAL(applied), SUM(status = \'ok\') FROM track_grid'),
     one('SELECT COUNT(*), MAX(measured_at), SUM(status = \'ok\') FROM track_structure'),
     showsKey,
+    gridPolicyKey(),
   ].join('|');
 }
 

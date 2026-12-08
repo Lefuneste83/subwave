@@ -19,12 +19,13 @@ import { anyCleanShow, heldBackFromShow } from '../music/explicit-policy.js';
 import * as silenceTrim from '../music/silence-trim.js';
 import * as hotMixSeam from '../music/hot-mix-seam.js';
 import { hotMixReasonOf } from '../music/hot-mix-reason.js';
-import { gridDecision } from '../music/grid-policy.js';
+import { barsRevoked, gridDecision } from '../music/grid-policy.js';
+import { gridPolicyOptions } from '../music/grid-policy-options.js';
 import * as bassPots from '../music/bass-pot-policy.js';
 import * as safeOutPolicy from '../music/safe-out-policy.js';
 import * as percussionPhase from '../music/percussion-phase.js';
 import { hotMixOf } from '../music/hot-mix-policy.js';
-import { getGrid, getStructure } from '../music/library-db.js';
+import { getGrid, getStructure, gridHeadTempo } from '../music/library-db.js';
 import { phraseStructureOf, planPhraseWindow, type ExitAnchor, type PhraseWindow } from '../music/phrase-mix-policy.js';
 import type { StructurePoints } from '../music/structure-policy.js';
 import * as cueLanding from '../music/cue-landing.js';
@@ -482,6 +483,14 @@ const startNowKeeps = (i: QueueItem) => i.sent || !startNowDrops(i);
 // and on the grid the seam plans on: bars measured on an older grid would put
 // the window off its downbeats.
 type GridRow = NonNullable<ReturnType<typeof getGrid>>;
+
+// The head's tempo the grid decision compares a track's grid with
+// (grid-policy.ts headTempoOf), or null with no library.
+function headTempoFor(id: string | null | undefined): number | null {
+  if (!id) return null;
+  try { return gridHeadTempo(id); } catch { return null; }
+}
+
 function phraseWindowOf(
   bars: number,
   seam: hotMixSeam.SeamInput,
@@ -492,6 +501,9 @@ function phraseWindowOf(
     { points: StructurePoints; runs: Array<[number, number, number]>; rawFull: boolean[] } | string => {
     let st: ReturnType<typeof getStructure> = null;
     try { st = getStructure(id); } catch { /* no library db */ }
+    // Bars only the main-segment case trusted, with its switch now off: the
+    // structure measured on them is not read (grid-policy.ts barsRevoked).
+    if (barsRevoked(grid, headTempoFor(id), gridPolicyOptions())) return `no structure measured on the ${which} track`;
     const s = phraseStructureOf(st, grid.measuredAt);
     if (!s.ok) {
       return s.why === 'older-grid'
@@ -1444,9 +1456,10 @@ class Queue {
   // Why the Hot Mix seam into `successor` stopped short of the phrase mix, as
   // the code its seam record keeps (music/hot-mix-reason.ts decides). The last
   // reason wins: a phrase miss, then a beat mix the planner refused.
-  noteHotMixWhy(successor: QueueItem, why: string, aGrid: ReturnType<typeof getGrid>, bGrid: ReturnType<typeof getGrid>) {
+  noteHotMixWhy(successor: QueueItem, why: string, aGrid: ReturnType<typeof getGrid>, bGrid: ReturnType<typeof getGrid>, aId?: string | null) {
     const grid = (side: 'in' | 'out') => (side === 'in' ? bGrid : aGrid);
-    successor.hotMixWhy = hotMixReasonOf(why, side => gridDecision(grid(side)).bars);
+    const id = (side: 'in' | 'out') => (side === 'in' ? successor.track.id : aId);
+    successor.hotMixWhy = hotMixReasonOf(why, side => gridDecision(grid(side), headTempoFor(id(side)), gridPolicyOptions()).bars);
   }
 
   // A Hot Mix seam out of this track (the beat mix or the safe transition)
@@ -2294,7 +2307,7 @@ class Queue {
     const aCues = positiveCues([mixIn?.inCueSec ?? this.liveSafeIn(item)?.inCueSec, ctx.trim.cueInSec]);
     const ends = positiveCues(ctx.endSecs);
     if (!ends.length) {
-      this.noteHotMixWhy(successor, 'the outgoing track has no known length', aGrid, bGrid);
+      this.noteHotMixWhy(successor, 'the outgoing track has no known length', aGrid, bGrid, item.track.id);
       return plain('the outgoing track has no known length');
     }
     // Anything that cannot be beat-matched takes the safe transition instead
@@ -2350,7 +2363,7 @@ class Queue {
       }
       if (!phrase) {
         this.log('mix', `Hot Mix: phrase mix not used for ${pairTitle} (${why}): beat mix as before`);
-        this.noteHotMixWhy(successor, why, aGrid, bGrid);
+        this.noteHotMixWhy(successor, why, aGrid, bGrid, item.track.id);
       }
     }
     verdict ??= hotMixSeam.planHotMixSeam(seamInput);
@@ -2479,7 +2492,7 @@ class Queue {
     aGrid: ReturnType<typeof getGrid>; bGrid: ReturnType<typeof getGrid>;
     endSec: number; aCueInSec: number;
   }): Promise<void> {
-    this.noteHotMixWhy(successor, s.why, s.aGrid, s.bGrid);
+    this.noteHotMixWhy(successor, s.why, s.aGrid, s.bGrid, item.track.id);
     const plain = (why: string) => this.log('mix', `Hot Mix: plain crossfade ${s.pairTitle} (${why})`);
     if (!(await this._hotMixSafeBuilt())) return plain(`${s.why}; the mixer has no safe transition: rebuild the broadcast image`);
     const usable = (g: ReturnType<typeof getGrid>) => (g?.status === 'ok' ? g : null);

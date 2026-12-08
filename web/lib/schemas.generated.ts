@@ -4688,6 +4688,8 @@ export const audioPatchSchema = settingsBlockOf({
     { min: 1, max: 120 },
     'audio.analyzeQuietMinutes must be between 1 and 120',
   ),
+  // Bars on the main segment (controller music/grid-policy.ts): off by default.
+  barsOnMainSegment: settingsBoolLike(),
 });
 
 // Track-selection windows that are neither LLM config nor stream config, and

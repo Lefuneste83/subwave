@@ -8,7 +8,7 @@
 // Fails toward the old order: with no library database every candidate reads
 // as tier 2, and a list of one tier keeps the order it came in.
 
-import { phraseReadyRows, structureBarsFor } from './library-db.js';
+import { barsRevokedFor, phraseReadyRows, structureBarsFor } from './library-db.js';
 import { resolveSilenceTrim } from './silence-trim.js';
 import { phraseReadyVerdict, preferPhraseReady, type PhraseReadyTier } from './phrase-ready-policy.js';
 
@@ -55,10 +55,20 @@ export function phraseReadyTiers(tracks: readonly unknown[], bars: number): Map<
   if (!byId.size) return out;
   try {
     const rows = phraseReadyRows([...byId.keys()]);
+    const fits = (row: ReturnType<typeof rows.get>) =>
+      row?.status === 'ok' && row.gridStatus === 'ok' && !!row.gridMeasuredAt && row.gridAt === row.gridMeasuredAt;
+    // A structure on bars only the main-segment case trusted, with its switch
+    // now off, is not read (grid-policy.ts barsRevoked): tier 2. Asked before
+    // the remembered verdicts, so a flip of the switch is never cached over.
+    const revoked = barsRevokedFor([...byId.keys()].filter((id) => fits(rows.get(id))));
     const pending: Array<{ id: string; key: string; cueInSec: number }> = [];
     for (const [id, t] of byId) {
       const row = rows.get(id);
-      const couldFit = row?.status === 'ok' && row.gridStatus === 'ok' && !!row.gridMeasuredAt && row.gridAt === row.gridMeasuredAt;
+      if (revoked.has(id)) {
+        out.set(id, 2);
+        continue;
+      }
+      const couldFit = fits(row);
       if (!row || !couldFit) {
         // No bars needed: the policy refuses on the state alone.
         out.set(id, row
