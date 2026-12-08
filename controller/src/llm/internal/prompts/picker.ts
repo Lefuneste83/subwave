@@ -11,6 +11,7 @@ import { TRANSITION_EFFECTS } from '../../../settings/vocab.js';
 import { djObject } from '../strategy/object.js';
 import { instruction } from './instructions.js';
 import { steerClause } from '../../../schemas/steer.js';
+import { phraseReadyClause } from '../../../music/phrase-ready-policy.js';
 
 export const PICKER_CRITERIA = instruction('pick-criteria', 'criteria');
 
@@ -77,8 +78,15 @@ function eraWindowText(e: ShowEra): string {
 // when `filtersStrict` is on (one toggle governs every set filter). Render it
 // as one prompt line shared by both pick paths (the pool picker here and the
 // conversational agent in broadcast/dj-agent.ts). Returns '' when the show
-// pins nothing, so callers can append it unconditionally.
+// pins nothing, so callers can append it unconditionally. A Hot Mix show with
+// its phrase-ready preference on adds the one clause that explains the
+// candidates' `phrase_ready` flag (music/phrase-ready-policy.ts); every other
+// show's line is byte for byte what it was.
 export function showMusicLean(show?: ShowMusic | null): string {
+  return `${showFilterLean(show)}${phraseReadyClause(show)}`;
+}
+
+function showFilterLean(show?: ShowMusic | null): string {
   if (!show) return '';
   const genres = show.genres ?? [];
   const moods = show.moods ?? [];

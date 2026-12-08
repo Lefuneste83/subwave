@@ -74,11 +74,15 @@ export type HotMixCurvePoint = { at: number; bpm: number };
 // radio). `phraseMix` places the seam on the tracks' measured kicks instead of
 // searching for it (music/phrase-mix-policy.ts): opt-in, off by default, because
 // without the mixer's bass move the placement alone lost the blind tests.
+// `preferPhraseReady` (meaningful only with `phraseMix`) ranks the picks a phrase
+// mix can place first (music/phrase-ready-policy.ts): the operator's rollback
+// switch, off by default. Stored only when on: absent is off, so a show saved
+// without it keeps its bytes.
 export const HOT_MIX_PHRASE_BARS = [8, 16, 24, 32] as const;
 export const HOT_MIX_PHRASE_BARS_DEFAULT = 8;
 export type HotMixConfig = {
   enabled: boolean; maxStepPct: number; curve: HotMixCurvePoint[]; closeRequests: boolean;
-  phraseBars: number; phraseMix: boolean;
+  phraseBars: number; phraseMix: boolean; preferPhraseReady?: true;
 };
 
 // What an era-suspect album IS, set (or confirmed) by the operator in Library →
@@ -307,6 +311,12 @@ const HOT_MIX_OFF: HotMixConfig = {
 
 const isPhraseBars = (v: number): boolean => (HOT_MIX_PHRASE_BARS as readonly number[]).includes(v);
 
+// `preferPhraseReady` only when on (HotMixConfig): an off switch leaves no key.
+function withoutPreferOff(hm: Omit<HotMixConfig, 'preferPhraseReady'> & { preferPhraseReady?: true | undefined }): HotMixConfig {
+  const { preferPhraseReady, ...rest } = hm;
+  return preferPhraseReady === true ? { ...rest, preferPhraseReady } : rest;
+}
+
 // Absent is off with the defaults, so a show saved before the field reads as it
 // always did.
 const hotMixField = z.preprocess(
@@ -332,7 +342,9 @@ const hotMixField = z.preprocess(
           .default(HOT_MIX_PHRASE_BARS_DEFAULT),
       ),
       phraseMix: showBool(),
+      preferPhraseReady: z.unknown().optional().transform((v): true | undefined => (v === true ? true : undefined)),
     })
+    .transform(withoutPreferOff)
     .default(() => ({ ...HOT_MIX_OFF, curve: [] })),
 );
 
@@ -675,6 +687,7 @@ export function repairHotMix(raw: unknown): HotMixConfig {
   if (!raw || typeof raw !== 'object') return { ...HOT_MIX_OFF, curve: [] };
   const rec = raw as {
     enabled?: unknown; maxStepPct?: unknown; curve?: unknown; closeRequests?: unknown; phraseBars?: unknown; phraseMix?: unknown;
+    preferPhraseReady?: unknown;
   };
   const step = Number(numberLike(rec.maxStepPct));
   const phraseBars = Number(numberLike(rec.phraseBars));
@@ -696,6 +709,7 @@ export function repairHotMix(raw: unknown): HotMixConfig {
     closeRequests: rec.closeRequests !== false,
     phraseBars: isPhraseBars(phraseBars) ? phraseBars : HOT_MIX_PHRASE_BARS_DEFAULT,
     phraseMix: rec.phraseMix === true,
+    ...(rec.preferPhraseReady === true ? { preferPhraseReady: true as const } : {}),
   };
 }
 

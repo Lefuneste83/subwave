@@ -157,6 +157,9 @@ export function showPayload(s: Show) {
       phraseBars: phraseBarsOf(s.hotMix?.phraseBars),
       // No control edits it yet: carried through so a save never drops it.
       phraseMix: s.hotMix?.phraseMix === true,
+      // Sent only when on, as the controller stores it: a show that never
+      // turned it on saves the bytes it always did.
+      ...(s.hotMix?.preferPhraseReady === true ? { preferPhraseReady: true as const } : {}),
     },
     closeRequests: s.closeRequests === true,
     programme: s.programme ?? false,

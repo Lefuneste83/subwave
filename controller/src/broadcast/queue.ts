@@ -1148,7 +1148,7 @@ class Queue {
   // a word from another writing system: the reason says which) and the track
   // will play without it. The gate lives here, so this is how a caller that records
   // its own copy of the line learns it was never said.
-  async push({ track, requestedBy = null, operator = false, block = null, steer = null, introByOperator = false, intent = null, introScript = null, introLabelChecked = false, introKind = 'dj-speak', introPersona = null, introHostSpeech = null, aiPicked = false, allowDuplicate = false, linkPrev = null, linkClockAt = null, selectionShowAt = null, onIntroDropped }: {
+  async push({ track, requestedBy = null, operator = false, block = null, steer = null, introByOperator = false, intent = null, introScript = null, introLabelChecked = false, introKind = 'dj-speak', introPersona = null, introHostSpeech = null, aiPicked = false, allowDuplicate = false, linkPrev = null, linkClockAt = null, selectionShowAt = null, phraseReadyTier = null, onIntroDropped }: {
     track: Track;
     requestedBy?: string | null;
     operator?: boolean;
@@ -1166,6 +1166,9 @@ class Queue {
     linkPrev?: { id?: string | null; title?: string | null; artist?: string | null } | null;
     linkClockAt?: Date | number | null;
     selectionShowAt?: Date | number | null;
+    // A Hot Mix pick's phrase-ready tier (music/phrase-ready-policy.ts), on a
+    // show with that preference on: telemetry only, stamped when given.
+    phraseReadyTier?: 0 | 1 | 2 | null;
     onIntroDropped?: (reason: SpeechDrop) => void;
   }) {
     // The blocklist is absolute — even explicit manual queueing is refused
@@ -1243,6 +1246,7 @@ class Queue {
       aiPicked,
       selectionShowAt: Number.isFinite(selectionAt) ? selectionAt : null,
       showKey: showKeyAt(typeof selectionAt === 'number' && Number.isFinite(selectionAt) ? selectionAt : Date.now()),
+      ...(phraseReadyTier != null ? { phraseReadyTier } : {}),
       block: block ?? undefined,
       steer: steer ?? undefined,
       introByOperator: (introByOperator && introScript) ? true : undefined,

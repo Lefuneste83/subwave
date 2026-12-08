@@ -20,6 +20,7 @@ import { artistRootKey, recencyWindowsForLibrary, type CandidateLike } from '../
 import { hardRecentFor, showNoRepeatGuard, strictShowLibraryPoolSliced } from '../music/show-recency.js';
 import { excludesExplicit } from '../music/explicit-policy.js';
 import { describeTempoWindow, hotMixOf, hotMixRankTarget, tempoWindowFor } from '../music/hot-mix-policy.js';
+import { phraseReadyBarsOf } from '../music/phrase-ready-policy.js';
 import { showRunPosition } from './show-boundary.js';
 import { isInOrderShow } from '../music/playlist-order.js';
 import { commitInOrderPick, resolveInOrderNext } from '../music/playlist-order-next.js';
@@ -478,6 +479,8 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
     excludeExplicit: excludesExplicit(activeShow),
     // Hot Mix. Like the clean show, not gated on `strict`.
     tempoWindow,
+    // Its phrase-ready preference, a ranking only (music/phrase-ready-policy.ts).
+    phraseReadyBars: phraseReadyBarsOf(activeShow),
     playlistLock,
     playlistTracks,
     // A strict playlist or a prepared episode already names its own source.

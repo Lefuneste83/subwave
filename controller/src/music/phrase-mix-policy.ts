@@ -209,12 +209,15 @@ function barsSpanMs(runs: Runs, bars: number): number {
   return runs.length ? ms + (left * runs[runs.length - 1][1]) / 1000 : 0;
 }
 
-type Entry = { ok: true; L: number; punch: number; punchMs: number; entryMs: number } | { ok: false; reason: string };
+export type Entry = { ok: true; L: number; punch: number; punchMs: number; entryMs: number } | { ok: false; reason: string };
 
 // The incoming side: L, the largest whole phrase up to `bars` the intro holds
 // after the silence trim, and the entry L bars before the first hard kick,
 // unless it skips a long stretch of the record (the header's guards).
-function incomingEntry(p: StructurePoints, runs: Runs, bars: number, cueInSec: number): Entry {
+// Exported for the Hot Mix pick ranking (music/phrase-ready-policy.ts), which
+// asks this same check of a candidate's intro, so a pick ranked as fitting is
+// one the planner will enter on a phrase.
+export function incomingEntry(p: StructurePoints, runs: Runs, bars: number, cueInSec: number): Entry {
   if (p.firstHardKick == null) return { ok: false, reason: 'no full section on the incoming track' };
   const punch = p.firstHardKick;
   const punchMs = barStartMs(runs, punch);

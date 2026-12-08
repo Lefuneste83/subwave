@@ -104,7 +104,9 @@ export interface Show {
   /** DJ Hot Mix: consecutive picks stay within `maxStepPct` of each other's
    *  tempo, steered along the optional curve; requests close unless
    *  `closeRequests` is off. `phraseBars` is each beat mix's overlap and
-   *  `phraseMix` places it on the tracks' measured kicks.
+   *  `phraseMix` places it on the tracks' measured kicks, and
+   *  `preferPhraseReady` (present only when on) ranks the picks it can place
+   *  first.
    *  Off = the show picks as it always did. */
   hotMix: HotMixConfig;
   /** The show airs as a produced episode: intro, feature segment, sign-off. */

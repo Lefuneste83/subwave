@@ -1,8 +1,8 @@
 'use client';
 
 // DJ Hot Mix for one show: the switch, the tempo step, the overlap length, the
-// phrase mix, the BPM curve over the show's running time, and the requests
-// toggle. What the switches do on air is the controller's
+// phrase mix and its phrase-ready preference, the BPM curve over the show's
+// running time, and the requests toggle. What the switches do on air is the controller's
 // music/hot-mix-policy.ts and music/phrase-mix-policy.ts; this only edits the
 // saved block.
 
@@ -51,6 +51,7 @@ export function HotMixFields({ control, index }: { control: Control<ShowsFormVal
   const uid = useId();
   const base = `shows.${index}.hotMix` as const;
   const enabled = useWatch({ control, name: `${base}.enabled` }) === true;
+  const phraseMix = useWatch({ control, name: `${base}.phraseMix` }) === true;
   const stepCtl = useController({ control, name: `${base}.maxStepPct` });
   const curveCtl = useController({ control, name: `${base}.curve` });
   const stepAria = fieldAria(`${uid}-step`, stepCtl.fieldState.error, { hasDescription: true });
@@ -132,6 +133,15 @@ export function HotMixFields({ control, index }: { control: Control<ShowsFormVal
             least eight bars before its first hard kick; a shorter intro takes a shorter overlap, eight bars at a time.
             Every other transition is mixed as above, and the booth log says why. It needs the current broadcast image.
           </ShowFieldHelp>
+          {phraseMix && (
+            <SwitchField
+              control={control}
+              name={`${base}.preferPhraseReady`}
+              label="Prefer phrase-ready tracks"
+              disabled={!enabled}
+              description="Offers the DJ tracks the phrase mix can place first (measured structure, an intro that fits); nothing is left out."
+            />
+          )}
         </div>
 
         <SwitchField

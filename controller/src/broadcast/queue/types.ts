@@ -267,6 +267,10 @@ export interface QueueItem {
   // Why that seam stopped short of the phrase mix (schemas/transitions.ts
   // HOT_MIX_REASONS, queue.noteHotMixWhy), for the seam record.
   hotMixWhy?: HotMixReason;
+  // The pick's phrase-ready tier (music/phrase-ready-policy.ts), stamped by
+  // enqueuePick on a Hot Mix show with that preference on: 0 phrase-ready, 1
+  // structure without a fitting intro, 2 no usable structure. Telemetry.
+  phraseReadyTier?: 0 | 1 | 2;
   // The exit's crossfade before a Hot Mix plan sized it (planHotMixSeam keeps
   // the first), so a re-plan (settleUnknownLanding) starts from the plain seam.
   crossSecBeforeSeam?: number | null;
