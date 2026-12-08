@@ -1036,6 +1036,68 @@ ranking, the Transitions count and the History reason, which reads
 on those tracks (their tempo stays the grid's: the refinement passed it) and
 settles their structure facet as `no-bars` again. The measured structure rows
 are kept, unread, and read again at once if the switch comes back on.
+**Bars from the kicks** (bars study P2 + P4, with the P6 safety check;
+`audio.barsFromKicks`, off by default; off, every decision is the one above,
+pinned against a verbatim copy of it by `scripts/grid-bars-from-kicks.test.ts`,
+stored verdicts or not). Two groups have a clean beat grid and an unknown beat
+1: agreement under 0.75 with no trusted half-bar (G2, the `phase` group), and
+a half-bar of 0.9 or more without the clear 15 dB drop (G3, `halfbar`); both
+need the tempo, the bar line's coverage (or the main-segment case) and 4 beats
+a bar. The music settles it: where the kick comes back after a break (at least
+4 bars of at most one kick, a transition bar, at least 4 bars of four), the
+transition bar holds four kicks on the right line, two on a line two beats off,
+three on a line one beat early (`music/bar-phase-policy.ts`, the yardstick
+that matched all 28 judged J22 lines). With the switch on:
+- **Provisional structure.** The structure facet runs on these grids too, on
+  the model's own line, and stores the row with `grid_at` =
+  `<measured_at>#k0` (`grid-policy.ts` `kickLineKey`). Every reader reads a
+  structure only when its `grid_at` is the line the grid policy trusts
+  (`structureLineOf`: the queue's phrase window, the phrase-ready ranking, the
+  Transitions count), and a provisional grid trusts none; its bars stay held, so
+  the History reason stays `bars-unsure-*` and Transitions counts it as bars
+  held. The worker adds `beatKicks` (per bar, a 4-bit mask of the beats with a
+  kick hit; `kicks` is its popcount, no STRUCTURE_VERSION bump), so every phase
+  is scored from one measurement by regrouping the beats.
+- **The resolver** (`resolveBarPhase`) scores each competing phase by its clean
+  entries, straddles and one-beat entries, entries only (exits are noisy). A
+  transition bar of four whose previous bar ends on a kick is the line one beat
+  LATE (on bar counts it reads clean), counted as one-beat. A phase wins with
+  ≥ 2 clean entries, at least 2:1 over every other competing phase's clean
+  entries and over its own straddles plus one-beat entries; otherwise held. G3
+  lets the stored line and two beats on compete, G2 all four. Without masks (a
+  structure measured before) only 0 vs 2 is answered, from the counts (the
+  calibrated yardstick); G2 is then held.
+- **grid-apply** is the one writer of the verdict (`track_grid.kick_shift`,
+  `kick_verdict`, `kick_at` = the measured_at it was reached on; a verdict on
+  another measurement is ignored): `accepted` with the shift in beats, or
+  `held`. An accepted grid's bars are trusted and `getGrid` hands every reader
+  the moved line (`library-db/grid.ts` `toGrid`, segments' downbeats + k
+  beats), so grid-apply writes the bars from the moved downbeat and the seam
+  plans on it. A shift of 0 makes the provisional row the trusted one at once;
+  any other makes the facet due again (`grid-changed`) and
+  `npm run analyze -- --facets structure` re-measures the moved line
+  (`<measured_at>#k<shift>`). The next grid-apply reads that row's own kicks: a
+  shift of 0 on it keeps the line (`moved and confirmed`), anything else is
+  `unconfirmed` (bars held, never measured provisionally again on this grid
+  measurement; a re-measured grid starts over).
+- **P6.** A grid trusted today with 2-beat bars has its structure counted in
+  four-beat bars from an arbitrary one of its downbeats. grid-apply runs the
+  same check on its stored structure (the stored line vs two beats on) and
+  stores `two-beats-off` (bars HELD, structure unread, never moved) or `kept`.
+The report gains `kick_group`, `kick_verdict`, `kick_shift`, `kick_entries`
+(`+k cC sS oO` per competing phase) and `kick_why`, and the summary a
+`bars from kicks:` line. **Applying it**: flip it on; `npm run grid-apply`
+(re-derives the facet rows: G2/G3 become due); `npm run analyze -- --facets
+structure` (the provisional pass); `npm run grid-apply` (verdicts, bars from
+the chosen lines); `npm run analyze -- --facets structure` (the moved lines);
+`npm run grid-apply` (the second pass). The worker change needs the analyzer
+image rebuilt; an old worker's structures carry no masks, so only G3 and P6
+are decided. **Rolling it back**: flip it off. At once the verdicts are
+ignored, `getGrid` hands out the model's line, and every structure measured
+under the switch is refused (its `grid_at` never equals a measured_at); P6-held
+grids are trusted again. `npm run grid-apply` then writes today's bars back and
+settles the G2/G3 structure facet as `no-bars`. The verdicts and rows are kept,
+unread, and read again at once if the switch comes back on.
 The same decision covers the ENDING (`outro_json`'s `bpm`, `beats`, `bars`, every
 other outro field untouched): the tempo of the grid segment covering the tail
 window (an outro that slows keeps its own), and the grid's beats and downbeat

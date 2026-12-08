@@ -1303,6 +1303,8 @@ export async function load() {
       // Only a stored true turns it on: absent or malformed is off, the grid
       // decision before the switch existed (music/grid-policy.ts).
       barsOnMainSegment: stored.audio?.barsOnMainSegment === true,
+      // Likewise (music/grid-policy.ts, the kick case).
+      barsFromKicks: stored.audio?.barsFromKicks === true,
     },
     transitions: {
       pairDrain: typeof stored.transitions?.pairDrain === 'boolean' ? stored.transitions.pairDrain : DEFAULTS.transitions.pairDrain,
@@ -2581,6 +2583,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       'analyzeQuietMinutes',
       'stemOrphanPurgeEnabled',
       'barsOnMainSegment',
+      'barsFromKicks',
     ] as const) {
       if (au[k] !== undefined) (next.audio as Record<string, unknown>)[k] = au[k];
     }

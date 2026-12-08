@@ -37,7 +37,7 @@
 import { mixTempoOf, withinCurveReach, type HotMix } from './hot-mix-policy.js';
 import { trustedSegments } from './hot-mix-seam.js';
 import { canEnterOnPhrase, canExitOnPhrase, canLeaveOnPhrase, phraseStructureOf, type StoredStructure } from './phrase-mix-policy.js';
-import { GRID_WRITE_GATE, barsRevoked, halfbarTrusted, headTempoOf, type GridPolicyOptions } from './grid-policy.js';
+import { GRID_WRITE_GATE, halfbarTrusted, headTempoOf, structureLineOf, type GridPolicyOptions } from './grid-policy.js';
 import { structureGridOf } from './library-db/structure.js';
 import type { GridApplied, GridPhaseSource, GridSegment, GridStatus } from './library-db/grid.js';
 import type { TransitionPartId, TransitionTierId } from '../schemas/transition-readiness.js';
@@ -61,6 +61,10 @@ export interface ReadinessGrid {
   mainShare?: number | null;
   residualMs?: number | null;
   headBpm?: number | null;
+  // The kick case's stored verdict (grid-policy.ts); absent, it never applies.
+  kickShift?: number | null;
+  kickVerdict?: string | null;
+  kickAt?: string | null;
   decodedMs: number | null;
   measuredAt: string;
 }
@@ -90,7 +94,9 @@ function gridOutPart(g: ReadinessGrid | null): TransitionPartId {
 
 // Why a beat-tier track's structure gives no phrase (header, last paragraph).
 function noPhrasePart(f: ReadinessFacts, g: ReadinessGrid, opts: GridPolicyOptions): Pick<Readiness, 'part' | 'reason'> {
-  if (!structureGridOf(g, headTempoOf(g, f.bpm), opts)) {
+  const sg = structureGridOf(g, headTempoOf(g, f.bpm), opts);
+  // A provisional structure grid (the kick case) is still bars held.
+  if (!sg || sg.provisional) {
     // The half-bar case held for want of a clear drop; a half-bar grid whose
     // drop is clear but still held is held for its coverage, like the rest.
     const half = g.downbeatHalfbar;
@@ -99,7 +105,7 @@ function noPhrasePart(f: ReadinessFacts, g: ReadinessGrid, opts: GridPolicyOptio
   }
   const st = f.structure;
   if (!st) return { part: 'structure-not-measured' };
-  if (st.gridAt !== g.measuredAt) return { part: 'structure-older-grid' };
+  if (st.gridAt !== sg.gridAt) return { part: 'structure-older-grid' };
   if (st.status === 'unmeasurable') return { part: 'structure-unmeasurable', reason: st.reason ?? null };
   return { part: 'structure-failed' };
 }
@@ -113,11 +119,12 @@ export function readinessOf(f: ReadinessFacts, opts: GridPolicyOptions = {}): Re
   if (!trustedSegments({ segments: g.segments, beatsPerBar: g.beatsPerBar, bpm: g.bpm }).length) {
     return { tier: 'safe', part: 'no-trusted-bars', mixBpm };
   }
-  // Bars only the main-segment case trusted, with its switch now off: their
-  // structure is not read, as the queue does not (grid-policy.ts barsRevoked).
-  const phrase = barsRevoked(g, headTempoOf(g, f.bpm), opts)
-    ? ({ ok: false } as const)
-    : phraseStructureOf(f.structure, g.measuredAt);
+  // The structure is read only on the line the grid policy trusts, as the
+  // queue reads it (grid-policy.ts structureLineOf: none on bars the
+  // main-segment case's switch revoked, on a provisional grid or one its
+  // kicks hold; a kick-chosen line's own).
+  const line = structureLineOf(g, headTempoOf(g, f.bpm), opts);
+  const phrase = line == null ? ({ ok: false } as const) : phraseStructureOf(f.structure, line);
   if (phrase.ok) {
     if (!canLeaveOnPhrase(phrase.points)) return { tier: 'beat', part: 'no-full-section', mixBpm };
     const exits = canExitOnPhrase(phrase.points, phrase.runs, phrase.rawFull);

@@ -109,12 +109,12 @@ test('off decides exactly as before the switch, on a fixture table', () => {
   for (const [g, head] of FIXTURES) {
     const today = todayDecision(g, head);
     for (const opts of [undefined, {}, { barsOnMainSegment: false }, { barsOnMainSegment: 'true' as unknown as boolean }]) {
-      const { mainSegment, ...rest } = P.gridDecision(g, head, opts);
+      const { mainSegment, kick: _kick, ...rest } = P.gridDecision(g, head, opts);
       assert.deepEqual(rest, today, `off: ${JSON.stringify([g?.coverage, head, opts])}`);
       assert.equal(mainSegment, false);
     }
     // On changes nothing but the rescued rows, and only their bars and message.
-    const on = P.gridDecision(g, head, ON);
+    const { kick: _onKick, ...on } = P.gridDecision(g, head, ON);
     if (on.mainSegment) {
       rescuedOn += 1;
       assert.deepEqual({ ...on, bars: false, held: today.held, mainSegment: false }, { ...today, mainSegment: false });
@@ -210,11 +210,11 @@ test('barsRevoked: the rescued grids, only while the switch is off', () => {
 
 test('the switch: only a stored true is on', () => {
   for (const v of [undefined, null, false, 'true', 1, {}]) {
-    assert.deepEqual(P.gridPolicyOptionsOf({ audio: { barsOnMainSegment: v } }), { barsOnMainSegment: false }, String(v));
+    assert.equal(P.gridPolicyOptionsOf({ audio: { barsOnMainSegment: v } }).barsOnMainSegment, false, String(v));
   }
-  assert.deepEqual(P.gridPolicyOptionsOf(null), { barsOnMainSegment: false });
-  assert.deepEqual(P.gridPolicyOptionsOf({}), { barsOnMainSegment: false });
-  assert.deepEqual(P.gridPolicyOptionsOf({ audio: { barsOnMainSegment: true } }), { barsOnMainSegment: true });
+  assert.equal(P.gridPolicyOptionsOf(null).barsOnMainSegment, false);
+  assert.equal(P.gridPolicyOptionsOf({}).barsOnMainSegment, false);
+  assert.equal(P.gridPolicyOptionsOf({ audio: { barsOnMainSegment: true } }).barsOnMainSegment, true);
 });
 
 test('the setting: default off, saved by the patch path, kept by a cold load, malformed is off', async () => {
@@ -289,7 +289,7 @@ test('grid-apply and the structure planner take a rescued track only while the s
   await settings.update({ audio: { barsOnMainSegment: true } });
   const dry = C.runGridApply({ revert: false, reembedMoved: false, dryRun: true, idsFile, reportPath: join(stateDir, 'p1.csv') });
   assert.equal(dry.counts['would apply bpm + bars'], 1);
-  assert.match(readFileSync(join(stateDir, 'p1.csv'), 'utf8'), /,main-segment\r\n/);
+  assert.match(readFileSync(join(stateDir, 'p1.csv'), 'utf8'), /,main-segment,/);
   const res = apply();
   assert.equal(res.counts['applied bpm + bars'], 1);
   assert.match(res.summary, /bars on the main segment 1/);

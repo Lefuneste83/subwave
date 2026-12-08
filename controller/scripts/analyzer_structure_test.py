@@ -151,6 +151,33 @@ check("the decoded length", ans["decoded_ms"] == int(round(len(y) / SR * 1000)))
 # The full section from the rules' point of view: bars 9+ pass every threshold.
 full = [ans["kick"][i] >= -4 and ans["bass"][i] > -12 and ans["mid"][i] >= -5.5 and ans["kicks"][i] >= 3 for i in range(n)]
 check("the rules see the full section from bar 9", full == [False] * INTRO + [True] * MAIN, full)
+# Which beats carry the kick (the bar-phase check regroups them): one 4-bit
+# mask a bar, beat j = bit j, its popcount the bar's `kicks`.
+check("beatKicks: one mask a bar", ans and len(ans["beatKicks"]) == n, ans and ans.get("beatKicks"))
+check("beatKicks: kicks is its popcount", ans and [bin(m).count("1") for m in ans["beatKicks"]] == ans["kicks"])
+check("beatKicks: every beat of the main part", all(m == 15 for m in ans["beatKicks"][INTRO:]), ans["beatKicks"])
+
+
+def straddle_synth():
+    """8 bars with no kick (noise only), then the kick from beat 3 of bar 9
+    (index 2) on: a kick entry that straddles the bar line two beats off."""
+    bars = 16
+    y = np.zeros(int((T0 + bars * BAR + 0.3) * SR))
+    for b in range(bars):
+        b0 = T0 + b * BAR
+        i0, i1 = int(b0 * SR), int((b0 + BAR) * SR)
+        y[i0:i1] += band_noise(i1 - i0, 300, 3000, 0.1)
+        for j in range(4):
+            if b > 8 or (b == 8 and j >= 2):
+                c = int((b0 + j * PER) * SR)
+                k = kick(1.0)
+                y[c:c + len(k)] += k
+    return (y / np.max(np.abs(y)) * 0.8).astype(np.float32)
+
+
+st = aw.measure_structure(straddle_synth(), SR, aw.parse_structure_grid(grid_req(beats=16 * 4)))
+check("beatKicks: the entry bar holds beats 2 and 3 only", st and st["beatKicks"][7:10] == [0, 0b1100, 15], st and st["beatKicks"])
+check("beatKicks: the entry bar counts 2 kicks", st and st["kicks"][8] == 2, st and st["kicks"])
 
 # The downbeat phase is the grid's: a downbeat one beat later shifts every bar.
 late = aw.measure_structure(y, SR, aw.parse_structure_grid(grid_req(downbeat_ms=int((T0 + PER) * 1000))))

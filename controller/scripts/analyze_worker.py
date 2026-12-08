@@ -2527,6 +2527,12 @@ def facet_grid(src):
 #           peak in [beat - 20 ms, beat + 60 ms], the median over the bar's beats;
 #   kicks   beats whose < 150 Hz envelope rise within ±50 ms of the grid beat
 #           reaches STRUCTURE_KICK_HIT_SHARE of the track's loud hits;
+#   beatKicks  which of those beats, as a mask (beat j of the bar = bit j):
+#           the controller's bar-phase check (music/bar-phase-policy.ts)
+#           regroups the beats to score every bar phase from one measurement
+#           (bars study P2/P4); `kicks` is its popcount. Optional for the
+#           controller (a structure measured before has none), so no
+#           STRUCTURE_VERSION bump;
 #   bass    40-120 Hz mean power between the kicks (beat fraction 0.35-0.85);
 #   mid     250 Hz-4 kHz mean power;  high  > 4 kHz mean power;
 #   level   the whole band's mean power (the prototype's silence test: a bar
@@ -2810,13 +2816,16 @@ def measure_structure(y, sr, grid):
         return [_half_db(10 * math.log10(max(v, 1e-12) / ref)) for v in x]
 
     ref_hit = pct(hits.ravel())
-    kicks = [int(sum(1 for h in row if h > 0 and h >= STRUCTURE_KICK_HIT_SHARE * ref_hit)) for row in hits]
+    beat_kicks = [int(sum(1 << j for j, h in enumerate(row) if h > 0 and h >= STRUCTURE_KICK_HIT_SHARE * ref_hit))
+                  for row in hits]
+    kicks = [bin(m).count("1") for m in beat_kicks]
     ref_kick = max(pct(kick), 1e-9)
     return {
         "structure_version": STRUCTURE_VERSION,
         "runs": _structure_runs(bars, bpb),
         "kick": [_half_db(20 * math.log10(max(v, 1e-9) / ref_kick)) for v in kick],
         "kicks": kicks,
+        "beatKicks": beat_kicks,
         "bass": power_db(bass),
         "mid": power_db(mid),
         "high": power_db(high),

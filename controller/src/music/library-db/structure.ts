@@ -17,6 +17,10 @@
 //   kicks   how many of its beats carry a < 150 Hz hit;
 //   bass    40-120 Hz between the kicks; mid 250 Hz-4 kHz; high > 4 kHz;
 //   level   the whole band (a bar under structure-policy SILENT_DB is silent);
+//   beatKicks (optional, a worker since the kick case) which of its 4 beats
+//           carry that < 150 Hz hit, as a 4-bit mask (beat 0 = bit 0), so
+//           music/bar-phase-policy.ts can score every bar phase from one
+//           measurement; `kicks` is its popcount;
 //   melody  how tonal the 250 Hz-4 kHz band is: the bar's mean of
 //           -10*log10(spectral flatness) of its magnitude spectrum (4096-sample
 //           frames). 0 dB = noise-like, higher = clearer pitched lines. An
@@ -37,6 +41,14 @@
 //     skips it as `no-grid`);
 //   - a grid without trusted bars: `unmeasurable / no-bars`, settled, never
 //     sent to the analyzer, due again once a re-measured grid gains its bars;
+//     except, with `audio.barsFromKicks` on, a grid held only for its
+//     downbeat phase (grid-policy.ts, the kick case): measured PROVISIONALLY
+//     on the model's own line, its `grid_at` the line's key
+//     (`<measured_at>#k0`, grid-policy.ts kickLineKey). No reader reads it: a
+//     structure is read only when its `grid_at` is the line the grid policy
+//     trusts (grid-policy.ts structureLineOf), and a provisional grid trusts
+//     none. Once the kicks accept a line, that line's key: the provisional
+//     row itself on the model's line, else a re-measure on the moved one;
 //   - a stored row measured on another grid than the current one (`grid_at` is
 //     the track_grid.measured_at it was measured on): one version below,
 //     `grid-changed`, due again;
@@ -49,7 +61,7 @@
 import type Database from 'better-sqlite3';
 import { requireDb } from './handle.js';
 import { parseSegments, phaseSourceOrNull, type GridSegment } from './grid.js';
-import { GRID_WRITE_GATE, barsRevoked, gridDecision, type GridPolicyOptions } from '../grid-policy.js';
+import { GRID_WRITE_GATE, barsRevoked, gridDecision, kickLineKey, structureLineOf, type GridPolicyOptions } from '../grid-policy.js';
 import { gridPolicyOptions } from '../grid-policy-options.js';
 
 // The analyzer's structure answer version (analyze_worker.STRUCTURE_VERSION).
@@ -69,6 +81,9 @@ export interface StructureBars {
   high: number[];
   level: number[];
   melody: number[];
+  // Per bar, the 4-bit mask of the beats with a kick hit (header); absent on
+  // a structure measured before the worker sent it.
+  beatKicks?: number[];
 }
 
 export const STRUCTURE_BAR_ARRAYS = ['kick', 'kicks', 'bass', 'mid', 'high', 'level', 'melody'] as const;
@@ -122,6 +137,12 @@ export function parseStructureBars(data: unknown): StructureBars | null {
     if (k === 'kicks' && !a.every((v) => Number.isInteger(v) && v >= 0 && v <= MAX_BEATS_PER_BAR)) return null;
     out[k] = a as number[];
   }
+  // Optional, but strict when present: one 4-bit mask per bar.
+  if (d.beatKicks !== undefined) {
+    const m = d.beatKicks;
+    if (!Array.isArray(m) || m.length !== total || !m.every((v) => Number.isInteger(v) && v >= 0 && v <= 15)) return null;
+    out.beatKicks = m as number[];
+  }
   return out as StructureBars;
 }
 
@@ -149,6 +170,7 @@ const STRUCTURE_GRID_JSON = `(SELECT json_object('status', g.status, 'bpm', g.bp
       'segments', g.segments_json, 'coverage', g.coverage, 'downbeatAgreement', g.downbeat_agreement,
       'downbeatHalfbar', g.downbeat_halfbar, 'downbeatDropDb', g.downbeat_drop_db, 'downbeatPhase', g.downbeat_phase,
       'mainShare', g.main_share, 'residualMs', g.residual_ms,
+      'kickShift', g.kick_shift, 'kickVerdict', g.kick_verdict, 'kickAt', g.kick_at,
       'headBpm', CASE WHEN g.applied = 1 THEN g.head_bpm ELSE tracks.bpm END,
       'decodedMs', g.decoded_ms, 'measuredAt', g.measured_at)
       FROM track_grid g WHERE g.track_id = tracks.id)`;
@@ -170,28 +192,38 @@ export interface StructureSourceRow {
   structure_grid?: string | null; // the grid row as JSON (STRUCTURE_SOURCE_SELECT)
 }
 
-// What the structure is measured on: a grid whose bars grid-policy.ts trusts.
+// What the structure is measured on: a grid whose bars grid-policy.ts trusts,
+// or (the kick case) one measured provisionally. `gridAt` is what the row
+// stores: the grid's measured_at, or a kick line's key.
 export interface StructureGrid {
   gridAt: string;
   beatsPerBar: number;
   segments: GridSegment[];
   decodedMs: number | null;
+  provisional: boolean;
 }
 
 type GridShape = Parameters<typeof gridDecision>[0] & { measuredAt?: string };
 
-// The trusted-bars grid, or null (no grid, or bars the grid policy holds).
-// `headBpm` is the head's tempo the decision compares the grid with
-// (grid-policy.ts headTempoOf): the main-segment case needs it, and without it
-// the decision is the coverage rule alone. The switches are the station's
-// (grid-policy-options.ts) unless given.
+// The grid the structure is measured on, or null (no grid, or bars the grid
+// policy holds). `headBpm` is the head's tempo the decision compares the grid
+// with (grid-policy.ts headTempoOf): the main-segment case needs it, and
+// without it the decision is the coverage rule alone. The switches are the
+// station's (grid-policy-options.ts) unless given. With the kick case on: a
+// kick-trusted line under its own key (the segments as given: getGrid has
+// moved them), and a provisional grid on the model's line (`provisional`).
 export function structureGridOf(
   g: GridShape | null | undefined,
   headBpm?: number | null,
   opts: GridPolicyOptions = gridPolicyOptions(),
 ): StructureGrid | null {
-  if (!g || !gridDecision(g, headBpm, opts).bars || !g.beatsPerBar || !g.measuredAt) return null;
-  return { gridAt: g.measuredAt, beatsPerBar: g.beatsPerBar, segments: [...g.segments], decodedMs: g.decodedMs ?? null };
+  if (!g || !g.beatsPerBar || !g.measuredAt) return null;
+  const d = gridDecision(g, headBpm, opts);
+  const base = { beatsPerBar: g.beatsPerBar, segments: [...g.segments], decodedMs: g.decodedMs ?? null };
+  if (d.kick?.shift != null && d.bars) return { ...base, gridAt: kickLineKey(g.measuredAt, d.kick.shift), provisional: false };
+  if (d.kick?.provisional) return { ...base, gridAt: kickLineKey(g.measuredAt, 0), provisional: true };
+  if (!d.bars) return null;
+  return { ...base, gridAt: g.measuredAt, provisional: false };
 }
 
 // The grid row as STRUCTURE_SOURCE_SELECT's JSON carries it, with the head's
@@ -207,6 +239,8 @@ function gridShapeOfJson(json: string): { grid: GridShape; headBpm: number | nul
         downbeatAgreement: num(v.downbeatAgreement), downbeatHalfbar: num(v.downbeatHalfbar),
         downbeatDropDb: num(v.downbeatDropDb), downbeatPhase: phaseSourceOrNull(v.downbeatPhase), decodedMs: num(v.decodedMs),
         mainShare: num(v.mainShare), residualMs: num(v.residualMs),
+        kickShift: num(v.kickShift), kickVerdict: typeof v.kickVerdict === 'string' ? v.kickVerdict : null,
+        kickAt: typeof v.kickAt === 'string' ? v.kickAt : null,
         measuredAt: typeof v.measuredAt === 'string' ? v.measuredAt : undefined,
       },
       headBpm: num(v.headBpm),
@@ -379,6 +413,31 @@ export function barsRevokedFor(
   for (const r of rows) {
     const parsed = r.grid ? gridShapeOfJson(r.grid) : null;
     if (parsed && barsRevoked(parsed.grid, parsed.headBpm, opts)) out.add(r.id);
+  }
+  return out;
+}
+
+// The kick case's reading of these ids' rows (grid-policy.ts structureLineOf):
+// for each id whose grid carries a kick verdict, the grid_at a structure must
+// carry to be read (null: none may be). An id absent from the map reads as
+// today (its grid's measured_at). Empty with `audio.barsFromKicks` off, so
+// nothing changes then. A narrow probe: only rows with a verdict.
+export function kickLinesFor(
+  ids: readonly string[],
+  opts: GridPolicyOptions = gridPolicyOptions(),
+  d: Database.Database = requireDb(),
+): Map<string, string | null> {
+  const out = new Map<string, string | null>();
+  if (opts.barsFromKicks !== true || !ids.length) return out;
+  const rows = chunked(ids, (chunk) => d.prepare(
+    `SELECT tracks.id AS id, ${STRUCTURE_GRID_JSON} AS grid FROM tracks
+     WHERE tracks.id IN (${chunk.map(() => '?').join(',')})
+       AND EXISTS (SELECT 1 FROM track_grid g WHERE g.track_id = tracks.id AND g.kick_verdict IS NOT NULL)`,
+  ).all(...chunk) as Array<{ id: string; grid: string | null }>);
+  for (const r of rows) {
+    const parsed = r.grid ? gridShapeOfJson(r.grid) : null;
+    if (!parsed?.grid.measuredAt) continue;
+    out.set(r.id, structureLineOf({ ...parsed.grid, measuredAt: parsed.grid.measuredAt }, parsed.headBpm, opts));
   }
   return out;
 }
