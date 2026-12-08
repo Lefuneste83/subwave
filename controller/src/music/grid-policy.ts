@@ -82,8 +82,30 @@
 // decision with the switch (gridPolicyOptions), a structure measured on such
 // a grid is never read (barsRevoked), and `npm run grid-apply` puts the
 // head's beats and bars back.
+//
+// Or, the kick case (bars study P2 + P4, behind `audio.barsFromKicks`, off by
+// default; off, every decision is the one above). A grid whose bars are held
+// ONLY for the downbeat phase (tempo passed, coverage or the main-segment case
+// passed, 4 beats a bar, agreement under the gate, no trusted half-bar) has a
+// good beat grid and an unknown beat 1. With the switch on, its structure is
+// measured PROVISIONALLY on the model's own line (`provisional`: the structure
+// facet runs, every reader refuses it) and the kicks pick the line
+// (bar-phase-policy.ts): `npm run grid-apply` stores the verdict on the grid
+// row (kick_shift, kick_verdict, kick_at = the measured_at it was reached on).
+// An accepted phase trusts the bars, moved by `kickShift` beats: getGrid hands
+// every reader the moved line (library-db/grid.ts), so the bars grid-apply
+// writes, the seam's downbeats and the structure re-measured on it all follow.
+// The groups: 'halfbar' (half-bar >= minHalfbar without the clear drop, G3:
+// the stored line and two beats on compete) and 'phase' (the rest, G2: all
+// four). And the P6 safety check: a grid TRUSTED today with 2-beat bars whose
+// kicks say its four-beat bars run two beats off is held (`kick.held`), never
+// moved. A verdict reached on another grid measurement is ignored. Switched
+// off, the stored verdicts are ignored, structures measured under the switch
+// are never read (structureLineOf), and `npm run grid-apply` writes today's
+// bars back.
 
 import type { GridSegment, TrackGrid } from './library-db/grid.js';
+import type { KickGroup } from './bar-phase-policy.js';
 
 export const STEADY_TEMPO_BAND = 0.04;
 export const GRID_WRITE_GATE = {
@@ -111,13 +133,14 @@ export const GRID_WRITE_GATE = {
 // switch existed. The settings reader is grid-policy-options.ts.
 export interface GridPolicyOptions {
   barsOnMainSegment?: boolean;
+  barsFromKicks?: boolean;
 }
 
 // The switches as the settings hold them: only a stored `true` turns one on
 // (absent or malformed is off).
 export function gridPolicyOptionsOf(s: unknown): Required<GridPolicyOptions> {
-  const audio = (s as { audio?: { barsOnMainSegment?: unknown } } | null | undefined)?.audio;
-  return { barsOnMainSegment: audio?.barsOnMainSegment === true };
+  const audio = (s as { audio?: { barsOnMainSegment?: unknown; barsFromKicks?: unknown } } | null | undefined)?.audio;
+  return { barsOnMainSegment: audio?.barsOnMainSegment === true, barsFromKicks: audio?.barsFromKicks === true };
 }
 
 // The head analysis reads the first ANALYZE_SECONDS (40 s by default): with no
@@ -127,9 +150,38 @@ export const DEFAULT_HEAD_WINDOW_MS = 40_000;
 // The half-bar case's fields are optional: an absent share is null, the
 // single-phase rule alone. The drop's figures ride along (the structure
 // facet's grid carries them) and never change the decision. So are the
-// main-segment case's: absent, that case never applies.
+// main-segment case's, and the kick case's stored verdict: absent, that case
+// never applies.
 export type GridShape = Pick<TrackGrid, 'status' | 'bpm' | 'segments' | 'decodedMs' | 'coverage' | 'downbeatAgreement' | 'beatsPerBar'> &
-  Partial<Pick<TrackGrid, 'downbeatHalfbar' | 'downbeatDropDb' | 'downbeatPhase' | 'mainShare' | 'residualMs'>>;
+  Partial<Pick<TrackGrid, 'downbeatHalfbar' | 'downbeatDropDb' | 'downbeatPhase' | 'mainShare' | 'residualMs' |
+    'measuredAt' | 'kickShift' | 'kickVerdict' | 'kickAt'>>;
+
+// The kick case's verdicts, as grid-apply stores them (kick_verdict):
+//   accepted      the kicks chose a line: bars trusted, moved by kick_shift;
+//   held          no line won: bars held, still provisional;
+//   unconfirmed   the structure re-measured on the moved line did not confirm
+//                 it: bars held, never measured provisionally again on this
+//                 grid measurement;
+//   two-beats-off a trusted 2-beat-bar grid the kicks say runs two beats off
+//                 (P6): bars held;
+//   kept          a trusted 2-beat-bar grid checked and kept.
+export const KICK_VERDICTS = ['accepted', 'held', 'unconfirmed', 'two-beats-off', 'kept'] as const;
+export type KickVerdict = (typeof KICK_VERDICTS)[number];
+export const kickVerdictOrNull = (v: unknown): KickVerdict | null =>
+  (KICK_VERDICTS as readonly unknown[]).includes(v) ? (v as KickVerdict) : null;
+
+// The kick case's reading of one grid (only with the switch on).
+export interface KickDecision {
+  group: KickGroup;
+  // The stored verdict, when reached on this grid measurement.
+  verdict: KickVerdict | null;
+  // The accepted move of the bar line in beats (bars trusted), else null.
+  shift: number | null;
+  // Measured provisionally: the structure facet runs, nothing reads it.
+  provisional: boolean;
+  // P6: a trusted 2-beat-bar grid held by its kicks.
+  held: boolean;
+}
 
 export function steadyShare(g: Pick<TrackGrid, 'bpm' | 'segments' | 'decodedMs'>): number | null {
   if (!g.bpm || !g.decodedMs || g.decodedMs <= 0) return null;
@@ -151,6 +203,8 @@ export interface GridDecision {
   // The bar line stands on the main segment, not on whole-track coverage
   // (the main-segment case; only with the switch on).
   mainSegment: boolean;
+  // The kick case (header; null with its switch off or outside its groups).
+  kick: KickDecision | null;
 }
 
 // The head tempo the decision compares the grid with: the kept head of a row
@@ -193,7 +247,7 @@ function mainSegmentMisses(g: GridShape, steady: number | null): string[] {
 
 export function gridDecision(g: GridShape | null | undefined, headBpm?: number | null, opts: GridPolicyOptions = {}): GridDecision {
   if (!g || g.status !== 'ok' || g.bpm == null || !g.segments.length) {
-    return { bpm: false, bars: false, steadyShare: null, held: ['no measured grid'], refined: false, mainSegment: false };
+    return { bpm: false, bars: false, steadyShare: null, held: ['no measured grid'], refined: false, mainSegment: false, kick: null };
   }
   const steady = steadyShare(g);
   const held: string[] = [];
@@ -214,9 +268,15 @@ export function gridDecision(g: GridShape | null | undefined, headBpm?: number |
   const mainSegment = misses != null && misses.length === 0;
   const barLine = covered || mainSegment;
   const phased = !!g.beatsPerBar && g.segments.some((s) => s.downbeatMs != null);
-  const bars = bpm && barLine && phased &&
+  const todayBars = bpm && barLine && phased &&
     ((g.downbeatAgreement ?? 0) >= GRID_WRITE_GATE.minDownbeatAgreement || halfbarTrusted(g));
-  if (bpm && !barLine) {
+  const kick = opts.barsFromKicks === true ? kickDecisionOf(g, bpm && barLine && phased, todayBars) : null;
+  const bars = kick?.held ? false : todayBars || kick?.shift != null;
+  if (kick?.held) {
+    held.push('bars: the kicks say the four-beat bars run two beats off');
+  } else if (bars && !todayBars) {
+    // Trusted by the kicks: no bars message.
+  } else if (bpm && !barLine) {
     held.push(`bars: coverage ${r2(g.coverage)}` + (misses ? ` (main segment: ${misses.join(', ')})` : ''));
   } else if (bpm && !bars) {
     // The share appears only once the worker reported it: a grid measured
@@ -226,7 +286,58 @@ export function gridDecision(g: GridShape | null | undefined, headBpm?: number |
         ? `, half-bar ${f2(g.downbeatHalfbar)}, ${g.downbeatPhase === 'drop' ? `drop ${g.downbeatDropDb} dB` : 'no clear drop'}`
         : ''));
   }
-  return { bpm, bars, steadyShare: steady, held, refined: bpm && !covered, mainSegment: bars && mainSegment };
+  return { bpm, bars, steadyShare: steady, held, refined: bpm && !covered, mainSegment: bars && mainSegment, kick };
+}
+
+// The kick case's group of a grid (header), or null. `lineable`: the tempo
+// and the bar line's coverage passed and a downbeat phase is settled.
+export function kickGroupOf(g: GridShape, lineable: boolean, todayBars: boolean): KickGroup | null {
+  if (!lineable) return null;
+  if (todayBars) return g.beatsPerBar === 2 ? 'two-beat' : null;
+  if (g.beatsPerBar !== 4) return null;
+  const half = g.downbeatHalfbar;
+  return half != null && Number.isFinite(half) && half >= GRID_WRITE_GATE.minHalfbar ? 'halfbar' : 'phase';
+}
+
+function kickDecisionOf(g: GridShape, lineable: boolean, todayBars: boolean): KickDecision | null {
+  const group = kickGroupOf(g, lineable, todayBars);
+  if (!group) return null;
+  const valid = g.kickAt != null && g.measuredAt != null && g.kickAt === g.measuredAt;
+  const verdict = valid ? kickVerdictOrNull(g.kickVerdict) : null;
+  if (group === 'two-beat') {
+    return { group, verdict, shift: null, provisional: false, held: verdict === 'two-beats-off' };
+  }
+  const s = g.kickShift;
+  const shift = verdict === 'accepted' && s != null && Number.isInteger(s) && s >= 0 && s <= 3 ? s : null;
+  return { group, verdict, shift, provisional: shift == null && verdict !== 'unconfirmed', held: false };
+}
+
+// The track_structure.grid_at of a structure measured under the kick case:
+// the grid's measured_at and the line it was measured on, `#k<beats moved>`.
+// Never equal to a measured_at, so a reader that compares the two refuses it.
+export const kickLineKey = (measuredAt: string, shift: number): string => `${measuredAt}#k${shift}`;
+
+// The grid_at a stored structure must carry to be read on this grid, or null
+// when none may be. Off, today's: the measured_at, unless the main-segment
+// case's switch revoked the bars (barsRevoked). On: a kick-trusted line's own
+// key; nothing on a provisional grid or one the kicks hold (P6).
+export function structureLineOf(
+  g: (GridShape & { measuredAt: string }) | null | undefined,
+  headBpm: number | null | undefined,
+  opts: GridPolicyOptions = {},
+): string | null {
+  if (!g || barsRevoked(g, headBpm, opts)) return null;
+  if (opts.barsFromKicks !== true) return g.measuredAt;
+  const k = gridDecision(g, headBpm, opts).kick;
+  if (!k) return g.measuredAt;
+  if (k.held || k.provisional || k.verdict === 'unconfirmed') return null;
+  return k.shift != null ? kickLineKey(g.measuredAt, k.shift) : g.measuredAt;
+}
+
+// Each segment's downbeat moved by `shift` beats (the kick case's line).
+export function shiftedSegments(segments: readonly GridSegment[], shift: number): GridSegment[] {
+  if (!shift) return [...segments];
+  return segments.map((s) => (s.downbeatMs == null ? s : { ...s, downbeatMs: s.downbeatMs + (shift * s.periodUs) / 1000 }));
 }
 
 // Bars the main-segment case alone would trust, while the switch is off: a

@@ -19,7 +19,7 @@ import { anyCleanShow, heldBackFromShow } from '../music/explicit-policy.js';
 import * as silenceTrim from '../music/silence-trim.js';
 import * as hotMixSeam from '../music/hot-mix-seam.js';
 import { hotMixReasonOf } from '../music/hot-mix-reason.js';
-import { barsRevoked, gridDecision } from '../music/grid-policy.js';
+import { gridDecision, structureLineOf } from '../music/grid-policy.js';
 import { gridPolicyOptions } from '../music/grid-policy-options.js';
 import * as bassPots from '../music/bass-pot-policy.js';
 import * as safeOutPolicy from '../music/safe-out-policy.js';
@@ -501,10 +501,14 @@ function phraseWindowOf(
     { points: StructurePoints; runs: Array<[number, number, number]>; rawFull: boolean[] } | string => {
     let st: ReturnType<typeof getStructure> = null;
     try { st = getStructure(id); } catch { /* no library db */ }
-    // Bars only the main-segment case trusted, with its switch now off: the
-    // structure measured on them is not read (grid-policy.ts barsRevoked).
-    if (barsRevoked(grid, headTempoFor(id), gridPolicyOptions())) return `no structure measured on the ${which} track`;
-    const s = phraseStructureOf(st, grid.measuredAt);
+    // The structure is read only on the bar line the grid policy trusts
+    // (grid-policy.ts structureLineOf): none on bars only the main-segment
+    // case trusted with its switch now off (barsRevoked), on a grid whose
+    // structure is provisional or whose kicks hold its bars (the kick case),
+    // and the moved line's own on a line the kicks chose.
+    const line = structureLineOf(grid, headTempoFor(id), gridPolicyOptions());
+    if (line == null) return `no structure measured on the ${which} track`;
+    const s = phraseStructureOf(st, line);
     if (!s.ok) {
       return s.why === 'older-grid'
         ? `the ${which} track's structure was measured on an older beat grid`

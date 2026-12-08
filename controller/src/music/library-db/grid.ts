@@ -29,6 +29,8 @@
 
 import type Database from 'better-sqlite3';
 import { requireDb } from './handle.js';
+import { gridDecision, shiftedSegments } from '../grid-policy.js';
+import { gridPolicyOptions } from '../grid-policy-options.js';
 
 // The analyzer's grid answer version (analyze_worker.GRID_VERSION). Bump with
 // it: rows written by an older version stay `due` for `--facets grid`.
@@ -85,6 +87,17 @@ export interface TrackGrid {
   // own (kept) and what the grid wrote over it; both null when not written.
   headOutroJson: string | null;
   gridOutroJson: string | null;
+  // The kick case's verdict (music/grid-policy.ts, bar-phase-policy.ts),
+  // written only by `npm run grid-apply`: the accepted move of the bar line in
+  // beats, the verdict, and the measured_at it was reached on (a verdict on
+  // another measurement is ignored). All null until then.
+  // Optional: a grid built elsewhere (a report fixture) has none.
+  kickShift?: number | null;
+  kickVerdict?: string | null;
+  kickAt?: string | null;
+  // The beats `segments`' downbeats were moved by on this read: the accepted
+  // kick shift while `audio.barsFromKicks` is on, else 0 (toGrid).
+  barShift?: number;
 }
 
 export type GridApplied = -1 | 0 | 1;
@@ -135,13 +148,17 @@ export function ensureGridTable(d: Database.Database): void {
     grid_outro_json    TEXT,
     downbeat_halfbar   REAL,
     downbeat_drop_db   REAL,
-    downbeat_phase     TEXT
+    downbeat_phase     TEXT,
+    kick_shift         INTEGER,
+    kick_verdict       TEXT,
+    kick_at            TEXT
   ) WITHOUT ROWID`);
-  // The ending's columns, then the half-bar case's, came after the
-  // table shipped: added in place (null on every row measured before).
+  // The ending's columns, then the half-bar case's, then the kick case's,
+  // came after the table shipped: added in place (null on every row before).
   const cols = new Set((d.prepare('PRAGMA table_info(track_grid)').all() as Array<{ name: string }>).map((c) => c.name));
   for (const [c, type] of [['head_outro_json', 'TEXT'], ['grid_outro_json', 'TEXT'],
-    ['downbeat_halfbar', 'REAL'], ['downbeat_drop_db', 'REAL'], ['downbeat_phase', 'TEXT']] as const) {
+    ['downbeat_halfbar', 'REAL'], ['downbeat_drop_db', 'REAL'], ['downbeat_phase', 'TEXT'],
+    ['kick_shift', 'INTEGER'], ['kick_verdict', 'TEXT'], ['kick_at', 'TEXT']] as const) {
     if (!cols.has(c)) d.exec(`ALTER TABLE track_grid ADD COLUMN ${c} ${type}`);
   }
 }
@@ -213,6 +230,7 @@ interface GridRow {
   main_share: number | null; decoded_ms: number | null; measured_at: string;
   applied: number; head_bpm: number | null; head_beats_json: string | null; head_bars_json: string | null;
   head_outro_json: string | null; grid_outro_json: string | null;
+  kick_shift?: number | null; kick_verdict?: string | null; kick_at?: string | null;
 }
 
 // The stored segments, malformed ones dropped (also read by structure.ts).
@@ -227,8 +245,13 @@ export function parseSegments(json: string | null): GridSegment[] {
   }
 }
 
+// The row as every reader sees it. With `audio.barsFromKicks` on and an
+// accepted kick verdict on a grid written over the head (grid-policy.ts, the
+// kick case), the segments' downbeats are the moved line: the bars grid-apply
+// writes, the seam's downbeats and the structure measured on it all read the
+// line the kicks chose. Switched off, the model's own line again.
 function toGrid(r: GridRow): TrackGrid {
-  return {
+  const g: TrackGrid = {
     status: r.status, version: r.version, reason: r.reason, attempts: r.attempts, engine: r.engine,
     model: r.model, bpm: r.bpm, beatsPerBar: r.beats_per_bar, segments: parseSegments(r.segments_json),
     coverage: r.coverage, residualMs: r.residual_ms, downbeatAgreement: r.downbeat_agreement,
@@ -238,7 +261,28 @@ function toGrid(r: GridRow): TrackGrid {
     applied: (r.applied === 1 ? 1 : r.applied === -1 ? -1 : 0), headBpm: r.head_bpm,
     headBeatsJson: r.head_beats_json, headBarsJson: r.head_bars_json,
     headOutroJson: r.head_outro_json ?? null, gridOutroJson: r.grid_outro_json ?? null,
+    kickShift: r.kick_shift ?? null, kickVerdict: r.kick_verdict ?? null, kickAt: r.kick_at ?? null,
+    barShift: 0,
   };
+  const opts = gridPolicyOptions();
+  if (opts.barsFromKicks && g.kickShift && g.applied === 1) {
+    const shift = gridDecision(g, g.headBpm, opts).kick?.shift ?? 0;
+    if (shift) {
+      g.segments = shiftedSegments(g.segments, shift);
+      g.barShift = shift;
+    }
+  }
+  return g;
+}
+
+// The kick case's verdict (grid-policy.ts), written only by `npm run
+// grid-apply`; null clears it.
+export function setGridKick(
+  d: Database.Database, id: string,
+  v: { shift: number | null; verdict: string; at: string } | null,
+): void {
+  d.prepare('UPDATE track_grid SET kick_shift = ?, kick_verdict = ?, kick_at = ? WHERE track_id = ?')
+    .run(v?.shift ?? null, v?.verdict ?? null, v?.at ?? null, id);
 }
 
 // The head's tempo the grid decision compares a track's grid with
@@ -353,7 +397,7 @@ const GRID_COPY_COLUMNS = [
   'status', 'version', 'reason', 'attempts', 'engine', 'model', 'bpm', 'beats_per_bar', 'segments_json',
   'coverage', 'residual_ms', 'downbeat_agreement', 'downbeat_halfbar', 'downbeat_drop_db', 'downbeat_phase',
   'main_share', 'decoded_ms', 'measured_at', 'applied', 'head_bpm', 'head_beats_json', 'head_bars_json', 'head_outro_json',
-  'grid_outro_json',
+  'grid_outro_json', 'kick_shift', 'kick_verdict', 'kick_at',
 ].join(', ');
 export function moveGridRow(d: Database.Database, oldId: string, newId: string): void {
   d.prepare(`INSERT OR IGNORE INTO track_grid (track_id, ${GRID_COPY_COLUMNS})

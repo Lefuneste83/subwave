@@ -49,6 +49,9 @@ interface Row {
   g_main?: number | null;
   g_resid?: number | null;
   g_head?: number | null;
+  g_kshift?: number | null;
+  g_kverdict?: string | null;
+  g_kat?: string | null;
   g_decoded: number | null;
   g_at: string | null;
   s_status: StructureStatus | null;
@@ -66,6 +69,7 @@ export const TRANSITION_ROWS_SQL = `SELECT t.id AS id, t.bpm AS bpm, (t.stems_at
     g.segments_json AS g_segments, g.coverage AS g_coverage, g.downbeat_agreement AS g_agree,
     g.downbeat_halfbar AS g_half, g.downbeat_drop_db AS g_drop, g.downbeat_phase AS g_phase,
     g.main_share AS g_main, g.residual_ms AS g_resid, g.head_bpm AS g_head,
+    g.kick_shift AS g_kshift, g.kick_verdict AS g_kverdict, g.kick_at AS g_kat,
     g.decoded_ms AS g_decoded, g.measured_at AS g_at,
     s.status AS s_status, s.reason AS s_reason, s.grid_at AS s_grid_at,
     CASE WHEN s.status = 'ok' THEN s.bars_json END AS s_bars
@@ -91,6 +95,9 @@ export function factsOf(r: Row): ReadinessFacts {
     mainShare: r.g_main ?? null,
     residualMs: r.g_resid ?? null,
     headBpm: r.g_head ?? null,
+    kickShift: r.g_kshift ?? null,
+    kickVerdict: r.g_kverdict ?? null,
+    kickAt: r.g_kat ?? null,
     decodedMs: r.g_decoded,
     measuredAt: r.g_at ?? '',
   };

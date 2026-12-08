@@ -1241,6 +1241,8 @@ export const audioPatchSchema = settingsBlockOf({
   ),
   // Bars on the main segment (controller music/grid-policy.ts): off by default.
   barsOnMainSegment: settingsBoolLike(),
+  // Bars from the kicks (controller music/bar-phase-policy.ts): off by default.
+  barsFromKicks: settingsBoolLike(),
 });
 
 // Track-selection windows that are neither LLM config nor stream config, and

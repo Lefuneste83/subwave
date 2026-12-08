@@ -1,5 +1,6 @@
 // The grid policy's operator switches as this process holds them
-// (grid-policy.ts GridPolicyOptions; today one, `audio.barsOnMainSegment`).
+// (grid-policy.ts GridPolicyOptions: `audio.barsOnMainSegment` and
+// `audio.barsFromKicks`).
 // grid-policy.ts stays pure and takes them as an argument; this is where its
 // callers read them. settings.ts publishes them on every load and update
 // (onCacheChange), so a POST /settings flip reaches the live controller at
@@ -12,7 +13,7 @@
 
 import type { GridPolicyOptions } from './grid-policy.js';
 
-const OFF: Required<GridPolicyOptions> = Object.freeze({ barsOnMainSegment: false });
+const OFF: Required<GridPolicyOptions> = Object.freeze({ barsOnMainSegment: false, barsFromKicks: false });
 let current: Required<GridPolicyOptions> = OFF;
 
 export function gridPolicyOptions(): Required<GridPolicyOptions> {
@@ -20,10 +21,10 @@ export function gridPolicyOptions(): Required<GridPolicyOptions> {
 }
 
 export function setGridPolicyOptions(next: GridPolicyOptions | null | undefined): void {
-  current = Object.freeze({ barsOnMainSegment: next?.barsOnMainSegment === true });
+  current = Object.freeze({ barsOnMainSegment: next?.barsOnMainSegment === true, barsFromKicks: next?.barsFromKicks === true });
 }
 
 // A cache key for anything counted under the switches (transition readiness).
 export function gridPolicyKey(): string {
-  return current.barsOnMainSegment ? 'bars-main-segment' : 'bars-coverage';
+  return (current.barsOnMainSegment ? 'bars-main-segment' : 'bars-coverage') + (current.barsFromKicks ? '+kicks' : '');
 }

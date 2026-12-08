@@ -8,7 +8,7 @@
 // Fails toward the old order: with no library database every candidate reads
 // as tier 2, and a list of one tier keeps the order it came in.
 
-import { barsRevokedFor, phraseReadyRows, structureBarsFor } from './library-db.js';
+import { barsRevokedFor, kickLinesFor, phraseReadyRows, structureBarsFor } from './library-db.js';
 import { resolveSilenceTrim } from './silence-trim.js';
 import { phraseReadyVerdict, preferPhraseReady, type PhraseReadyTier } from './phrase-ready-policy.js';
 
@@ -55,12 +55,21 @@ export function phraseReadyTiers(tracks: readonly unknown[], bars: number): Map<
   if (!byId.size) return out;
   try {
     const rows = phraseReadyRows([...byId.keys()]);
-    const fits = (row: ReturnType<typeof rows.get>) =>
-      row?.status === 'ok' && row.gridStatus === 'ok' && !!row.gridMeasuredAt && row.gridAt === row.gridMeasuredAt;
+    // The bar line a structure must have been measured on to be read: the
+    // grid's measured_at, or under the kick case (`audio.barsFromKicks`) the
+    // kick-trusted line's key, or none (grid-policy.ts structureLineOf; a
+    // provisional structure never matches). Empty with the switch off.
+    const kickLines = kickLinesFor([...byId.keys()]);
+    const lineOf = (id: string, row: NonNullable<ReturnType<typeof rows.get>>) =>
+      (kickLines.has(id) ? kickLines.get(id)! : row.gridMeasuredAt);
+    const fitsId = (id: string) => {
+      const row = rows.get(id);
+      return row?.status === 'ok' && row.gridStatus === 'ok' && !!row.gridMeasuredAt && row.gridAt === lineOf(id, row);
+    };
     // A structure on bars only the main-segment case trusted, with its switch
     // now off, is not read (grid-policy.ts barsRevoked): tier 2. Asked before
     // the remembered verdicts, so a flip of the switch is never cached over.
-    const revoked = barsRevokedFor([...byId.keys()].filter((id) => fits(rows.get(id))));
+    const revoked = barsRevokedFor([...byId.keys()].filter(fitsId));
     const pending: Array<{ id: string; key: string; cueInSec: number }> = [];
     for (const [id, t] of byId) {
       const row = rows.get(id);
@@ -68,16 +77,16 @@ export function phraseReadyTiers(tracks: readonly unknown[], bars: number): Map<
         out.set(id, 2);
         continue;
       }
-      const couldFit = fits(row);
+      const couldFit = fitsId(id);
       if (!row || !couldFit) {
         // No bars needed: the policy refuses on the state alone.
         out.set(id, row
-          ? phraseReadyVerdict({ gridStatus: row.gridStatus, gridMeasuredAt: row.gridMeasuredAt, structure: { status: row.status, gridAt: row.gridAt, bars: null }, cueInSec: 0 }, bars).tier
+          ? phraseReadyVerdict({ gridStatus: row.gridStatus, gridMeasuredAt: lineOf(id, row), structure: { status: row.status, gridAt: row.gridAt, bars: null }, cueInSec: 0 }, bars).tier
           : 2);
         continue;
       }
       const cueInSec = cueInOf(t);
-      const key = `${id}|${row.measuredAt}|${row.gridMeasuredAt}|${bars}|${cueInSec}`;
+      const key = `${id}|${row.measuredAt}|${lineOf(id, row)}|${bars}|${cueInSec}`;
       const known = verdicts.get(key);
       if (known !== undefined) out.set(id, known);
       else pending.push({ id, key, cueInSec });
@@ -87,7 +96,7 @@ export function phraseReadyTiers(tracks: readonly unknown[], bars: number): Map<
       for (const p of pending) {
         const row = rows.get(p.id)!;
         const tier = phraseReadyVerdict({
-          gridStatus: row.gridStatus, gridMeasuredAt: row.gridMeasuredAt,
+          gridStatus: row.gridStatus, gridMeasuredAt: lineOf(p.id, row),
           structure: { status: row.status, gridAt: row.gridAt, bars: bodies.get(p.id) ?? null }, cueInSec: p.cueInSec,
         }, bars).tier;
         remember(p.key, tier);
