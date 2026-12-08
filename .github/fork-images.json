@@ -1,0 +1,28 @@
+{
+  "_comment": "Fork-only. The production images .github/workflows/fork-images.yml builds, and the agent's deploy script reads the same file from origin/develop. An image is keyed by its INPUT commit: the newest commit touching `paths` (git log -1 -- <paths>), tagged in-<sha12>. Every path a Dockerfile COPYs must be listed, or a change to it never rebuilds the image.",
+  "controller": {
+    "package": "subwave-controller",
+    "dockerfile": "docker/Dockerfile.controller",
+    "paths": ["docker/Dockerfile.controller", "controller/package.json", "controller/package-lock.json", "controller/.npmrc", "controller/src", "controller/scripts", "sounds"],
+    "build_args": []
+  },
+  "web": {
+    "package": "subwave-web",
+    "dockerfile": "web/Dockerfile",
+    "paths": ["web"],
+    "build_args": []
+  },
+  "broadcast": {
+    "package": "subwave-broadcast",
+    "dockerfile": "docker/Dockerfile.broadcast",
+    "paths": ["docker/Dockerfile.broadcast", "docker/icecast.xml.template", "docker/broadcast-entrypoint.sh", "liquidsoap/radio.liq", "sounds"],
+    "build_args": []
+  },
+  "analyzer": {
+    "package": "subwave-analyzer-cuda",
+    "dockerfile": "docker/Dockerfile.analyzer",
+    "paths": ["docker/Dockerfile.analyzer", "docker/analyzer", "controller/scripts/analyze_worker.py"],
+    "build_args": ["WITH_CLAP=1", "WITH_DEMUCS=1", "WITH_BEAT_GRID=1", "WITH_CUDA=1", "TORCH_CUDA=cu128"],
+    "big": true
+  }
+}

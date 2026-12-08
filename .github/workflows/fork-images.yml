@@ -1,0 +1,173 @@
+name: Fork images (production)
+
+# FORK-ONLY: builds the images the fork's production hosts run, so no host
+# builds anything (no source checkout, no build cache on the hosts). Never
+# goes upstream; the guard below keeps it inert anywhere else.
+#
+# What gets built is .github/fork-images.json. Each image is keyed by its
+# INPUT commit: the newest commit on the built ref touching that image's
+# paths, pushed as ghcr.io/<owner>/<package>:in-<sha12>. A push that does not
+# touch an image's inputs finds its tag already in the registry and builds
+# nothing, and a failed or skipped run is simply caught up by the next one.
+# The agent's deploy script computes the same key from origin/develop, pulls
+# it on the host and retags it as the `subwave-<svc>:local` tag the Portainer
+# stacks already run.
+#
+# Layer reuse: every build reads and writes a registry cache
+# (ghcr.io/<owner>/subwave-build-cache:<svc>), so an unchanged layer (the
+# analyzer's multi-GB torch venv) keeps its digest and a host pull downloads
+# only what changed.
+#
+# Triggers: a push to develop (automatic, input-keyed), a manual dispatch
+# (pick images, optionally force a rebuild of an existing tag), and a weekly
+# registry cleanup.
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+    inputs:
+      images:
+        description: "Comma-separated images (controller,web,broadcast,analyzer) or all"
+        default: all
+      force:
+        description: "Rebuild even when the input tag already exists"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: fork-images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'Lefuneste83/subwave' && github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      any: ${{ steps.plan.outputs.any }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: plan
+        env:
+          WANT: ${{ github.event.inputs.images || 'all' }}
+          FORCE: ${{ github.event.inputs.force || 'false' }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          owner=$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')
+          cfg=.github/fork-images.json
+          entries='[]'
+          for svc in $(jq -r 'keys[] | select(startswith("_") | not)' "$cfg"); do
+            if [ "$WANT" != all ] && ! echo ",$WANT," | tr -d ' ' | grep -q ",$svc,"; then continue; fi
+            mapfile -t paths < <(jq -r --arg s "$svc" '.[$s].paths[]' "$cfg")
+            input=$(git log -1 --format=%H HEAD -- "${paths[@]}")
+            tag="in-${input:0:12}"
+            pkg=$(jq -r --arg s "$svc" '.[$s].package' "$cfg")
+            ref="ghcr.io/$owner/$pkg:$tag"
+            if [ "$FORCE" != true ] && docker buildx imagetools inspect "$ref" >/dev/null 2>&1; then
+              echo "$svc: $ref already built"
+              continue
+            fi
+            echo "$svc: build $ref"
+            entries=$(jq -c --arg s "$svc" --arg i "$input" --arg t "$tag" --arg r "$ref" --arg o "$owner" \
+              --slurpfile c "$cfg" \
+              '. + [{svc: $s, input: $i, tag: $t, ref: $r, owner: $o,
+                     package: $c[0][$s].package, dockerfile: $c[0][$s].dockerfile,
+                     big: ($c[0][$s].big // false),
+                     build_args: ($c[0][$s].build_args | join("\n"))}]' <<<"$entries")
+          done
+          echo "matrix={\"include\":$entries}" >> "$GITHUB_OUTPUT"
+          if [ "$entries" = '[]' ]; then echo any=false >> "$GITHUB_OUTPUT"; else echo any=true >> "$GITHUB_OUTPUT"; fi
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      # The CUDA analyzer is ~12 GB unpacked; the runner has ~14 GB free on /.
+      - name: Free runner disk space
+        if: matrix.big
+        run: |
+          set -eux
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /usr/share/swift /opt/hostedtoolcache
+          sudo docker image prune -af
+          df -h /
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: version
+        run: echo "version=$(git describe --tags --always '${{ matrix.input }}' 2>/dev/null || echo '')" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          build-args: |
+            ${{ matrix.build_args }}
+            SUBWAVE_BUILD_VERSION=${{ steps.version.outputs.version }}
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ matrix.ref }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            subwave.input-sha=${{ matrix.input }}
+            subwave.service=${{ matrix.svc }}
+          cache-from: type=registry,ref=ghcr.io/${{ matrix.owner }}/subwave-build-cache:${{ matrix.svc }}
+          cache-to: type=registry,ref=ghcr.io/${{ matrix.owner }}/subwave-build-cache:${{ matrix.svc }},mode=max,image-manifest=true,oci-mediatypes=true
+      - name: Summary
+        run: echo "Built \`${{ matrix.ref }}\` (input ${{ matrix.input }}, head ${{ github.sha }})" >> "$GITHUB_STEP_SUMMARY"
+
+  # Weekly: keep the newest 8 images per package (a rollback re-pulls one),
+  # and drop the cache package's untagged leftovers. Registry-side only.
+  cleanup:
+    if: github.repository == 'Lefuneste83/subwave' && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [subwave-controller, subwave-web, subwave-broadcast, subwave-analyzer-cuda]
+    steps:
+      - uses: actions/delete-package-versions@v5
+        with:
+          package-name: ${{ matrix.package }}
+          package-type: container
+          min-versions-to-keep: 8
+  cleanup-cache:
+    if: github.repository == 'Lefuneste83/subwave' && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/delete-package-versions@v5
+        with:
+          package-name: subwave-build-cache
+          package-type: container
+          min-versions-to-keep: 0
+          delete-only-untagged-versions: "true"
