@@ -112,15 +112,22 @@ function hotMixSeamText(seam: string, p: SeamRecord): string {
 // the ordinary seam should leave an ordinary row. `title` is the full account
 // for the hover, including the DJ's own ask.
 export function historySeamLine(p: SeamRecord): { text: string; title: string } | null {
-  const seam = p.transition && p.transition !== 'Normal' ? p.transition : null;
+  // A row from before the seam record (or the first song after a restart) has
+  // no transition: nothing to say. A plain seam ('Normal') reads "Crossfade",
+  // what the mixer played, so every recorded row says how the song came in.
+  const seam = p.transition || null;
   const drops = formatDrops(p.transitionDrops);
   if (!seam && !drops) return null;
   // 'After jingle' / 'After bed' / 'After break': something the mixer placed
   // between the two songs owned the seam, so it reads as what came before.
   const after = seam?.startsWith('After ') ? seam.slice('After '.length).toLowerCase() : null;
-  // A Hot Mix seam names itself ("Hot Mix · Beat"): it reads as the seam's
-  // kind, where an effect reads as what the track came in on.
-  const seamText = !seam ? null : after ? `after a ${after}` : hotMixTierOf(seam) ? hotMixSeamText(seam, p) : `in on ${seam}`;
+  // Every other seam names itself: "Crossfade", "Dissolve", "Washout + Sweep",
+  // "Hot Mix · Beat · 123 BPM · 4A".
+  const seamText = !seam ? null
+    : after ? `after a ${after}`
+    : seam === 'Normal' ? 'Crossfade'
+    : hotMixTierOf(seam) ? hotMixSeamText(seam, p)
+    : seam;
   const text = [seamText, drops].filter(Boolean).join(' · ');
   const cameIn = p.transition == null ? null
     : p.transition === 'Normal' ? 'Came in on a plain crossfade'

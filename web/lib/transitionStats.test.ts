@@ -58,21 +58,22 @@ test('formatDrops names each drop, marks the auto washout, and is null when empt
   assert.equal(formatDrops(null), null);
 });
 
-test('historySeamLine stays silent for legacy rows and plain seams with nothing dropped', () => {
+test('historySeamLine stays silent for legacy rows, and names a plain seam a crossfade', () => {
   assert.equal(historySeamLine({}), null);
   assert.equal(historySeamLine({ transition: null, transitionAsk: null, transitionDrops: null }), null);
-  assert.equal(historySeamLine({ transition: 'Normal', transitionAsk: 'normal', transitionDrops: [] }), null);
+  assert.deepEqual(historySeamLine({ transition: 'Normal', transitionAsk: 'normal', transitionDrops: [] }),
+    { text: 'Crossfade', title: 'Came in on a plain crossfade\nDJ asked for: Normal' });
 });
 
 test('historySeamLine names the effect seam and any drops, with the ask in the hover', () => {
   assert.deepEqual(
     historySeamLine({ transition: 'Washout + Sweep', transitionAsk: 'sweep', transitionDrops: null }),
-    { text: 'in on Washout + Sweep', title: 'Came in on: Washout + Sweep\nDJ asked for: Sweep' },
+    { text: 'Washout + Sweep', title: 'Came in on: Washout + Sweep\nDJ asked for: Sweep' },
   );
   assert.deepEqual(
     historySeamLine({ transition: 'Normal', transitionAsk: 'chop', transitionDrops: [{ effect: 'chop', reason: 'jingle-seam' }] }),
     {
-      text: 'Chop dropped: Jingle in between',
+      text: 'Crossfade · Chop dropped: Jingle in between',
       title: 'Came in on a plain crossfade\nDJ asked for: Chop\nChop dropped: Jingle in between',
     },
   );
@@ -122,7 +123,7 @@ test('historySeamLine adds a Hot Mix seam\'s tempo and key after its tier, when 
   assert.equal(historySeamLine({ transition: 'Hot Mix · Beat', mixBpm: 122.5, mixKey: null })?.text, 'Hot Mix · Beat · 122.5 BPM');
   assert.equal(historySeamLine({ transition: 'Hot Mix · Safe', mixBpm: null, mixKey: '8A' })?.text, 'Hot Mix · Safe · 8A');
   // Only a Hot Mix seam carries them.
-  assert.equal(historySeamLine({ transition: 'Washout', mixBpm: 120, mixKey: '1A' })?.text, 'in on Washout');
+  assert.equal(historySeamLine({ transition: 'Washout', mixBpm: 120, mixKey: '1A' })?.text, 'Washout');
 });
 
 test('historySeamLine ends a Hot Mix row with why it stopped short of the phrase mix', () => {
