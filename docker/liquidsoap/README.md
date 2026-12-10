@@ -1,9 +1,10 @@
-# Liquidsoap 2.4.6
+# Liquidsoap 2.4.7
 
 Both the broadcast and AIO images run the stock upstream
-`savonet/liquidsoap:v2.4.6` release, pinned by its multi-platform manifest
-digest. Keep the `liquidsoap` stage identical in both Dockerfiles; CI compares
-the two executables.
+`savonet/liquidsoap:v2.4.7` release, pinned by its multi-platform manifest
+digest (`sha256:df13c9fd…`, linux/amd64 and linux/arm64). Keep the
+`liquidsoap` stage identical in both Dockerfiles; CI compares the two
+executables.
 
 Two things travel with the base-image swap, both under the encoders:
 
@@ -28,6 +29,34 @@ Two things travel with the base-image swap, both under the encoders:
   keeps it on Debian's build (`3.100-6`), as it does the AIO's CLI `ffmpeg`.
   MP3 encoding therefore moves from DMO's lame to Debian's, both the same
   upstream 3.100.
+
+**2.4.7** (5 Dec 2026) is a security release on top of 2.4.6, and the mixer
+renders bit-identical on both: every `scripts/fx-render-test.sh` render and
+the Hot Mix checks hash the same, `scripts/stem-seam-test.sh` (cue-in landings
+included) logs the same placements, and `scripts/liquidsoap-jingle-swap.py`,
+`scripts/liquidsoap-resume-fallback.py` and the image smoke give the same
+verdicts, at the same live-mixer CPU. The stdlib differs only in
+`harbor.http.static`.
+
+- **LSA-2026-001**: `http.transport.ssl` did not verify the server's host
+  name, which affects `output.icecast` over TLS. **LSA-2026-002**: a path
+  traversal in `harbor.http.static`. Neither reaches this station: every
+  `output.icecast` in `radio.liq` speaks plain HTTP to the local Icecast,
+  there is no `harbor` input or output, and `subhttp:` downloads go through
+  `curl`, not Liquidsoap's HTTP client. The bump is hygiene, not a fix.
+- **`fade.out(track_sensitive=true)`** played the end of a track at full
+  volume when the track ended mid-frame (a `liq_cue_out` off the 20 ms grid):
+  `amplify` now applies a change of its coefficient on a frame with a track
+  mark only from the mark on (savonet/liquidsoap#5527). `radio.liq` never
+  passes `track_sensitive=true` to a fade, and its show-boundary fade (a
+  `liq_cue_out` off the grid through `dj_transition`'s `fade.out`) and the
+  per-track `liq_amplify` bus render sample-identical on both releases; the
+  stock repro (a 3 s fade over a track cut 541 samples into a frame) is 49 dB
+  down in its last full frame, then back at full level for those 541 samples
+  on 2.4.6, and stays 49 dB down on 2.4.7.
+- savonet/liquidsoap#5717 (`cross` drops the outgoing track's sub-frame
+  remainder after a delayed incoming side) is unchanged: 144 samples on the
+  issue's repro on both, so Hot Mix still waits for 2.5 for that one.
 
 2.4.6 is the minimum, for two upstream fixes:
 

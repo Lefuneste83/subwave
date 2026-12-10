@@ -853,7 +853,7 @@ def dj_transition(a, b) =
   # `cross` buffered. Without it each clip seam was off by the frame cross
   # dropped (~20ms flam, scripts/stem-seam-test.sh). Both fades run over the
   # lead, from the clip's entry, so they end together and sum to unity.
-  # The delay is a blank(), which is sample-accurate on 2.4.6 only: on 2.4.5 a
+  # The delay is a blank(), which is sample-accurate on 2.4.6 and 2.4.7 only: on 2.4.5 a
   # transition that starts mid-frame counts its partial first frame whole, so
   # the clip arrives up to one frame early (savonet/liquidsoap#5296's family).
   clip_meta =
