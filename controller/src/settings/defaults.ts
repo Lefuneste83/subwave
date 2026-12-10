@@ -758,6 +758,11 @@ export const DEFAULTS = {
     // Off: the decision before it, and every structure measured under it is
     // refused at once; `npm run grid-apply` then writes today's bars back.
     barsFromKicks: false,
+    // A phrase-mix seam may keep a long grid segment's beat line through a
+    // short edge segment the tracker re-locked on (an outro's off-beats, an
+    // intro before the main segment): music/grid-continuity-policy.ts. Off:
+    // every phrase window the grid splits is refused as before.
+    phraseMainLine: false,
   },
   // Transition scheduling + stem-blend rendering (docs/stem-transitions-research.md).
   transitions: {

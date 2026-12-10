@@ -463,6 +463,49 @@ test('phrase mix off: exactly the seam it always was, structure or not', async (
   assert.doesNotMatch(logText(), /phrase mix/);
 });
 
+test('phrase mix on, an outro the grid split half a beat off: refused as before, placed with audio.phraseMainLine', async () => {
+  await onAir({ enabled: true, phraseMix: true });
+  // A's grid: the main segment to 210 s, then a 40-beat outro the tracker
+  // re-locked half a beat off it. The window (bar 101, 200.5 s, +8 bars) runs
+  // past the main segment's end.
+  const id = 'out-edge-120';
+  db.upsertTrackMeta(id, { title: id, artist: 'A', album: id, duration: 300 } as never);
+  db.writeGrid(id, {
+    ...answer(120, 500),
+    segments: [
+      { anchorMs: 500, periodUs: 500_000, beats: 420, downbeatMs: 500 },
+      { anchorMs: 210_750, periodUs: 500_000, beats: 40, downbeatMs: 210_750 },
+    ],
+  });
+  structure(id, 500, 2_000_000, 150, 20, 100);
+  const E = { id, title: id, artist: 'A', album: id, duration: 300 };
+  let p = pairOf(E, B);
+  await plan(p.item, p.successor);
+  assert.match(logText(), /phrase mix not used for "out-edge-120" → "in-123" \(the phrase window's outgoing downbeat is not on a trusted grid, or its overlap does not fit there\): beat mix as before/);
+  assert.equal(p.successor.hotMixWhy, 'grid-unsteady');
+  assert.equal(p.successor.mixIn?.punchSec, undefined);
+  queue.djLog.length = 0;
+  await settings.update({ audio: { phraseMainLine: true } });
+  try {
+    p = pairOf(E, B);
+    await plan(p.item, p.successor);
+    assert.doesNotMatch(logText(), /phrase mix not used/);
+    assert.ok(p.item.mixOut && p.successor.mixIn, logText());
+    assert.ok(Math.abs(p.item.mixOut.outCueSec - (0.5 + 108 * 2)) < 1e-3, `${p.item.mixOut.outCueSec}`);
+    assert.ok(Math.abs(p.successor.mixIn.inCueSec - bBarSec(57)) < 1e-3, `${p.successor.mixIn.inCueSec}`);
+    assert.equal(p.successor.mixIn.punchSec, p.item.mixOut.leadSec);
+    assert.equal(nextTransitionLabel(p.item, { ...p.successor, sent: true }), 'Hot Mix · Phrase');
+    // A window the plain grid holds plans the same with the switch on.
+    queue.djLog.length = 0;
+    const q = pairOf(A, B);
+    await plan(q.item, q.successor);
+    assert.ok(Math.abs(q.item.mixOut!.outCueSec - (0.5 + 108 * 2)) < 1e-3);
+    assert.ok(Math.abs(q.successor.mixIn!.inCueSec - bBarSec(57)) < 1e-3);
+  } finally {
+    await settings.update({ audio: { phraseMainLine: false } });
+  }
+});
+
 test('phrase length 16 without the phrase mix: a 64-beat overlap on the searched seam', async () => {
   await onAir({ enabled: true, phraseBars: 16 });
   const { item, successor } = pairOf(A, B);

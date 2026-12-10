@@ -2353,10 +2353,13 @@ class Queue {
         // The window's own length: the incoming intro may hold fewer bars
         // than the show asks, and the kick lands on the cut only when the
         // overlap is exactly the bars the window counted back.
+        // `audio.phraseMainLine`: the window may lean on a main grid line
+        // through a short edge segment (music/grid-continuity-policy.ts).
         const v = hotMixSeam.planHotMixSeam({
           ...seamInput,
           overlapBeats: w.bars * 4,
-          window: { aStartSec: w.aStartSec, bEntrySec: w.bEntrySec },
+          window: { aStartSec: w.aStartSec, bEntrySec: w.bEntrySec, bPunchSec: w.bPunchSec },
+          ...(settings.get()?.audio?.phraseMainLine === true ? { mainLine: true } : {}),
         });
         if (v.ok) {
           verdict = v;

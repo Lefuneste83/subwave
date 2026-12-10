@@ -1305,6 +1305,9 @@ export async function load() {
       barsOnMainSegment: stored.audio?.barsOnMainSegment === true,
       // Likewise (music/grid-policy.ts, the kick case).
       barsFromKicks: stored.audio?.barsFromKicks === true,
+      // Likewise: absent or malformed is off, every phrase window a grid
+      // splits refused as before (music/grid-continuity-policy.ts).
+      phraseMainLine: stored.audio?.phraseMainLine === true,
     },
     transitions: {
       pairDrain: typeof stored.transitions?.pairDrain === 'boolean' ? stored.transitions.pairDrain : DEFAULTS.transitions.pairDrain,
@@ -2584,6 +2587,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       'stemOrphanPurgeEnabled',
       'barsOnMainSegment',
       'barsFromKicks',
+      'phraseMainLine',
     ] as const) {
       if (au[k] !== undefined) (next.audio as Record<string, unknown>)[k] = au[k];
     }

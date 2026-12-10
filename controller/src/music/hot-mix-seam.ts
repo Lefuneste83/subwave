@@ -35,6 +35,14 @@
 // and is refused too; otherwise that kick plays exactly `leadSec` after the
 // incoming track starts (`bPunchSec`).
 //
+// With `mainLine` (the station's `audio.phraseMainLine`, off by default) a
+// phrase window may also lean on a long segment's line through a short edge
+// segment of the grid (music/grid-continuity-policy.ts decides how far): the
+// outgoing overlap past its segment's end into the track's short last one, the
+// incoming entry in the track's short first one on the main line lent back.
+// It is tried only where the window would otherwise be refused, so a seam
+// planned without it plans the same with it.
+//
 // Timelines. Liquidsoap stretches by OUTPUT seconds since the track started
 // (the factor is a function of what the stretch has emitted, never of input
 // time, which soundtouch reads ahead). An outgoing track that was itself the
@@ -43,6 +51,7 @@
 // rule exactly, so the ramp and the overlap land where the mixer will play
 // them.
 import type { GridSegment } from './library-db/grid.js';
+import { incomingMainLineSegment, outgoingMainLineEndSec } from './grid-continuity-policy.js';
 
 export const SYNC_MAX_PCT = 6;
 export const OVERLAP_BEATS = 32;
@@ -54,6 +63,8 @@ export const IN_DOWNBEAT_MAX_SEC = 30;
 // A phrase window's times (structure bars, stored to the ms) find their grid
 // downbeat within this.
 export const WINDOW_MATCH_SEC = 0.03;
+// A stored downbeat is rounded to the ms: a main-line reach allows that much.
+const MAIN_LINE_ROUNDING_SEC = 0.005;
 // A segment's period must agree with the track's tempo to within this.
 const PERIOD_AGREE = 0.01;
 // The mixer refuses a factor outside [0.85, 1.15]; stay well inside it.
@@ -70,13 +81,15 @@ export interface SeamSide {
   bpm: number | null;
 }
 
-// File seconds of the two downbeats a phrase window names.
-export interface SeamWindow { aStartSec: number; bEntrySec: number }
+// File seconds of the two downbeats a phrase window names, and the incoming
+// track's first hard kick (read only with `mainLine`).
+export interface SeamWindow { aStartSec: number; bEntrySec: number; bPunchSec?: number }
 
 export interface SeamInput {
   stepPct: number;
   overlapBeats?: number;        // the overlap, in beats of A (default OVERLAP_BEATS)
   window?: SeamWindow | null;   // a phrase window: both downbeats named
+  mainLine?: boolean;           // the window may lean on a main line through a short edge segment
   a: SeamSide & {
     cueInSec: number;           // where the outgoing track started (its own trim)
     endSec: number;             // its effective end: duration, trim, cap
@@ -232,25 +245,35 @@ export function planHotMixSeam(input: SeamInput): SeamVerdict {
       if (at >= bCue - 1e-6 && at - bCue <= IN_DOWNBEAT_MAX_SEC) picks.push({ seg, at });
     }
   }
-  if (!picks.length) {
-    return { ok: false, reason: win ? 'the phrase window\'s incoming downbeat is not on a trusted grid' : 'no downbeat near the incoming track\'s start' };
-  }
+  // The main line lent back over a short first segment, tried last.
+  const mainLine = !!(win && input.mainLine);
+  const lent = mainLine ? incomingMainLineSegment(input.b.segments, bBar, win!, overlapBeats, WINDOW_MATCH_SEC) : null;
+  const lentPick = lent && trustedSegments({ ...input.b, segments: [lent] }).length ? { seg: lent, at: segStart(lent) } : null;
+  const noPick: SeamVerdict = { ok: false, reason: win ? 'the phrase window\'s incoming downbeat is not on a trusted grid' : 'no downbeat near the incoming track\'s start' };
+  if (!picks.length && !lentPick) return noPick;
   picks.sort((x, y) => x.at - y.at);
 
   // The outgoing tempo at its end: the last trusted segment before its end.
   const aEnd = input.a.endSec;
   const aSegsBefore = aSegs.filter((seg) => segStart(seg) < aEnd).sort((x, y) => segStart(y) - segStart(x));
-  if (!aSegsBefore.length) return { ok: false, reason: 'no trusted beat grid before the outgoing track\'s end' };
+  if (!aSegsBefore.length) return picks.length ? { ok: false, reason: 'no trusted beat grid before the outgoing track\'s end' } : noPick;
 
-  let first: SeamVerdict | null = null;
+  let first: SeamVerdict | null = picks.length ? null : noPick;
   for (const bPick of picks) {
-    const v = planFrom(bPick);
+    const v = planFrom(bPick, false);
     if (v.ok) return v;
     first ??= v;
   }
+  // Only where the window is refused without it: the plan as before first.
+  if (mainLine) {
+    for (const bPick of [...picks, ...(lentPick ? [lentPick] : [])]) {
+      const v = planFrom(bPick, true);
+      if (v.ok) return v;
+    }
+  }
   return first!;
 
-  function planFrom(bPick: { seg: GridSegment; at: number }): SeamVerdict {
+  function planFrom(bPick: { seg: GridSegment; at: number }, leanOnMainLine: boolean): SeamVerdict {
   const pB = periodOf(bPick.seg);
   const bBpmNative = 60 / pB;
   for (const aSeg of aSegsBefore) {
@@ -285,9 +308,14 @@ export function planHotMixSeam(input: SeamInput): SeamVerdict {
     // A window names its D: the one downbeat at its start, or none here.
     const dbs = downbeats(aSeg, aBar).reverse()
       .filter((D) => !win || Math.abs(D - win.aStartSec) <= WINDOW_MATCH_SEC + 1e-9);
+    // How far the overlap may run on this segment's line: one beat past its
+    // last, or with the main line through a short last segment, further
+    // (a stored downbeat's ms rounding allowed).
+    const reach = leanOnMainLine ? outgoingMainLineEndSec(input.a.segments, aSeg, aBar) : null;
+    const fitsBy = Math.max(segEnd(aSeg) + pA + 1e-6, reach != null ? reach + MAIN_LINE_ROUNDING_SEC : -Infinity);
     for (const D of dbs) {
       if (D + overlapSrc > aEnd + 1e-6) continue;
-      if (D + overlapSrc > segEnd(aSeg) + pA + 1e-6) continue;
+      if (D + overlapSrc > fitsBy) continue;
       if (D - rampSrc < segStart(aSeg) - 1e-6) break;
       const relD = D - input.a.cueInSec;
       if (relD - rampSrc <= 0) break;
