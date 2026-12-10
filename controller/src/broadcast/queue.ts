@@ -24,8 +24,9 @@ import { gridPolicyOptions } from '../music/grid-policy-options.js';
 import * as bassPots from '../music/bass-pot-policy.js';
 import * as safeOutPolicy from '../music/safe-out-policy.js';
 import * as percussionPhase from '../music/percussion-phase.js';
+import * as percPhasePolicy from '../music/percussion-phase-policy.js';
 import { hotMixOf } from '../music/hot-mix-policy.js';
-import { getGrid, getStructure, gridHeadTempo } from '../music/library-db.js';
+import { getGrid, getStoredPhaseRow, getStructure, gridHeadTempo } from '../music/library-db.js';
 import { phraseStructureOf, planPhraseWindow, type ExitAnchor, type PhraseWindow } from '../music/phrase-mix-policy.js';
 import type { StructurePoints } from '../music/structure-policy.js';
 import * as cueLanding from '../music/cue-landing.js';
@@ -489,6 +490,22 @@ type GridRow = NonNullable<ReturnType<typeof getGrid>>;
 function headTempoFor(id: string | null | undefined): number | null {
   if (!id) return null;
   try { return gridHeadTempo(id); } catch { return null; }
+}
+
+// One side's stored percussion phase (music/percussion-phase-policy.ts), read
+// only on the structure the phrase mix reads (the same line as
+// phraseWindowOf): null with none, or one measured on another grid or
+// structure.
+function storedPhaseFor(id: string | null | undefined, grid: GridRow | null): percPhasePolicy.StoredPhase | null {
+  if (!id || !grid) return null;
+  try {
+    const st = getStructure(id);
+    if (st?.status !== 'ok') return null;
+    const line = structureLineOf(grid, headTempoFor(id), gridPolicyOptions());
+    return percPhasePolicy.storedPhaseOf(getStoredPhaseRow(id), { line, gridAt: st.gridAt, measuredAt: st.measuredAt });
+  } catch {
+    return null;
+  }
 }
 
 function phraseWindowOf(
@@ -2383,6 +2400,7 @@ class Queue {
     let waitSec = 0;
     const plannedInCueSec = plan.inCueSec;
     const budgetMs = beatPhaseBudgetMs(this.remainingUntilItemNeeded(item));
+    let liveVerdict: percussionPhase.PhaseVerdict | null = null;
     if (budgetMs > 0) {
       const sourceOf = (t: Track) => {
         try {
@@ -2397,6 +2415,7 @@ class Queue {
           percussionPhase.measureBeatOffset(bSrc, plan.bOverlapBeats, { timeoutMs: budgetMs }),
         ]);
         const v = percussionPhase.percussionPhase(oa.offset, ob.offset, plan.bStart.tempo, plan.aEnd?.tempo ?? 1);
+        liveVerdict = v;
         if (v.ok) {
           const moved = hotMixSeam.shiftInCue(plan.inCueSec, v.cueShiftSec);
           plan.inCueSec = moved.inCueSec;
@@ -2410,6 +2429,36 @@ class Queue {
           phaseNote = `beat phase unknown (${why}): grid on grid`;
         }
       }
+    }
+    // The stored percussion phase (music/percussion-phase-policy.ts decides):
+    // only with its switch on, only where the live check above refused or
+    // never ran, and the booth line names the source either way.
+    if (settings.get()?.audio?.percussionPhaseStored === true) {
+      const choice = percPhasePolicy.seamPhaseOf({
+        live: liveVerdict,
+        a: storedPhaseFor(item.track.id, aGrid),
+        b: storedPhaseFor(successor.track.id, bGrid),
+        aBeats: plan.aOverlapBeats,
+        bBeats: plan.bOverlapBeats,
+        r: plan.bStart.tempo,
+        q: plan.aEnd?.tempo ?? 1,
+      });
+      if (choice.source === 'stored') {
+        const ms = Math.round(choice.lateSec * 1000);
+        if (choice.cueShiftSec) {
+          const moved = hotMixSeam.shiftInCue(plan.inCueSec, choice.cueShiftSec);
+          plan.inCueSec = moved.inCueSec;
+          waitSec = moved.waitSec;
+        }
+        phaseNote = `percussion ${ms >= 0 ? '+' : ''}${ms} ms apart on the stored phases (${choice.windows.join(' → ')}), ${!choice.cueShiftSec
+          ? `under ${percPhasePolicy.STORED_MIN_SEC * 1000} ms: grid on grid`
+          : waitSec
+            ? `cue-in at the file's start and the incoming side waits ${Math.round(waitSec * 1000)} ms`
+            : 'cue-in moved'}`;
+      } else if (choice.source === 'none' && choice.reason) {
+        phaseNote = `${phaseNote}; stored phase refused (${choice.reason})`;
+      }
+      phaseNote = `${phaseNote}; phase source ${choice.source}`;
     }
     const potsBuilt = await this._hotMixPotsBuilt();
     const safeBuilt = await this._hotMixSafeBuilt();

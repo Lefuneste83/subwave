@@ -4692,6 +4692,9 @@ export const audioPatchSchema = settingsBlockOf({
   barsOnMainSegment: settingsBoolLike(),
   // Bars from the kicks (controller music/bar-phase-policy.ts): off by default.
   barsFromKicks: settingsBoolLike(),
+  // The Hot Mix seam's stored percussion phase (controller
+  // music/percussion-phase-policy.ts): off by default.
+  percussionPhaseStored: settingsBoolLike(),
 });
 
 // Track-selection windows that are neither LLM config nor stream config, and

@@ -1,0 +1,1026 @@
+{
+"note": "The 15 seams the operator judged blind (seam-baseline, 10 Dec 2026): accepted = his accepted incoming offsets, ms, + = incoming later. Pairs 3 and 12 fit no onset measure (ANALYSIS.md). Beats in file seconds as the branch planner placed the overlap; stored windows as the branch measured them. Beats are [first, step, count].",
+"pairs": [
+{
+"pair": 1,
+"outgoing": "Rodar",
+"incoming": "The Global Spoof",
+"phrased": false,
+"live": {
+"ok": false,
+"why": "no clear on-beat percussion in the outgoing track"
+},
+"r": 1.00005,
+"q": 1,
+"a": {
+"exit": {
+"fromSec": 261.414,
+"toSec": 322.856,
+"offsetMs": -24.9,
+"spreadMs": 2.3,
+"kept": 7,
+"subs": 8
+},
+"end": {
+"fromSec": 338.216,
+"toSec": 368.937,
+"offsetMs": -26,
+"spreadMs": 0.6,
+"kept": 3,
+"subs": 3
+}
+},
+"b": {
+"entry": {
+"fromSec": 1.904,
+"toSec": 24.946,
+"offsetMs": 3.1,
+"spreadMs": 1.7,
+"kept": 3,
+"subs": 3
+},
+"open": {
+"fromSec": 1.904,
+"toSec": 32.627,
+"offsetMs": 2.5,
+"spreadMs": 2.5,
+"kept": 4,
+"subs": 4
+}
+},
+"accepted": [
+-40,
+-40
+],
+"explained": true,
+"aBeats": [
+336.2963,
+0.480017,
+65
+],
+"bBeats": [
+1.904,
+0.480041,
+64
+],
+"replay": {
+"source": "stored",
+"lateSec": 0.0285,
+"cueShiftSec": 0.028501,
+"windows": [
+"end",
+"open"
+]
+}
+},
+{
+"pair": 2,
+"outgoing": "Capri",
+"incoming": "Express (The Illustrated Man Remix)",
+"phrased": false,
+"live": {
+"ok": true,
+"ms": -2
+},
+"r": 1.000014,
+"q": 1,
+"a": {
+"exit": {
+"fromSec": 390.258,
+"toSec": 453.915,
+"offsetMs": -12.3,
+"spreadMs": 7.7,
+"kept": 8,
+"subs": 8
+},
+"end": {
+"fromSec": 421.478,
+"toSec": 453.915,
+"offsetMs": -5.6,
+"spreadMs": 7,
+"kept": 4,
+"subs": 4
+}
+},
+"b": {
+"entry": {
+"fromSec": 0.164,
+"toSec": 27.481,
+"offsetMs": -14.4,
+"spreadMs": 0.3,
+"kept": 3,
+"subs": 3
+},
+"open": {
+"fromSec": 0.164,
+"toSec": 31.384,
+"offsetMs": -14.4,
+"spreadMs": 0.4,
+"kept": 4,
+"subs": 4
+}
+},
+"accepted": [
+0,
+0
+],
+"explained": true,
+"aBeats": [
+392.2096,
+0.487803,
+65
+],
+"bBeats": [
+0.164,
+0.487809,
+65
+],
+"replay": {
+"source": "live",
+"lateSec": -0.002,
+"cueShiftSec": -0.002000028
+}
+},
+{
+"pair": 3,
+"outgoing": "The Rocks",
+"incoming": "Second Chance (Extended Mix)",
+"phrased": false,
+"live": {
+"ok": true,
+"ms": -1
+},
+"r": 1.008067,
+"q": 1,
+"a": {
+"exit": {
+"fromSec": 407.056,
+"toSec": 469.222,
+"why": "windows disagree",
+"subs": 8
+},
+"end": {
+"fromSec": 439.697,
+"toSec": 471.142,
+"why": "windows disagree",
+"subs": 4
+}
+},
+"b": {
+"entry": {
+"fromSec": 85.417,
+"toSec": 116.385,
+"why": "windows disagree",
+"subs": 4
+},
+"open": {
+"fromSec": 0.255,
+"toSec": 31.223,
+"offsetMs": -10.7,
+"spreadMs": 0.9,
+"kept": 4,
+"subs": 4
+}
+},
+"accepted": [
+-20,
+-20
+],
+"explained": false,
+"aBeats": [
+420.4964,
+0.480005,
+65
+],
+"bBeats": [
+0.255,
+0.483877,
+65
+],
+"replay": {
+"source": "live",
+"lateSec": -0.001,
+"cueShiftSec": -0.001008067
+}
+},
+{
+"pair": 4,
+"outgoing": "Relentless",
+"incoming": "Alone With You (Extended Mix)",
+"phrased": false,
+"live": {
+"ok": true,
+"ms": 5
+},
+"r": 1.024396,
+"q": 1,
+"a": {
+"exit": {
+"fromSec": 480.181,
+"toSec": 535.181,
+"offsetMs": -16.1,
+"spreadMs": 0.3,
+"kept": 5,
+"subs": 7
+},
+"end": {
+"fromSec": 504.943,
+"toSec": 535.181,
+"offsetMs": -16.1,
+"spreadMs": 0,
+"kept": 2,
+"subs": 3
+}
+},
+"b": {
+"entry": {
+"fromSec": 48.793,
+"toSec": 80.013,
+"offsetMs": -12.1,
+"spreadMs": 0.1,
+"kept": 4,
+"subs": 4
+},
+"open": {
+"fromSec": 0.012,
+"toSec": 31.232,
+"offsetMs": -11.6,
+"spreadMs": 0.1,
+"kept": 4,
+"subs": 4
+}
+},
+"accepted": [
+-10,
+0
+],
+"explained": true,
+"aBeats": [
+491.6092,
+0.476192,
+65
+],
+"bBeats": [
+0.012,
+0.487809,
+65
+],
+"replay": {
+"source": "live",
+"lateSec": 0.005,
+"cueShiftSec": 0.005121980000000001
+}
+},
+{
+"pair": 5,
+"outgoing": "In My Blood",
+"incoming": "Matter Of Time (Fur Coat Remix)",
+"phrased": false,
+"live": {
+"ok": true,
+"ms": 1
+},
+"r": 1.016115,
+"q": 1,
+"a": {
+"exit": {
+"fromSec": 299.072,
+"toSec": 344.787,
+"offsetMs": -22.6,
+"spreadMs": 0.1,
+"kept": 5,
+"subs": 5
+},
+"end": {
+"fromSec": 314.31,
+"toSec": 344.787,
+"offsetMs": -22.6,
+"spreadMs": 0.1,
+"kept": 3,
+"subs": 3
+}
+},
+"b": {
+"entry": {
+"fromSec": 62.585,
+"toSec": 93.552,
+"offsetMs": -21,
+"spreadMs": 0.2,
+"kept": 4,
+"subs": 4
+},
+"open": {
+"fromSec": 0.65,
+"toSec": 31.617,
+"offsetMs": -21.4,
+"spreadMs": 0.2,
+"kept": 4,
+"subs": 4
+}
+},
+"accepted": [
+0,
+10
+],
+"explained": true,
+"aBeats": [
+312.4056,
+0.476194,
+65
+],
+"bBeats": [
+0.65,
+0.483867,
+64
+],
+"replay": {
+"source": "live",
+"lateSec": 0.001,
+"cueShiftSec": 0.0010161150000000002
+}
+},
+{
+"pair": 6,
+"outgoing": "Pompui",
+"incoming": "Íntima",
+"phrased": false,
+"live": {
+"ok": true,
+"ms": -1
+},
+"r": 1.008202,
+"q": 1,
+"a": {
+"exit": {
+"fromSec": 405.869,
+"toSec": 470.016,
+"why": "windows disagree",
+"subs": 8
+},
+"end": {
+"fromSec": 437.088,
+"toSec": 470.016,
+"offsetMs": -4.1,
+"spreadMs": 0.6,
+"kept": 4,
+"subs": 4
+}
+},
+"b": {
+"entry": {
+"fromSec": 0.039,
+"toSec": 31.515,
+"offsetMs": -12.9,
+"spreadMs": 0.2,
+"kept": 4,
+"subs": 4
+},
+"open": {
+"fromSec": 0.039,
+"toSec": 31.515,
+"offsetMs": -12.9,
+"spreadMs": 0.2,
+"kept": 4,
+"subs": 4
+}
+},
+"accepted": [
+-20,
+-10
+],
+"explained": true,
+"aBeats": [
+407.8198,
+0.487806,
+65
+],
+"bBeats": [
+0.039,
+0.491806,
+65
+],
+"replay": {
+"source": "live",
+"lateSec": -0.001,
+"cueShiftSec": -0.0010082020000000001
+}
+},
+{
+"pair": 7,
+"outgoing": "Signed My Name (Original Mix)",
+"incoming": "Rodar",
+"phrased": false,
+"live": {
+"ok": false,
+"why": "no clear on-beat percussion in the outgoing track"
+},
+"r": 0.983831,
+"q": 1,
+"a": {
+"exit": {
+"fromSec": 138.579,
+"toSec": 200.991,
+"why": "windows disagree",
+"subs": 8
+},
+"end": {
+"fromSec": 325.908,
+"toSec": 357.096,
+"offsetMs": -16.3,
+"spreadMs": 2.4,
+"kept": 4,
+"subs": 4
+}
+},
+"b": {
+"entry": {
+"fromSec": 31.005,
+"toSec": 61.73,
+"offsetMs": -16.4,
+"spreadMs": 1.4,
+"kept": 3,
+"subs": 4
+},
+"open": {
+"fromSec": 0.281,
+"toSec": 31.005,
+"offsetMs": -12.1,
+"spreadMs": 4.7,
+"kept": 4,
+"subs": 4
+}
+},
+"accepted": [
+-30,
+-30
+],
+"explained": true,
+"aBeats": [
+296.6309,
+0.487956,
+65
+],
+"bBeats": [
+0.281,
+0.480067,
+65
+],
+"replay": {
+"source": "none",
+"reason": null
+}
+},
+{
+"pair": 8,
+"outgoing": "Man With a Guitar (Extended Mix)",
+"incoming": "Siren",
+"phrased": false,
+"live": {
+"ok": true,
+"ms": 1
+},
+"r": 0.99999,
+"q": 1,
+"a": {
+"exit": {
+"fromSec": 307.221,
+"toSec": 355.221,
+"offsetMs": -17.6,
+"spreadMs": 0.5,
+"kept": 6,
+"subs": 6
+},
+"end": {
+"fromSec": 324.501,
+"toSec": 355.221,
+"offsetMs": -17.8,
+"spreadMs": 1,
+"kept": 4,
+"subs": 4
+}
+},
+"b": {
+"entry": {
+"fromSec": 0.01,
+"toSec": 30.738,
+"offsetMs": -17.2,
+"spreadMs": 0.3,
+"kept": 2,
+"subs": 4
+},
+"open": {
+"fromSec": 0.01,
+"toSec": 30.738,
+"offsetMs": -17.2,
+"spreadMs": 0.3,
+"kept": 2,
+"subs": 4
+}
+},
+"accepted": [
+0,
+0
+],
+"explained": true,
+"aBeats": [
+322.581,
+0.480006,
+65
+],
+"bBeats": [
+15.378,
+0.480002,
+65
+],
+"replay": {
+"source": "live",
+"lateSec": 0.001,
+"cueShiftSec": 0.00099999
+}
+},
+{
+"pair": 9,
+"outgoing": "After Work ft. Roy Filip",
+"incoming": "Africanism",
+"phrased": false,
+"live": {
+"ok": false,
+"why": "no clear on-beat percussion in the outgoing track"
+},
+"r": 0.991834,
+"q": 1,
+"a": {
+"exit": {
+"fromSec": 336.444,
+"toSec": 399.358,
+"offsetMs": -25,
+"spreadMs": 2.4,
+"kept": 8,
+"subs": 8
+},
+"end": {
+"fromSec": 377.757,
+"toSec": 409.206,
+"offsetMs": -22.9,
+"spreadMs": 0.1,
+"kept": 2,
+"subs": 4
+}
+},
+"b": {
+"entry": {
+"fromSec": 31.235,
+"toSec": 62.454,
+"offsetMs": -5.6,
+"spreadMs": 0.1,
+"kept": 4,
+"subs": 4
+},
+"open": {
+"fromSec": 0.015,
+"toSec": 31.235,
+"offsetMs": -5.5,
+"spreadMs": 0.1,
+"kept": 4,
+"subs": 4
+}
+},
+"accepted": [
+-40,
+-10
+],
+"explained": true,
+"aBeats": [
+365.9533,
+0.491823,
+65
+],
+"bBeats": [
+0.015,
+0.487806,
+65
+],
+"replay": {
+"source": "stored",
+"lateSec": 0.019455,
+"cueShiftSec": 0.019296,
+"windows": [
+"exit",
+"open"
+]
+}
+},
+{
+"pair": 10,
+"outgoing": "Beacht",
+"incoming": "On My Knees (Oliver Schories Remix)",
+"phrased": false,
+"live": {
+"ok": false,
+"why": "no clear on-beat percussion in the outgoing track"
+},
+"r": 1.024604,
+"q": 1,
+"a": {
+"exit": {
+"fromSec": 222.864,
+"toSec": 285.982,
+"offsetMs": -13.2,
+"spreadMs": 0.4,
+"kept": 5,
+"subs": 8
+},
+"end": {
+"fromSec": 267.024,
+"toSec": 299.422,
+"why": "windows disagree",
+"subs": 4
+}
+},
+"b": {
+"entry": {
+"fromSec": 46.35,
+"toSec": 77.827,
+"offsetMs": -17.3,
+"spreadMs": 0.7,
+"kept": 4,
+"subs": 4
+},
+"open": {
+"fromSec": 1.103,
+"toSec": 32.579,
+"offsetMs": -15.7,
+"spreadMs": 0.8,
+"kept": 4,
+"subs": 4
+}
+},
+"accepted": [
+-20,
+10
+],
+"explained": true,
+"aBeats": [
+236.3038,
+0.480009,
+65
+],
+"bBeats": [
+1.103,
+0.491821,
+64
+],
+"replay": {
+"source": "stored",
+"lateSec": -0.002123,
+"cueShiftSec": 0,
+"windows": [
+"exit",
+"open"
+]
+}
+},
+{
+"pair": 11,
+"outgoing": "Moondriver",
+"incoming": "Je Ne Veux Pas (MMYYLO Remix)",
+"phrased": true,
+"live": {
+"ok": true,
+"ms": -9
+},
+"r": 1.000043,
+"q": 1,
+"a": {
+"exit": {
+"fromSec": 326.654,
+"toSec": 372.14,
+"offsetMs": -1.5,
+"spreadMs": 1.6,
+"kept": 5,
+"subs": 5
+},
+"end": {
+"fromSec": 340.425,
+"toSec": 372.14,
+"offsetMs": -1.5,
+"spreadMs": 0,
+"kept": 3,
+"subs": 3
+}
+},
+"b": {
+"entry": {
+"fromSec": 31.513,
+"toSec": 62.989,
+"offsetMs": -10.5,
+"spreadMs": 0.5,
+"kept": 4,
+"subs": 4
+},
+"open": {
+"fromSec": 0.036,
+"toSec": 31.513,
+"offsetMs": -9.3,
+"spreadMs": 1.6,
+"kept": 4,
+"subs": 4
+}
+},
+"accepted": [
+-20,
+10
+],
+"explained": true,
+"aBeats": [
+326.6542,
+0.4918,
+65
+],
+"bBeats": [
+31.5125,
+0.491822,
+65
+],
+"replay": {
+"source": "live",
+"lateSec": -0.009,
+"cueShiftSec": -0.009000387
+}
+},
+{
+"pair": 12,
+"outgoing": "Grouplove",
+"incoming": "Levitate (Shunus Remix)",
+"phrased": true,
+"live": {
+"ok": true,
+"ms": 13
+},
+"r": 1.016374,
+"q": 1,
+"a": {
+"exit": {
+"fromSec": 141.338,
+"toSec": 189.727,
+"offsetMs": -22.7,
+"spreadMs": 1,
+"kept": 6,
+"subs": 6
+},
+"end": {
+"fromSec": 158.758,
+"toSec": 189.727,
+"offsetMs": -22.7,
+"spreadMs": 0.4,
+"kept": 3,
+"subs": 3
+}
+},
+"b": {
+"entry": {
+"fromSec": 48.191,
+"toSec": 79.666,
+"why": "no two windows agree",
+"subs": 4
+},
+"open": {
+"fromSec": 1.234,
+"toSec": 34.42,
+"offsetMs": -9.8,
+"spreadMs": 6.1,
+"kept": 3,
+"subs": 4
+}
+},
+"accepted": [
+30,
+30
+],
+"explained": false,
+"aBeats": [
+156.8226,
+0.483883,
+65
+],
+"bBeats": [
+48.191,
+0.491806,
+64
+],
+"replay": {
+"source": "live",
+"lateSec": 0.013,
+"cueShiftSec": 0.013212862
+}
+},
+{
+"pair": 13,
+"outgoing": "Bleu Cobalt (Alican Remix)",
+"incoming": "Let Me In",
+"phrased": true,
+"live": {
+"ok": false,
+"why": "no clear on-beat percussion in the incoming track"
+},
+"r": 1.024588,
+"q": 1,
+"a": {
+"exit": {
+"fromSec": 353.443,
+"toSec": 399.523,
+"offsetMs": -6.4,
+"spreadMs": 2.3,
+"kept": 6,
+"subs": 6
+},
+"end": {
+"fromSec": 368.803,
+"toSec": 399.523,
+"offsetMs": -6.4,
+"spreadMs": 0.1,
+"kept": 4,
+"subs": 4
+}
+},
+"b": {
+"entry": {
+"fromSec": 94.467,
+"toSec": 125.942,
+"offsetMs": -34.5,
+"spreadMs": 0.8,
+"kept": 4,
+"subs": 4
+},
+"open": {
+"fromSec": 0.041,
+"toSec": 31.516,
+"offsetMs": -40.2,
+"spreadMs": 0.1,
+"kept": 4,
+"subs": 4
+}
+},
+"accepted": [
+10,
+20
+],
+"explained": true,
+"aBeats": [
+368.8032,
+0.48,
+65
+],
+"bBeats": [
+94.4668,
+0.491802,
+65
+],
+"replay": {
+"source": "stored",
+"lateSec": -0.027272,
+"cueShiftSec": -0.027943,
+"windows": [
+"exit",
+"entry"
+]
+}
+},
+{
+"pair": 14,
+"outgoing": "About The Fox & A Tiger",
+"incoming": "Everlast (Extended Mix)",
+"phrased": true,
+"live": {
+"ok": true,
+"ms": -2
+},
+"r": 0.976214,
+"q": 1,
+"a": {
+"exit": {
+"fromSec": 296.801,
+"toSec": 347.533,
+"offsetMs": -13.8,
+"spreadMs": 0.6,
+"kept": 6,
+"subs": 6
+},
+"end": {
+"fromSec": 316.313,
+"toSec": 347.533,
+"offsetMs": -13.8,
+"spreadMs": 0.3,
+"kept": 3,
+"subs": 3
+}
+},
+"b": {
+"entry": {
+"fromSec": 45.729,
+"toSec": 76.206,
+"offsetMs": -15,
+"spreadMs": 0.1,
+"kept": 2,
+"subs": 4
+},
+"open": {
+"fromSec": 0.014,
+"toSec": 30.491,
+"offsetMs": -13.9,
+"spreadMs": 0.8,
+"kept": 4,
+"subs": 4
+}
+},
+"accepted": [
+-10,
+10
+],
+"explained": true,
+"aBeats": [
+312.4108,
+0.487806,
+65
+],
+"bBeats": [
+45.7295,
+0.476203,
+65
+],
+"replay": {
+"source": "live",
+"lateSec": -0.002,
+"cueShiftSec": -0.0019524280000000002
+}
+},
+{
+"pair": 15,
+"outgoing": "Ganymed (Extended Mix)",
+"incoming": "Zodiak",
+"phrased": true,
+"live": {
+"ok": true,
+"ms": -2
+},
+"r": 0.991798,
+"q": 1,
+"a": {
+"exit": {
+"fromSec": 349.111,
+"toSec": 412.583,
+"offsetMs": -18.1,
+"spreadMs": 0.6,
+"kept": 8,
+"subs": 8
+},
+"end": {
+"fromSec": 410.599,
+"toSec": 442.335,
+"offsetMs": -18.5,
+"spreadMs": 0.1,
+"kept": 4,
+"subs": 4
+}
+},
+"b": {
+"entry": {
+"fromSec": 32.024,
+"toSec": 63.5,
+"offsetMs": -20.5,
+"spreadMs": 0.1,
+"kept": 4,
+"subs": 4
+},
+"open": {
+"fromSec": 0.549,
+"toSec": 32.024,
+"offsetMs": -20.5,
+"spreadMs": 0.1,
+"kept": 4,
+"subs": 4
+}
+},
+"accepted": [
+0,
+0
+],
+"explained": true,
+"aBeats": [
+380.8469,
+0.495872,
+65
+],
+"bBeats": [
+32.0245,
+0.491803,
+65
+],
+"replay": {
+"source": "live",
+"lateSec": -0.002,
+"cueShiftSec": -0.001983596
+}
+}
+]
+}

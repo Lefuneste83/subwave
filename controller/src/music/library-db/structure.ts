@@ -159,7 +159,20 @@ export function ensureStructureTable(d: Database.Database): void {
     grid_at      TEXT,
     bars_json    TEXT
   ) WITHOUT ROWID`);
+  // The stored percussion phase (music/percussion-phase-policy.ts) came after
+  // the table shipped: added in place by name (null on every row before).
+  const cols = new Set((d.prepare('PRAGMA table_info(track_structure)').all() as Array<{ name: string }>).map((c) => c.name));
+  for (const c of PERC_COLUMNS) {
+    if (!cols.has(c)) d.exec(`ALTER TABLE track_structure ADD COLUMN ${c} TEXT`);
+  }
 }
+
+// The stored percussion phase's columns (percussion-phase-policy.ts): the
+// head and tail windows as JSON, the structure's grid line and measured_at
+// it was measured on, and when. Written only by `npm run perc-phase`
+// (writeStoredPhase); a structure re-measured or a grid changed since leaves
+// it unread (storedPhaseOf), never stale.
+export const PERC_COLUMNS = ['perc_json', 'perc_grid_at', 'perc_structure_at', 'perc_measured_at'] as const;
 
 // The facet derivation's view of this table and of the grid it needs, as
 // columns of a `FROM tracks` select (FACET_SOURCE_SELECT): primary-key probes.
@@ -344,6 +357,25 @@ function toStructure(r: StructureRow): TrackStructure {
   };
 }
 
+// The stored percussion phase of one track, as written (null: no structure
+// row). percussion-phase-policy.ts storedPhaseOf decides whether it is read.
+export function getStoredPhaseRow(id: string, d: Database.Database = requireDb()):
+  { json: string | null; gridAt: string | null; structureAt: string | null; measuredAt: string | null } | null {
+  const r = d.prepare('SELECT perc_json, perc_grid_at, perc_structure_at, perc_measured_at FROM track_structure WHERE track_id = ?').get(id) as
+    { perc_json: string | null; perc_grid_at: string | null; perc_structure_at: string | null; perc_measured_at: string | null } | undefined;
+  return r ? { json: r.perc_json, gridAt: r.perc_grid_at, structureAt: r.perc_structure_at, measuredAt: r.perc_measured_at } : null;
+}
+
+// A measured percussion phase, on the structure row measured at
+// `structureAt` (false, nothing written, when that row changed since).
+export function writeStoredPhase(id: string, json: string, gridAt: string, structureAt: string, at = new Date().toISOString(),
+  d: Database.Database = requireDb()): boolean {
+  return d.prepare(
+    `UPDATE track_structure SET perc_json = ?, perc_grid_at = ?, perc_structure_at = ?, perc_measured_at = ?
+     WHERE track_id = ? AND status = 'ok' AND measured_at = ? AND grid_at = ?`,
+  ).run(json, gridAt, structureAt, at, id, structureAt, gridAt).changes > 0;
+}
+
 export function getStructure(id: string, d: Database.Database = requireDb()): TrackStructure | null {
   const r = d.prepare('SELECT * FROM track_structure WHERE track_id = ?').get(id) as StructureRow | undefined;
   return r ? toStructure(r) : null;
@@ -449,9 +481,11 @@ export function measuredStructureIds(): string[] {
 }
 
 // ID rotation: the old id's row moves to the new id unless it has its own.
+// The columns are named on both sides (grid.ts moveGridRow says why).
+const STRUCTURE_COPY_COLUMNS = ['status', 'version', 'reason', 'attempts', 'measured_at', 'grid_at', 'bars_json', ...PERC_COLUMNS].join(', ');
 export function moveStructureRow(d: Database.Database, oldId: string, newId: string): void {
-  d.prepare(`INSERT OR IGNORE INTO track_structure (track_id, status, version, reason, attempts, measured_at, grid_at, bars_json)
-    SELECT ?, status, version, reason, attempts, measured_at, grid_at, bars_json FROM track_structure WHERE track_id = ?`)
+  d.prepare(`INSERT OR IGNORE INTO track_structure (track_id, ${STRUCTURE_COPY_COLUMNS})
+    SELECT ?, ${STRUCTURE_COPY_COLUMNS} FROM track_structure WHERE track_id = ?`)
     .run(newId, oldId);
   d.prepare('DELETE FROM track_structure WHERE track_id = ?').run(oldId);
 }
