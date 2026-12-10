@@ -1,5 +1,5 @@
 {
-"note": "The 15 seams the operator judged blind (seam-baseline, 10 Dec 2026): accepted = his accepted incoming offsets, ms, + = incoming later. Pairs 3 and 12 fit no onset measure (ANALYSIS.md). Beats in file seconds as the branch planner placed the overlap; stored windows as the branch measured them. Beats are [first, step, count].",
+"note": "The 15 seams the operator judged blind (seam-baseline, 10 Dec 2026): accepted = his accepted incoming offsets, ms, + = incoming later. Pairs 3 and 12 fit no onset measure (ANALYSIS.md). Beats in file seconds as the branch planner placed the overlap; stored windows as the branch measured them. Beats are [first, step, count]. Each side keeps every window it was measured with, the end window included (as a row stored before that window was dropped): the policy ignores it, so pair 1 (which read A's end) replays as aired.",
 "pairs": [
 {
 "pair": 1,
@@ -64,13 +64,8 @@
 64
 ],
 "replay": {
-"source": "stored",
-"lateSec": 0.0285,
-"cueShiftSec": 0.028501,
-"windows": [
-"end",
-"open"
-]
+"source": "none",
+"reason": null
 }
 },
 {

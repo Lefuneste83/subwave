@@ -2,9 +2,11 @@
 // phase (music/percussion-phase-policy.ts: the head and tail windows a Hot Mix
 // seam plays it through), which a seam reads only with
 // `audio.percussionPhaseStored` on. CPU only (ffmpeg, the controller's own),
-// no analyzer and no GPU: two high-band decodes a track (its opening, and up
-// to its end), ~1-2 s of CPU a track on a local file, the file's download
-// over Subsonic on top.
+// no analyzer and no GPU: two high-band decodes a track (its opening, and the
+// 32 bars around its last hard kick), ~1-2 s of CPU a track on a local file,
+// the file's download over Subsonic on top. A row measured while the `end`
+// window existed stays current (its other windows read the same; the policy
+// ignores the extra key), so nothing needs re-measuring.
 //
 // Scope: the phrase-ready set (transition-readiness-policy.ts readinessOf
 // tier `phrase`, with the station's grid switches, the Transitions count's

@@ -3,7 +3,8 @@
 // is percussion-phase.ts decodeHighBand's, the one the seam's live check
 // reads: sequential with `-ss` as an output option, so a VBR MP3 over HTTP
 // reads the timeline the mixer plays. One decode per end (the head windows'
-// reads only the file's opening); each 16-beat fold runs on its own slice, which
+// reads only the file's opening, the tail window's only the 32 bars around
+// the last hard kick); each 16-beat fold runs on its own slice, which
 // gives the same fold as over the whole decode (the envelope is a 2 ms
 // running sum, and every fold starts 120 ms into its slice). Never throws.
 import { beatOffset, decodeHighBand, FOLD_SEC, PHASE_SR, type BeatOffset } from './percussion-phase.js';

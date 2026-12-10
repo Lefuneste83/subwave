@@ -51,12 +51,14 @@ const B_BAR_US = 4 * Math.round(60e6 / 123);
 structure(A.id, 500, 2_000_000, 150, 20, 100, 'SA1');
 structure(B.id, 200, B_BAR_US, 150, 65, 140, 'SB1');
 
-function storePhase(id: string, which: 'entry' | 'exit', offsetMs: number) {
+// `end` writes a row as stored before that window was dropped: A's tail
+// measured only there, over the same seconds as its exit.
+function storePhase(id: string, which: 'entry' | 'exit' | 'end', offsetMs: number) {
   const st = db.getStructure(id)!;
   const w = which === 'entry'
     ? { fromSec: (200 + 48 * B_BAR_US / 1000) / 1000, toSec: (200 + 64 * B_BAR_US / 1000) / 1000 }
     : { fromSec: 168.5, toSec: 232.5 };
-  const phase = { v: 1, entry: null, open: null, exit: null, end: null, [which]: { ...w, offsetMs, spreadMs: 1, kept: 4, subs: 4 } };
+  const phase = { v: 1, entry: null, open: null, exit: null, [which]: { ...w, offsetMs, spreadMs: 1, kept: 4, subs: 4 } };
   assert.ok(db.writeStoredPhase(id, JSON.stringify(phase), st.gridAt!, st.measuredAt));
 }
 
@@ -133,6 +135,16 @@ test('on: under 5 ms stays grid on grid, past 45 ms is refused, both named', asy
   const far = await seam();
   assert.deepEqual(far.mixIn, before.mixIn);
   assert.match(far.line, /beat phase unchecked: grid on grid; stored phase refused \(53 ms apart on the stored phases, past the 45 ms cap\); phase source none/);
+  storePhase(A.id, 'exit', -28);
+});
+
+test('on: an old row whose only measured tail window is `end` leaves the seam as aired', async () => {
+  await onAir(true);
+  storePhase(A.id, 'end', -28);
+  const old = await seam();
+  assert.deepEqual(old.mixIn, before.mixIn);
+  assert.deepEqual(old.mixOut, before.mixOut);
+  assert.equal(old.line, before.line.replace('grid on grid;', 'grid on grid; phase source none;'));
   storePhase(A.id, 'exit', -28);
 });
 

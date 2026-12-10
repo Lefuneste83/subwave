@@ -31,21 +31,29 @@
 //
 // The windows (phaseWindowsOf), in the structure's bars (structure-policy.ts
 // points), are the ones the planner plays each side through: the HEAD
-// windows for a track coming in, the TAIL windows for one going out.
+// windows for a track coming in, the TAIL window for one going out.
 //   entry  (head) the ENTRY_BARS bars before the first hard kick: the phrase
 //          mix enters L <= 16 bars before that kick;
 //   open   (head) the track's first EDGE_BARS bars: the searched beat mix
 //          enters on a downbeat within 30 s of the cue-in;
 //   exit   (tail) EXIT_BEFORE_BARS bars up to and EXIT_AFTER_BARS after the
 //          last hard kick: the phrase mix leaves after that kick or a phrase
-//          or two before it;
-//   end    (tail) the track's last EDGE_BARS bars: the searched beat mix
-//          leaves within a phrase of the end.
-// Replayed on the 1,292 Hot Mix seams aired 1-10 Dec, the four cover 317 of
-// the 404 seams the live check refused (the phrase pair alone: 206, almost
-// no beat mix). Grids drift slowly within a segment (one record moved 23 ms
-// over 170 s), and head and tail differ by more than 10 ms on ~8 % of
-// tracks: one value per track would be wrong for one end of it.
+//          or two before it.
+// Replayed on the 1,218 Hot Mix seams aired 1-10 Dec that reproduce their
+// logged plan, the three give both sides a value on 287 of the 497 the live
+// check refused or never checked (the phrase pair alone reaches almost no
+// beat mix; `open` brings those in). Grids drift slowly within a segment (one
+// record moved 23 ms over 170 s), and head and tail differ by more than 10 ms
+// on ~8 % of tracks: one value per track would be wrong for one end of it.
+//
+// No `end` window (the track's last 16 bars, where the searched beat mix
+// leaves). It was measured at first, and in the operator's blind test (10
+// seams the live check refused, 10 Dec) the stored alignment won all 7 that
+// read exit, entry or open, but lost 2 of the 3 that read the outgoing `end`
+// (+32 and -11 ms; the third, -12 ms, won). So the end window is never read:
+// a seam is held only by the windows above, and where none holds its half it
+// falls back as an unmeasured window does (the live check, else grid on
+// grid). Rows stored with an `end` key still parse; the key is ignored.
 //
 // What it is measured against: the beats exactly as getGrid hands them (a
 // kick-chosen line's moved downbeats included: whole beats, so the beats are
@@ -141,11 +149,11 @@ function windowOf(runs: Runs, total: number, fromBar: number, toBar: number): Ph
 }
 
 export const HEAD_WINDOWS = ['entry', 'open'] as const;
-export const TAIL_WINDOWS = ['exit', 'end'] as const;
+export const TAIL_WINDOWS = ['exit'] as const;
 export type WindowName = typeof HEAD_WINDOWS[number] | typeof TAIL_WINDOWS[number];
 export const WINDOW_NAMES: readonly WindowName[] = [...HEAD_WINDOWS, ...TAIL_WINDOWS];
 
-// The header's four windows on one structure, null where it has none.
+// The header's three windows on one structure, null where it has none.
 export function phaseWindowsOf(points: StructurePoints, runs: Runs): Record<WindowName, PhaseWindow | null> {
   const total = runs.reduce((n, r) => n + r[2], 0);
   const fh = points.firstHardKick;
@@ -154,7 +162,6 @@ export function phaseWindowsOf(points: StructurePoints, runs: Runs): Record<Wind
     entry: fh != null && fh > 1 ? windowOf(runs, total, fh - ENTRY_BARS, fh - 1) : null,
     open: windowOf(runs, total, 1, EDGE_BARS),
     exit: lh != null ? windowOf(runs, total, lh - EXIT_BEFORE_BARS + 1, lh + EXIT_AFTER_BARS) : null,
-    end: windowOf(runs, total, total - EDGE_BARS + 1, total),
   };
 }
 
@@ -200,6 +207,8 @@ function parseWindow(v: unknown): StoredWindow | null {
 }
 
 // The stored JSON, or null for anything malformed or of another version.
+// Only WINDOW_NAMES are read: an `end` key on a row measured before it was
+// dropped is ignored, so that row stays current and is never read at a seam.
 export function parseStoredPhase(json: string | null | undefined): StoredPhase | null {
   if (!json) return null;
   try {

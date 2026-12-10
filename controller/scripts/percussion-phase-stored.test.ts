@@ -167,7 +167,8 @@ test('measured from a file: one decode per end, head and tail apart', { skip: !h
     const wb = P.windowBeats(beatsAll, windows[k]!);
     assert.deepEqual(m.phase![k], P.storedWindowOf(windows[k]!, P.robustPhase(M.slicedSubWindowOffsets(whole, 0, wb))), k);
   }
-  const want = { entry: [12, 9, 41, 4], open: [12, 1, 33, 4], exit: [-25, 169, 233, 8], end: [-25, 209, 241, 4] } as const;
+  assert.deepEqual(Object.keys(m.phase!), ['v', 'entry', 'open', 'exit'], 'no end window measured');
+  const want = { entry: [12, 9, 41, 4], open: [12, 1, 33, 4], exit: [-25, 169, 233, 8] } as const;
   for (const [k, [ms, from, to, subs]] of Object.entries(want)) {
     const w = m.phase![k as keyof typeof want]!;
     assert.ok('offsetMs' in w, `${k}: ${JSON.stringify(w)}`);
@@ -178,7 +179,7 @@ test('measured from a file: one decode per end, head and tail apart', { skip: !h
 
 // ─── Windows, storage, invalidation ─────────────────────────────────────────
 
-test('windows: 16 bars before the first hard kick, the first 16, 16 up to and after the last kick, the last 16', async () => {
+test('windows: 16 bars before the first hard kick, the first 16, 16 up to and after the last kick; never the last 16', async () => {
   const { structurePoints } = await import('../src/music/structure-policy.js');
   const st = bars(0.5, 2, 150, 65, 100);
   const w = P.phaseWindowsOf(structurePoints(st), st.runs);
@@ -186,7 +187,6 @@ test('windows: 16 bars before the first hard kick, the first 16, 16 up to and af
     entry: { fromBar: 49, toBar: 64, fromSec: 96.5, toSec: 128.5 },
     open: { fromBar: 1, toBar: 16, fromSec: 0.5, toSec: 32.5 },
     exit: { fromBar: 85, toBar: 116, fromSec: 168.5, toSec: 232.5 },
-    end: { fromBar: 135, toBar: 150, fromSec: 268.5, toSec: 300.5 },
   });
   // A kick on bar 3 has two bars before it; a last kick near the end is cut at the last bar.
   const short = bars(0.5, 2, 110, 3, 100);
@@ -195,7 +195,8 @@ test('windows: 16 bars before the first hard kick, the first 16, 16 up to and af
   const fromOne = bars(0.5, 2, 110, 1, 100);
   assert.equal(P.phaseWindowsOf(structurePoints(fromOne), fromOne.runs).entry, null, 'no bar before a kick on bar 1');
   const tiny = bars(0.5, 2, 10, 1, 10);
-  assert.deepEqual([P.phaseWindowsOf(structurePoints(tiny), tiny.runs).open!.toBar, P.phaseWindowsOf(structurePoints(tiny), tiny.runs).end!.fromBar], [10, 1]);
+  assert.equal(P.phaseWindowsOf(structurePoints(tiny), tiny.runs).open!.toBar, 10);
+  assert.deepEqual(P.TAIL_WINDOWS, ['exit']);
 });
 
 test('in use: half the overlap beats inside a measured window of that end, the one holding most', () => {
@@ -205,12 +206,13 @@ test('in use: half the overlap beats inside a measured window of that end, the o
   assert.equal(P.windowCover(w(100, 132, -20), beats(116, 64)), 33 / 64, 'half inside of 64 (a beat on the bar line counts)');
   assert.equal(P.windowCover(w(100, 132, -20), beats(124, 64)), 17 / 64, 'a quarter inside');
   assert.equal(P.windowCover(null, beats(116, 32)), 0);
-  const phase = { v: 1, entry: w(100, 132, -20), open: w(0.5, 32.5, -8), exit: w(200, 264, 4), end: { fromSec: 280, toSec: 312, why: 'windows disagree', subs: 4 } };
+  // A row measured while the end window existed: its end is never read.
+  const phase = { v: 1, entry: w(100, 132, -20), open: w(0.5, 32.5, -8), exit: w(200, 264, 4), end: w(280, 312, -30) };
   assert.deepEqual(P.storedOffsetFor(phase, 'head', beats(116, 32)), { offsetSec: -0.02, window: 'entry' });
   assert.deepEqual(P.storedOffsetFor(phase, 'head', beats(2, 64)), { offsetSec: -0.008, window: 'open' });
   assert.equal(P.storedOffsetFor(phase, 'head', beats(60, 32)), null, 'between the two');
   assert.deepEqual(P.storedOffsetFor(phase, 'tail', beats(240, 32)), { offsetSec: 0.004, window: 'exit' });
-  assert.equal(P.storedOffsetFor(phase, 'tail', beats(290, 32)), null, 'the end window is unmeasured');
+  assert.equal(P.storedOffsetFor(phase, 'tail', beats(290, 32)), null, 'a measured end window is never read');
   assert.equal(P.storedOffsetFor(phase, 'tail', beats(116, 32)), null, 'a head window is never read for a tail');
   // Two measured windows both holding the beats: the one holding most.
   const both = { ...phase, open: w(90, 140, -9) };
@@ -220,14 +222,16 @@ test('in use: half the overlap beats inside a measured window of that end, the o
 test('stored: parsed strictly; read only on the structure and grid line it was measured on', () => {
   const phase = {
     v: 1, entry: { fromSec: 1, toSec: 33, offsetMs: -12.5, spreadMs: 1.2, kept: 4, subs: 4 }, open: null,
-    exit: { fromSec: 200, toSec: 264, why: 'windows disagree', subs: 8 }, end: null,
+    exit: { fromSec: 200, toSec: 264, why: 'windows disagree', subs: 8 },
   };
   const json = JSON.stringify(phase);
   assert.deepEqual(P.parseStoredPhase(json), phase);
   assert.equal(P.parseStoredPhase(JSON.stringify({ ...phase, v: 2 })), null, 'another version');
   assert.equal(P.parseStoredPhase('{'), null);
   assert.deepEqual(P.parseStoredPhase(JSON.stringify({ v: 1, entry: { ...phase.entry, offsetMs: 75 } })),
-    { v: 1, entry: null, open: null, exit: null, end: null }, 'off the beat');
+    { v: 1, entry: null, open: null, exit: null }, 'off the beat');
+  const old = { ...phase, end: { fromSec: 280, toSec: 312, offsetMs: -30, spreadMs: 1, kept: 4, subs: 4 } };
+  assert.deepEqual(P.parseStoredPhase(JSON.stringify(old)), phase, 'a row stored with an end window parses, the end dropped');
   const row = { json, gridAt: 'G1#k2', structureAt: 'S1' };
   const now = { line: 'G1#k2', gridAt: 'G1#k2', measuredAt: 'S1' };
   assert.deepEqual(P.storedPhaseOf(row, now), phase);
@@ -315,7 +319,7 @@ test('cli: args; a listed id outside the set is reported; a dry run measures not
 
 const beats = (from: number, n: number) => Array.from({ length: n }, (_, k) => from + k * 0.5);
 const stored = (entry: number | null, exit: number | null) => ({
-  v: 1, open: null, end: null,
+  v: 1, open: null,
   entry: entry == null ? null : { fromSec: 10, toSec: 42, offsetMs: entry, spreadMs: 1, kept: 4, subs: 4 },
   exit: exit == null ? null : { fromSec: 200, toSec: 264, offsetMs: exit, spreadMs: 1, kept: 8, subs: 8 },
 });
@@ -355,10 +359,25 @@ test('seam: under 5 ms stays grid on grid, past 45 ms is refused, the 30 ms live
 test('seam: nothing stored, one side unmeasured, or a window the seam does not play through keeps the live outcome', () => {
   assert.deepEqual(seam({ a: null }), { source: 'none', reason: null });
   assert.deepEqual(seam({ b: stored(null, 3) }), { source: 'none', reason: null }, 'B has a tail, no head');
-  const unmeasured = { v: 1, entry: { fromSec: 10, toSec: 42, why: 'windows disagree', subs: 4 }, open: null, exit: null, end: null };
+  const unmeasured = { v: 1, entry: { fromSec: 10, toSec: 42, why: 'windows disagree', subs: 4 }, open: null, exit: null };
   assert.deepEqual(seam({ b: unmeasured }), { source: 'none', reason: null });
   assert.deepEqual(seam({ bBeats: beats(60, 33) }), { source: 'none', reason: null }, 'B enters past its head window');
   assert.deepEqual(seam({ aBeats: beats(280, 33) }), { source: 'none', reason: null }, 'A leaves past its tail window');
+});
+
+test('seam: an outgoing side leaving through its last bars (the dropped end window) falls back as an unmeasured one', () => {
+  // A's old row: its exit window ends at 264 s, its end window (measured, 8 ms
+  // from the exit) holds the overlap at 290 s.
+  const endRow = (row: ReturnType<typeof stored>) => JSON.stringify({ ...row, end: { fromSec: 280, toSec: 312, offsetMs: -20, spreadMs: 1, kept: 4, subs: 4 } });
+  const a = P.storedPhaseOf({ json: endRow(stored(null, -28)), gridAt: 'G', structureAt: 'S' }, { line: 'G', gridAt: 'G', measuredAt: 'S' });
+  assert.ok(a && !('end' in a));
+  const refused = { ok: false as const, reason: 'no clear on-beat percussion in the outgoing track' };
+  assert.deepEqual(seam({ a, aBeats: beats(290, 33), live: refused }), { source: 'none', reason: null }, 'live refused: grid on grid, as aired');
+  assert.deepEqual(seam({ a, aBeats: beats(290, 33), live: null }), { source: 'none', reason: null }, 'live never ran: grid on grid');
+  assert.deepEqual(seam({ a, aBeats: beats(290, 33), live: { ok: true, lateSec: 0.011, cueShiftSec: 0.011 } }),
+    { source: 'live', lateSec: 0.011, cueShiftSec: 0.011 }, 'the live correction still applies');
+  // The same row, leaving through its exit window: read as before.
+  assert.equal(seam({ a }).source, 'stored');
 });
 
 // ─── The setting ────────────────────────────────────────────────────────────
