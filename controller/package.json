@@ -13,6 +13,7 @@
     "grid-report": "tsx src/music/grid-report-cli.ts",
     "structure-report": "tsx src/music/structure-report-cli.ts",
     "grid-apply": "tsx src/music/grid-apply-cli.ts",
+    "perc-phase": "tsx src/music/percussion-phase-cli.ts",
     "favourites": "tsx src/music/favourites-export.ts",
     "lastfm-session": "tsx scripts/lastfm-session.ts",
     "test:embed": "tsx scripts/embedding-preflight-test.ts",

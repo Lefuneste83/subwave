@@ -758,6 +758,10 @@ export const DEFAULTS = {
     // Off: the decision before it, and every structure measured under it is
     // refused at once; `npm run grid-apply` then writes today's bars back.
     barsFromKicks: false,
+    // A Hot Mix seam the live beat-phase check refuses may be aligned on each
+    // track's stored percussion phase (`npm run perc-phase`):
+    // music/percussion-phase-policy.ts. Off: the live check alone, as before.
+    percussionPhaseStored: false,
   },
   // Transition scheduling + stem-blend rendering (docs/stem-transitions-research.md).
   transitions: {
