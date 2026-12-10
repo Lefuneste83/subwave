@@ -46,9 +46,9 @@ export function dangerSavePayload(form: FormState) {
       enabled: form.silenceTrim.enabled,
       minGapMs: n.int('silenceTrim.minGapMs', form.silenceTrim.minGapMs),
     },
-    // The stem fields save from the Stems page (stemsSavePayload): posting
-    // them here would commit an unsaved Stems edit under this button and mark
-    // it clean.
+    // The stem fields save from the Stems page (stemsSavePayload) and the
+    // beat-grid switches from the Beat grids page: posting them here would
+    // commit an unsaved edit on either page under this button and mark it clean.
     transitions: {
       equalPowerCrossfade: form.transitions.equalPowerCrossfade,
       fadeAudibleEnd: form.transitions.fadeAudibleEnd,
@@ -56,13 +56,9 @@ export function dangerSavePayload(form: FormState) {
       tailFromCurve: form.transitions.tailFromCurve,
       effects: form.transitions.effects,
     },
-    // The beat-grid switches (BeatGridCard): edited under `transitions` like
-    // the stem cache, saved to `audio`. Only these three, never the stem keys.
-    audio: {
-      barsOnMainSegment: form.transitions.barsOnMainSegment,
-      barsFromKicks: form.transitions.barsFromKicks,
-      percussionPhaseStored: form.transitions.percussionPhaseStored,
-    },
+    // No `audio` here: the stem cache saves from the Stems page and the
+    // beat-grid switches from the Beat grids page (stemsSavePayload,
+    // beatGridsSavePayload).
     loudness: {
       targetLufs: n.float('loudness.targetLufs', form.loudness.targetLufs),
       maxBoostDb: n.float('loudness.maxBoostDb', form.loudness.maxBoostDb),
@@ -104,4 +100,20 @@ export function stemsSavePayload(form: FormState) {
     },
   };
   return { patch, fieldErrors: n.bad };
+}
+
+// The Beat grids page's save: its three switches and nothing else, so it
+// neither commits nor marks clean an unsaved Stems edit (whose keys also save
+// to `audio`), and no other page's save posts these. Edited under
+// `transitions` like the stem cache; saved to `audio`. Booleans only, so no
+// blank number can reach it.
+export function beatGridsSavePayload(form: FormState) {
+  const patch = {
+    audio: {
+      barsOnMainSegment: form.transitions.barsOnMainSegment,
+      barsFromKicks: form.transitions.barsFromKicks,
+      percussionPhaseStored: form.transitions.percussionPhaseStored,
+    },
+  };
+  return { patch, fieldErrors: {} as Record<string, string> };
 }

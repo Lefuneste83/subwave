@@ -1,24 +1,33 @@
-// Settings → Broadcast & mixer → "Beat grid & seam alignment" (BeatGridCard):
-// the three audio.* beat-grid switches. Rendered to static markup, because web
-// has no DOM harness; the toggle is driven through the same updater the Seg
-// calls, then through the section's save payload.
+// Settings → Beat grids (BeatGridsSection): the documentation card, the
+// Scanning card and the Playback card (BeatGridCard) with the three audio.*
+// beat-grid switches, moved off Broadcast & mixer. Rendered to static markup,
+// because web has no DOM harness; the toggle is driven through the same
+// updater the Seg calls, then through each page's save payload.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { BEAT_GRID_FIELDS, BeatGridCard, withBeatGridSwitch } from './BeatGridCard';
+import { BeatGridsSection } from './BeatGridsSection';
 import { settingsForm } from './form-state';
-import { dangerSavePayload, stemsSavePayload } from './save-payload';
+import { beatGridsSavePayload, dangerSavePayload, stemsSavePayload } from './save-payload';
 import { dirtyPaths, ownsErrorPath } from './form-diff';
 import { rebaselineSavedPatch } from './form-reconciliation';
-import { BEAT_GRID_FORM_KEYS, SETTINGS_INDEX, sectionById } from './registry';
+import { BEAT_GRID_FORM_KEYS, SECTIONS, SETTINGS_INDEX, sectionById } from './registry';
+import { cardAnchor } from '../ui';
 import type { FormState } from './shared';
 
 const IDS = ['barsOnMainSegment', 'barsFromKicks', 'percussionPhaseStored'] as const;
 
 function render(form: FormState): string {
   return renderToStaticMarkup(createElement(BeatGridCard, { form, setForm: () => {} }));
+}
+
+function renderPage(form: FormState, saved?: Partial<Record<(typeof IDS)[number], boolean>>): string {
+  return renderToStaticMarkup(createElement(BeatGridsSection, {
+    form, setForm: () => {}, busy: false, saveSettings: async () => true, fieldErrors: {}, saved,
+  }));
 }
 
 // The pressed segment of the toggle group labelled by one switch's label.
@@ -42,10 +51,9 @@ test('hydration: only a stored true is on, absent and malformed are off', () => 
   assert.equal(prod.transitions.percussionPhaseStored, false);
 });
 
-test('the card renders the three switches, each reflecting the saved value, with its help', () => {
+test('the Playback card renders the three switches, each reflecting the saved value, with its help', () => {
   const html = render(settingsForm({ audio: { barsOnMainSegment: true, barsFromKicks: true, percussionPhaseStored: false } }));
-  assert.match(html, /data-card="beat-grid-seam-alignment"/);
-  assert.match(html, /Beat grid &amp; seam alignment/);
+  assert.match(html, /data-card="playback"/);
   assert.deepEqual(BEAT_GRID_FIELDS.map(f => f.id), [...IDS]);
   for (const { id, label } of BEAT_GRID_FIELDS) {
     assert.ok(html.includes(`id="beat-grid-${id}-label"`), `${id}: label id`);
@@ -58,7 +66,8 @@ test('the card renders the three switches, each reflecting the saved value, with
   assert.equal(stateOf(html, 'percussionPhaseStored'), 'off');
   const off = render(settingsForm({}));
   for (const id of IDS) assert.equal(stateOf(off, id), 'off', id);
-  // The caveats the operator needs: the commands, Hot Mix, the default.
+  // The operator-approved label and the caveats: the commands, Hot Mix, the default.
+  assert.ok(html.includes('Line up the drums from stored measurements'));
   assert.match(html, /npm run grid-apply/);
   assert.match(html, /npm run analyze -- --facets structure/);
   assert.match(html, /npm run perc-phase/);
@@ -66,32 +75,96 @@ test('the card renders the three switches, each reflecting the saved value, with
   assert.equal((html.match(/Off by default/g) ?? []).length, 3);
 });
 
-test('a toggle dirties Broadcast & mixer and its save posts exactly that switch under audio', () => {
-  const baseline = settingsForm({ audio: { barsOnMainSegment: true, barsFromKicks: true } });
+test('the Beat grids page: documentation, then Scanning, then Playback, each switch from the form', () => {
+  const form = settingsForm({ audio: { barsOnMainSegment: false, barsFromKicks: true, percussionPhaseStored: true } });
+  const html = renderPage(form, { barsFromKicks: true, percussionPhaseStored: true });
+  const order = ['how-beat-grids-work', 'scanning', 'playback'].map(a => html.indexOf(`data-card="${a}"`));
+  for (const i of order) assert.ok(i >= 0, 'every card renders');
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'cards in order');
+  assert.equal(stateOf(html, 'barsOnMainSegment'), 'off');
+  assert.equal(stateOf(html, 'barsFromKicks'), 'on');
+  assert.equal(stateOf(html, 'percussionPhaseStored'), 'on');
+  // The header counts the SAVED switches.
+  assert.match(html, /2 of 3/);
+  assert.match(renderPage(form, {}), /0 of 3/);
+  // The documentation names what the operator needs, in plain words.
+  const doc = html.slice(order[0], order[1]);
+  for (const words of [
+    'Bar line', 'Phrase-ready', 'Hot Mix · Phrase', 'Hot Mix · Beat', 'Hot Mix · Safe',
+    'npm run grid-apply', 'npm run analyze -- --facets grid', 'npm run analyze -- --facets structure',
+    'npm run perc-phase', '--dry-run', '--ids &lt;file&gt;', '--report &lt;csv&gt;',
+    'Library → Transitions', 'Library → History', 'npm run grid-apply -- --revert', 'Pair-aware transitions',
+  ]) assert.ok(doc.includes(words), `doc: ${words}`);
+  // Scanning says there is no switch, and where the model comes from.
+  const scan = html.slice(order[1], order[2]);
+  for (const words of ['no station-wide switch', 'ANALYZE_GRID_MODEL', 'small0', 'final0', 'WITH_BEAT_GRID=1']) {
+    assert.ok(scan.includes(words), `scanning: ${words}`);
+  }
+  // One control per switch on the whole page.
+  for (const id of IDS) assert.equal(html.split(`id="beat-grid-${id}-label"`).length - 1, 1, id);
+});
+
+test('a toggle dirties Beat grids only, and its save posts exactly the three switches under audio', () => {
+  const baseline = settingsForm({ audio: { barsOnMainSegment: true, barsFromKicks: true, stemCache: true, stemCacheGb: 20 } });
+  const grids = sectionById('beatgrids')!.formKeys;
   const broadcast = sectionById('broadcast')!.formKeys;
   const stems = sectionById('stems')!.formKeys;
   const form = withBeatGridSwitch(baseline, 'percussionPhaseStored', true);
-  assert.deepEqual(dirtyPaths(form, baseline, broadcast), ['transitions.percussionPhaseStored']);
+  assert.deepEqual(dirtyPaths(form, baseline, grids), ['transitions.percussionPhaseStored']);
+  assert.deepEqual(dirtyPaths(form, baseline, broadcast), []);
   assert.deepEqual(dirtyPaths(form, baseline, stems), []);
-  const { patch } = dangerSavePayload(form);
-  assert.deepEqual(patch.audio, { barsOnMainSegment: true, barsFromKicks: true, percussionPhaseStored: true });
+  const { patch, fieldErrors } = beatGridsSavePayload(form);
+  assert.deepEqual(patch, { audio: { barsOnMainSegment: true, barsFromKicks: true, percussionPhaseStored: true } });
+  assert.deepEqual(fieldErrors, {});
   // Switching one off posts false (the controller's patch registry takes a boolean).
-  const off = dangerSavePayload(withBeatGridSwitch(baseline, 'barsFromKicks', false)).patch;
-  assert.equal(off.audio.barsFromKicks, false);
-  // The Stems save never carries them.
-  for (const id of IDS) assert.equal(id in stemsSavePayload(form).patch.audio, false, id);
-  // After the save the baseline adopts the switch, so the section is clean again.
-  const saved = rebaselineSavedPatch(baseline, form, patch);
+  assert.equal(beatGridsSavePayload(withBeatGridSwitch(baseline, 'barsFromKicks', false)).patch.audio.barsFromKicks, false);
+  // Neither other page's save carries them: Broadcast & mixer posts no audio
+  // at all, Stems only its own two keys.
+  assert.equal('audio' in dangerSavePayload(form).patch, false);
+  assert.deepEqual(Object.keys(stemsSavePayload(form).patch.audio).sort(), ['stemCache', 'stemCacheGb']);
+  // After the save the baseline adopts the switch, so the page is clean again
+  // and an unsaved Stems edit beside it stays unsaved.
+  const withStemEdit: FormState = { ...form, transitions: { ...form.transitions, stemCacheGb: '30' } };
+  const saved = rebaselineSavedPatch(baseline, withStemEdit, beatGridsSavePayload(withStemEdit).patch);
   assert.equal(saved.transitions.percussionPhaseStored, true);
-  assert.deepEqual(dirtyPaths(form, saved, broadcast), []);
+  assert.deepEqual(dirtyPaths(withStemEdit, saved, grids), []);
+  assert.deepEqual(dirtyPaths(withStemEdit, saved, stems), ['transitions.stemCacheGb']);
 });
 
-test('their server errors route to the Broadcast save bar, and search finds the card', () => {
+test('their server errors route to the Beat grids save bar, never Broadcast or Stems', () => {
+  assert.deepEqual([...sectionById('beatgrids')!.formKeys], [...BEAT_GRID_FORM_KEYS]);
   for (const id of IDS) {
-    assert.equal(ownsErrorPath(BEAT_GRID_FORM_KEYS, `audio.${id}`), true, id);
+    assert.equal(ownsErrorPath(sectionById('beatgrids')!.formKeys, `audio.${id}`), true, id);
+    assert.equal(ownsErrorPath(sectionById('broadcast')!.formKeys, `audio.${id}`), false, id);
     assert.equal(ownsErrorPath(sectionById('stems')!.formKeys, `audio.${id}`), false, id);
   }
-  const entries = SETTINGS_INDEX.filter(e => e.card === 'Beat grid & seam alignment');
-  assert.deepEqual(entries.map(e => e.label), BEAT_GRID_FIELDS.map(f => f.label));
-  for (const e of entries) assert.equal(e.section, 'broadcast');
+  for (const key of BEAT_GRID_FORM_KEYS) {
+    const owners = SECTIONS.filter(s => (s.formKeys as readonly string[]).includes(key)).map(s => s.id);
+    assert.deepEqual(owners, ['beatgrids'], key);
+  }
+});
+
+test('the page sits beside Stems with its own icon, and search finds each switch there', () => {
+  const ids = SECTIONS.map(s => s.id as string);
+  assert.equal(ids.indexOf('beatgrids'), ids.indexOf('stems') + 1);
+  const spec = sectionById('beatgrids')!;
+  assert.equal(spec.group, 'operations');
+  assert.equal(spec.label, 'Beat grids');
+  assert.equal(SECTIONS.filter(s => s.icon === spec.icon).length, 1, 'icon used by one section');
+  const playback = SETTINGS_INDEX.filter(e => e.card === 'Playback');
+  assert.deepEqual(playback.map(e => e.label), BEAT_GRID_FIELDS.map(f => f.label));
+  for (const e of playback) assert.equal(e.section, 'beatgrids');
+  assert.equal(SETTINGS_INDEX.some(e => e.card === 'Beat grid & seam alignment'), false, 'old card gone');
+  for (const label of BEAT_GRID_FIELDS.map(f => f.label)) {
+    assert.deepEqual(SETTINGS_INDEX.filter(e => e.label === label).map(e => e.section), ['beatgrids'], label);
+  }
+  // Each search entry's card is one the page renders.
+  const html = renderPage(settingsForm({}));
+  for (const e of SETTINGS_INDEX.filter(x => x.section === 'beatgrids')) {
+    assert.ok(html.includes(`data-card="${cardAnchor(e.card)}"`), e.card);
+  }
+  const find = (q: string) => SETTINGS_INDEX.filter(e => `${e.label} ${e.card} ${e.keywords ?? ''}`.toLowerCase().includes(q));
+  for (const q of ['perc-phase', 'grid-apply', 'beat this', 'phrase ready']) {
+    assert.ok(find(q).length > 0 && find(q).every(e => e.section === 'beatgrids'), q);
+  }
 });

@@ -26,7 +26,7 @@ import { fieldAria } from '../../lib/form';
 import ArchivesPanel from './ArchivesPanel';
 import BackupPanel from './BackupPanel';
 import OrphanStemsPanel from './OrphanStemsPanel';
-import { BeatGridCard } from './settings/BeatGridCard';
+import { BeatGridsSection } from './settings/BeatGridsSection';
 import {
   SETTINGS_AAC_BITRATES,
   SETTINGS_MP3_BITRATES,
@@ -40,7 +40,7 @@ import {
 } from './settings/shared';
 import { useHosted } from './HostedContext';
 import {
-  SECTIONS, SECTION_GROUPS, RESTART_PATHS, STEM_FORM_KEYS, BEAT_GRID_FORM_KEYS, sectionById, type SectionId,
+  SECTIONS, SECTION_GROUPS, RESTART_PATHS, STEM_FORM_KEYS, sectionById, type SectionId,
 } from './settings/registry';
 import { Advanced, SectionChromeProvider } from './settings/section-chrome';
 import { SettingsSearch, type SettingsJump } from './settings/SettingsSearch';
@@ -640,6 +640,13 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                 adminFetch={adminFetch}
               />
             )}
+            {activeSection === 'beatgrids' && (
+              <BeatGridsSection
+                form={form} setForm={updateForm} busy={busy}
+                saveSettings={saveSettings} fieldErrors={fieldErrors}
+                saved={data.values?.audio}
+              />
+            )}
             {activeSection === 'listeners' && (
               <ListenersSection
                 data={data} form={form} setForm={updateForm} busy={busy}
@@ -1053,8 +1060,6 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                 </div>
               </Card>
             )}
-
-            {form && <BeatGridCard form={form} setForm={u => setForm(f => (f ? u(f) : f))} />}
 
             <Advanced note="crossfade, duck depth, transitions, loudness and the extra stream mounts">
             {form && (
@@ -1982,12 +1987,12 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
             </Card>
 
             <SaveBar
-              note="Crossfade, the encoder settings and the listener buffer only reach the stream after a mixer restart. Idle pause, the beat-grid switches, loudness, dead-air trim and the track-length cap apply live."
+              note="Crossfade, the encoder settings and the listener buffer only reach the stream after a mixer restart. Idle pause, loudness, dead-air trim and the track-length cap apply live."
               busy={busy}
               onSave={saveBroadcast}
               saveLabel="Save broadcast & mixer"
               errors={fieldErrors}
-              ownedKeys={['crossfadeDuration', 'ducking', 'maxTrackSeconds', 'maxTrackLengthMode', 'fadeAtShowEnd', 'silenceTrim', 'loudness', 'stream', 'transitions.equalPowerCrossfade', 'transitions.fadeAudibleEnd', 'transitions.fadeAudibleEndDb', 'transitions.effects', ...BEAT_GRID_FORM_KEYS]}
+              ownedKeys={['crossfadeDuration', 'ducking', 'maxTrackSeconds', 'maxTrackLengthMode', 'fadeAtShowEnd', 'silenceTrim', 'loudness', 'stream', 'transitions.equalPowerCrossfade', 'transitions.fadeAudibleEnd', 'transitions.fadeAudibleEndDb', 'transitions.effects']}
             />
           </>
         )}

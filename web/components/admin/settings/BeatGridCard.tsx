@@ -1,11 +1,12 @@
 'use client';
 
-// Settings → Broadcast & mixer → "Beat grid & seam alignment": the three
-// station-wide switches behind a Hot Mix seam's bar lines and drum timing.
-// They live in `audio.*` (controller settings/defaults.ts, all off by default)
-// and, like the stem cache, the form keeps them under `transitions` and the
-// section's save posts them back to `audio` (save-payload.ts
-// dangerSavePayload, form-diff.ts FORM_KEY_ALIASES).
+// Settings → Beat grids → "Playback": the three station-wide switches behind
+// a Hot Mix seam's bar lines and drum timing (moved off Broadcast & mixer with
+// the Beat grids page, BeatGridsSection.tsx). They live in `audio.*`
+// (controller settings/defaults.ts, all off by default) and, like the stem
+// cache, the form keeps them under `transitions` and the page's save posts
+// them back to `audio` (save-payload.ts beatGridsSavePayload, form-diff.ts
+// FORM_KEY_ALIASES).
 //
 // What a flip does, from the controller (keep the copy in step with it):
 // - barsOnMainSegment (music/grid-policy.ts main-segment case, read through
@@ -84,11 +85,12 @@ export function withBeatGridSwitch(form: FormState, id: BeatGridSwitch, on: bool
 
 export function BeatGridCard({ form, setForm }: { form: FormState; setForm: FormUpdater }) {
   return (
-    <Card title="Beat grid & seam alignment" sub="bar lines and drum timing for Hot Mix seams">
+    <Card title="Playback" sub="bar lines and drum timing for Hot Mix seams">
       <div className="field-hint">
         Which bar lines and drum timings a Hot Mix show trusts when it beat-matches two tracks.
         Switching one off applies at once. The two bar switches reach the air only after the
-        commands named under them have run. Applies live; no mixer restart.
+        commands named under them have run. Applies live; no mixer restart. Hot Mix itself, Phrase
+        mix and Phrase-ready picks are set per show, in the show editor.
       </div>
       <div className="grid gap-3">
         {BEAT_GRID_FIELDS.map(({ id, label, hint }) => {
