@@ -5,7 +5,7 @@ import {
   Radio, Palette, Cpu, Mic, Library, Search, ListMusic,
   Archive, Save, RadioTower, Heart, Music2,
   MessageCircle,
-  Layers,
+  Layers, Drum,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { EMBEDDING_PROVIDER_IDS, LLM_PROVIDER_IDS } from '../../../lib/schemas.generated';
@@ -53,9 +53,10 @@ export const STEM_FORM_KEYS = [
   'transitions.stemCache', 'transitions.stemCacheGb',
 ] as const;
 
-// The Broadcast & mixer page's beat-grid switches (BeatGridCard), edited under
-// `transitions` and saved to `audio.*`. Read by the section's dirty check and
-// its SaveBar's error scope.
+// The Beat grids page's switches (BeatGridCard, its Playback card), edited
+// under `transitions` and saved to `audio.*` by that page alone
+// (beatGridsSavePayload). Read by the section's dirty check and its SaveBar's
+// error scope.
 export const BEAT_GRID_FORM_KEYS = [
   'transitions.barsOnMainSegment', 'transitions.barsFromKicks', 'transitions.percussionPhaseStored',
 ] as const;
@@ -145,6 +146,16 @@ export const SECTIONS = [
     formKeys: STEM_FORM_KEYS,
   },
   {
+    // Beat grids, the Stems page's twin for Hot Mix: what a grid and a bar
+    // line are and which commands to run (documentation), what measures them
+    // (no station-wide control), and the three audio.* switches, moved here
+    // off Broadcast & mixer. Like Stems it owns a leaf slice of `transitions`
+    // (saved to `audio`); per-show Hot Mix stays in the show editor.
+    id: 'beatgrids', group: 'operations', label: 'Beat grids',
+    hint: 'docs · scanning · playback', icon: Drum,
+    formKeys: BEAT_GRID_FORM_KEYS,
+  },
+  {
     // Was "Danger zone": most of it is everyday broadcast tuning, and the name
     // put operators off it. ?section=danger still lands here (SettingsPanel).
     id: 'broadcast', group: 'operations', label: 'Broadcast & mixer',
@@ -155,14 +166,14 @@ export const SECTIONS = [
     // shows at all. Without it, toggling "Fade out at a show change" alone
     // never registers as a change and the save prompt never appears.
     // 'transitions' is split at the leaf: its stem fields moved to the Stems
-    // section with their card; the Crossfade card's own fields and the DJ
+    // section with their card, the beat-grid switches to Beat grids; the
+    // Crossfade card's own fields and the DJ
     // transition effects stay here by path, or editing them alone never shows
     // this section's save bar.
     formKeys: [
       'crossfadeDuration', 'ducking', 'maxTrackSeconds', 'maxTrackLengthMode', 'fadeAtShowEnd', 'silenceTrim', 'stream', 'loudness',
       'transitions.equalPowerCrossfade', 'transitions.fadeAudibleEnd', 'transitions.fadeAudibleEndDb',
       'transitions.tailFromCurve', 'transitions.effects',
-      ...BEAT_GRID_FORM_KEYS,
     ],
   },
 ] as const satisfies readonly SectionSpec[];
@@ -383,9 +394,6 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   // ── broadcast & mixer ────────────────────────────────────────────────────────────
   { label: 'Stop stream', section: 'broadcast', card: 'Broadcast', keywords: 'off air disconnect icecast mount' },
   { label: 'Pause when the room is empty', section: 'broadcast', card: 'Idle pause', keywords: 'idle empty listeners resume' },
-  { label: 'Bars from the steady main section', section: 'broadcast', card: 'Beat grid & seam alignment', keywords: 'beat grid bars downbeat main segment phrase mix hot mix grid-apply' },
-  { label: 'Find beat 1 from the kick drum', section: 'broadcast', card: 'Beat grid & seam alignment', keywords: 'beat grid bars downbeat kick phase phrase mix hot mix grid-apply' },
-  { label: 'Line up the drums from stored measurements', section: 'broadcast', card: 'Beat grid & seam alignment', keywords: 'percussion phase drums offset align seam hot mix perc-phase' },
   { label: 'Crossfade duration', section: 'broadcast', card: 'Crossfade', keywords: 'overlap seams transition restart' },
   { label: 'DJ over silence duck depth', section: 'broadcast', card: 'Duck depth', keywords: 'ducking voice smooth_add say idents heavy restart' },
   { label: 'DJ over a track duck depth', section: 'broadcast', card: 'Duck depth', keywords: 'ducking intro talk over link light smooth_add restart' },
@@ -394,6 +402,13 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Stem cache budget', section: 'stems', card: 'Stem transitions', keywords: 'gb evict oldest' },
   { label: 'Stem-blend seams', section: 'stems', card: 'Stem transitions', keywords: 'drums carry under intro blend' },
   { label: 'Orphan stems cleanup', section: 'stems', card: 'Orphan stems cleanup', keywords: 'quarantine purge deleted tracks left library reclaim disk daily pass' },
+
+  // ── beat grids ─────────────────────────────────────────────────────────────
+  { label: 'How beat grids work', section: 'beatgrids', card: 'How beat grids work', keywords: 'beat grid bar line downbeat structure phrase ready hot mix phrase beat safe grid-apply perc-phase analyze facets rollback revert transitions history' },
+  { label: 'Grid and structure scans', section: 'beatgrids', card: 'Scanning', keywords: 'beat this analyzer scan measure facets grid structure model small0 final0 analyze_grid_model heavy image with_beat_grid' },
+  { label: 'Bars from the steady main section', section: 'beatgrids', card: 'Playback', keywords: 'beat grid bars downbeat main segment phrase mix hot mix grid-apply' },
+  { label: 'Find beat 1 from the kick drum', section: 'beatgrids', card: 'Playback', keywords: 'beat grid bars downbeat kick phase phrase mix hot mix grid-apply' },
+  { label: 'Line up the drums from stored measurements', section: 'beatgrids', card: 'Playback', keywords: 'percussion phase drums offset align seam hot mix perc-phase' },
   { label: 'Crossfade curve', section: 'broadcast', card: 'Crossfade', keywords: 'equal power linear dip fade shape' },
   { label: 'Cut fade endings at their audible end', section: 'broadcast', card: 'Crossfade', keywords: 'fade out ending tail silence quiet inaudible cue out exit overlap' },
   { label: 'Audible end (dB under the track\'s loudness)', section: 'broadcast', card: 'Crossfade', keywords: 'fade ending threshold db lufs quiet inaudible cut earlier' },

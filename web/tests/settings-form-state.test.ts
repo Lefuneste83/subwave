@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { settingsForm } from '../components/admin/settings/form-state';
-import { archivesSavePayload, dangerSavePayload, stemsSavePayload } from '../components/admin/settings/save-payload';
+import { archivesSavePayload, beatGridsSavePayload, dangerSavePayload, stemsSavePayload } from '../components/admin/settings/save-payload';
 import { countLeafDiffs, dirtyPaths, restorePaths, ownsErrorPath, mergePatchErrors } from '../components/admin/settings/form-diff';
 import { RESTART_PATHS, sectionById } from '../components/admin/settings/registry';
 import { samePath, sameForm } from '../components/admin/settings/form-diff';
@@ -240,15 +240,19 @@ test('Broadcast & mixer and Stems split transitions at the leaf: each page sees 
   assert.equal(ownsErrorPath(broadcast, 'audio.stemCacheGb'), false);
 });
 
-test('the Stems save and the Broadcast save post disjoint fields, so neither commits the other page\'s edit', () => {
+test('the Stems, Beat grids and Broadcast saves post disjoint fields, so none commits another page\'s edit', () => {
   const form = settingsForm({});
   const stems = stemsSavePayload(form).patch;
   const danger = dangerSavePayload(form).patch;
+  const grids = beatGridsSavePayload(form).patch;
   assert.deepEqual(Object.keys(stems.transitions).sort(), ['pairDrain', 'pickTimeStems', 'stemBlends']);
   assert.deepEqual(Object.keys(stems.audio).sort(), ['stemCache', 'stemCacheGb']);
   assert.deepEqual(Object.keys(danger.transitions).sort(), ['effects', 'equalPowerCrossfade', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve']);
-  // Broadcast posts only the beat-grid switches under audio, never the stem cache.
-  assert.deepEqual(Object.keys(danger.audio).sort(), ['barsFromKicks', 'barsOnMainSegment', 'percussionPhaseStored']);
+  // Broadcast posts nothing under audio: the stem cache saves from Stems, the
+  // beat-grid switches from Beat grids.
+  assert.equal('audio' in danger, false);
+  assert.deepEqual(Object.keys(grids), ['audio']);
+  assert.deepEqual(Object.keys(grids.audio).sort(), ['barsFromKicks', 'barsOnMainSegment', 'percussionPhaseStored']);
   assert.deepEqual(Object.keys(stems).sort(), ['audio', 'transitions']);
 });
 
