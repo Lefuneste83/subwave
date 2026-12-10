@@ -81,6 +81,9 @@ const FORM_KEY_ALIASES: Record<string, readonly string[]> = {
   transitions: ['audio'],
   'transitions.stemCache': ['audio.stemCache'],
   'transitions.stemCacheGb': ['audio.stemCacheGb'],
+  'transitions.barsOnMainSegment': ['audio.barsOnMainSegment'],
+  'transitions.barsFromKicks': ['audio.barsFromKicks'],
+  'transitions.percussionPhaseStored': ['audio.percussionPhaseStored'],
 };
 
 /** Does `path` belong to any of these FormState keys, alias included? */

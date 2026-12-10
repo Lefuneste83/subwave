@@ -247,7 +247,8 @@ test('the Stems save and the Broadcast save post disjoint fields, so neither com
   assert.deepEqual(Object.keys(stems.transitions).sort(), ['pairDrain', 'pickTimeStems', 'stemBlends']);
   assert.deepEqual(Object.keys(stems.audio).sort(), ['stemCache', 'stemCacheGb']);
   assert.deepEqual(Object.keys(danger.transitions).sort(), ['effects', 'equalPowerCrossfade', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve']);
-  assert.equal('audio' in danger, false);
+  // Broadcast posts only the beat-grid switches under audio, never the stem cache.
+  assert.deepEqual(Object.keys(danger.audio).sort(), ['barsFromKicks', 'barsOnMainSegment', 'percussionPhaseStored']);
   assert.deepEqual(Object.keys(stems).sort(), ['audio', 'transitions']);
 });
 

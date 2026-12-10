@@ -332,6 +332,10 @@ export interface TransitionsForm {
   tailFromCurve: boolean;   // read the ending's levels off the whole-file loudness curve (no restart)
   stemCache: boolean;   // settings.audio.stemCache — persist Demucs stems during analysis
   stemCacheGb: string;  // settings.audio.stemCacheGb — byte budget the LRU sweep enforces
+  // settings.audio.* beat-grid switches (Broadcast & mixer → Beat grid & seam alignment, BeatGridCard)
+  barsOnMainSegment: boolean;      // trust bars measured on the grid's main segment
+  barsFromKicks: boolean;          // bar line from the kick entries
+  percussionPhaseStored: boolean;  // stored percussion phase fills the live seam check's refusals
   /** settings.transitions.effects — which gestures the DJ may reach for. Always
    *  fully populated in the form; an absent stored field loads as `true`. */
   effects: Record<TransitionEffect, boolean>;
@@ -489,6 +493,9 @@ export interface SettingsData {
       stemCache?: boolean;
       stemCacheGb?: number;
       analyzeQuietOnly?: boolean;
+      barsOnMainSegment?: boolean;
+      barsFromKicks?: boolean;
+      percussionPhaseStored?: boolean;
     };
     stream?: {
       opusEnabled?: boolean;
