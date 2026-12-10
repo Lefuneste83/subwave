@@ -385,7 +385,7 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Pause when the room is empty', section: 'broadcast', card: 'Idle pause', keywords: 'idle empty listeners resume' },
   { label: 'Bars from the steady main section', section: 'broadcast', card: 'Beat grid & seam alignment', keywords: 'beat grid bars downbeat main segment phrase mix hot mix grid-apply' },
   { label: 'Find beat 1 from the kick drum', section: 'broadcast', card: 'Beat grid & seam alignment', keywords: 'beat grid bars downbeat kick phase phrase mix hot mix grid-apply' },
-  { label: 'Stored drum timing at seams', section: 'broadcast', card: 'Beat grid & seam alignment', keywords: 'percussion phase drums offset align seam hot mix perc-phase' },
+  { label: 'Line up the drums from stored measurements', section: 'broadcast', card: 'Beat grid & seam alignment', keywords: 'percussion phase drums offset align seam hot mix perc-phase' },
   { label: 'Crossfade duration', section: 'broadcast', card: 'Crossfade', keywords: 'overlap seams transition restart' },
   { label: 'DJ over silence duck depth', section: 'broadcast', card: 'Duck depth', keywords: 'ducking voice smooth_add say idents heavy restart' },
   { label: 'DJ over a track duck depth', section: 'broadcast', card: 'Duck depth', keywords: 'ducking intro talk over link light smooth_add restart' },

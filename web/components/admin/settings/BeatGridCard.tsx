@@ -61,13 +61,17 @@ export const BEAT_GRID_FIELDS: readonly { id: BeatGridSwitch; label: string; hin
   },
   {
     id: 'percussionPhaseStored',
-    label: 'Stored drum timing at seams',
+    label: 'Line up the drums from stored measurements',
     hint: (
       <>
-        When the live check at a seam can&rsquo;t tell where the drums sit against the beat, uses
-        each track&rsquo;s stored measurement instead and nudges the incoming track by 5&ndash;45&nbsp;ms.
-        Hot Mix shows only, and only tracks measured by <code>npm run perc-phase</code>. Off by
-        default; takes effect from the next seam planned.
+        On Hot Mix shows, the station nudges the incoming track by a few milliseconds so both
+        tracks&rsquo; hi-hats and snares hit together. Today it can only do this when it manages to
+        measure the drums during the transition, and it gives up on roughly one transition in six,
+        which then airs slightly flammed (a faint &ldquo;double beat&rdquo;). With this on, those
+        transitions use a measurement taken in advance for each track instead (a nudge of
+        5&ndash;45&nbsp;ms); transitions it already handles are never changed. Needs{' '}
+        <code>npm run perc-phase</code> to have measured the tracks. Off by default; takes effect
+        from the next transition.
       </>
     ),
   },

@@ -62,7 +62,7 @@ test('the card renders the three switches, each reflecting the saved value, with
   assert.match(html, /npm run grid-apply/);
   assert.match(html, /npm run analyze -- --facets structure/);
   assert.match(html, /npm run perc-phase/);
-  assert.match(html, /Hot Mix shows only/);
+  assert.match(html, /On Hot Mix shows/);
   assert.equal((html.match(/Off by default/g) ?? []).length, 3);
 });
 
