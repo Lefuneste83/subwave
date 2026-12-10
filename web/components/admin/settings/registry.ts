@@ -53,6 +53,13 @@ export const STEM_FORM_KEYS = [
   'transitions.stemCache', 'transitions.stemCacheGb',
 ] as const;
 
+// The Broadcast & mixer page's beat-grid switches (BeatGridCard), edited under
+// `transitions` and saved to `audio.*`. Read by the section's dirty check and
+// its SaveBar's error scope.
+export const BEAT_GRID_FORM_KEYS = [
+  'transitions.barsOnMainSegment', 'transitions.barsFromKicks', 'transitions.percussionPhaseStored',
+] as const;
+
 // `satisfies`, never a `readonly SectionSpec[]` annotation: the annotation
 // widens every `id` back to `string` and takes `SectionId` — and with it every
 // typo guard on SETTINGS_INDEX, ADVANCED_CARDS and `activeSection` — down with
@@ -155,6 +162,7 @@ export const SECTIONS = [
       'crossfadeDuration', 'ducking', 'maxTrackSeconds', 'maxTrackLengthMode', 'fadeAtShowEnd', 'silenceTrim', 'stream', 'loudness',
       'transitions.equalPowerCrossfade', 'transitions.fadeAudibleEnd', 'transitions.fadeAudibleEndDb',
       'transitions.tailFromCurve', 'transitions.effects',
+      ...BEAT_GRID_FORM_KEYS,
     ],
   },
 ] as const satisfies readonly SectionSpec[];
@@ -375,6 +383,9 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   // ── broadcast & mixer ────────────────────────────────────────────────────────────
   { label: 'Stop stream', section: 'broadcast', card: 'Broadcast', keywords: 'off air disconnect icecast mount' },
   { label: 'Pause when the room is empty', section: 'broadcast', card: 'Idle pause', keywords: 'idle empty listeners resume' },
+  { label: 'Bars from the steady main section', section: 'broadcast', card: 'Beat grid & seam alignment', keywords: 'beat grid bars downbeat main segment phrase mix hot mix grid-apply' },
+  { label: 'Find beat 1 from the kick drum', section: 'broadcast', card: 'Beat grid & seam alignment', keywords: 'beat grid bars downbeat kick phase phrase mix hot mix grid-apply' },
+  { label: 'Line up the drums from stored measurements', section: 'broadcast', card: 'Beat grid & seam alignment', keywords: 'percussion phase drums offset align seam hot mix perc-phase' },
   { label: 'Crossfade duration', section: 'broadcast', card: 'Crossfade', keywords: 'overlap seams transition restart' },
   { label: 'DJ over silence duck depth', section: 'broadcast', card: 'Duck depth', keywords: 'ducking voice smooth_add say idents heavy restart' },
   { label: 'DJ over a track duck depth', section: 'broadcast', card: 'Duck depth', keywords: 'ducking intro talk over link light smooth_add restart' },

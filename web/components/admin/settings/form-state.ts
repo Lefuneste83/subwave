@@ -63,6 +63,10 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       ) as Record<TransitionEffect, boolean>,
       stemCache: v.audio?.stemCache ?? false,
       stemCacheGb: String(v.audio?.stemCacheGb ?? 15),
+      // Only a stored true is on, as in the controller's load().
+      barsOnMainSegment: v.audio?.barsOnMainSegment === true,
+      barsFromKicks: v.audio?.barsFromKicks === true,
+      percussionPhaseStored: v.audio?.percussionPhaseStored === true,
     },
     archive: {
       enabled: v.archive?.enabled ?? false,

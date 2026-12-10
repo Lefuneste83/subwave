@@ -56,6 +56,13 @@ export function dangerSavePayload(form: FormState) {
       tailFromCurve: form.transitions.tailFromCurve,
       effects: form.transitions.effects,
     },
+    // The beat-grid switches (BeatGridCard): edited under `transitions` like
+    // the stem cache, saved to `audio`. Only these three, never the stem keys.
+    audio: {
+      barsOnMainSegment: form.transitions.barsOnMainSegment,
+      barsFromKicks: form.transitions.barsFromKicks,
+      percussionPhaseStored: form.transitions.percussionPhaseStored,
+    },
     loudness: {
       targetLufs: n.float('loudness.targetLufs', form.loudness.targetLufs),
       maxBoostDb: n.float('loudness.maxBoostDb', form.loudness.maxBoostDb),
