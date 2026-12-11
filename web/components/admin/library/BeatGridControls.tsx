@@ -66,7 +66,7 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
   useDynamicStyle(fill, { width: `${coverage}%` });
   return (
     <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 border-t border-dashed border-separator-strong pt-3">
-      <span className="caption flex items-center gap-2"><Activity size={13} /> Beat grids</span>
+      <span className="caption flex items-center gap-2"><Activity size={13} /> Whole-track grids (Beat This)</span>
       {counts && (
         <>
           <span className="lib-minibar" role="progressbar" aria-label="Whole-track beat grid coverage"
@@ -95,7 +95,7 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
         <p>
           {data && !data.enabled ? 'Using Legacy grids. ' : analysisOff ? 'Analyzer unavailable. ' : data?.paused ? 'Automatic preparation paused. ' : ''}
           {data?.enabled && (running ? 'Pause lets the current backfill track finish. ' : 'Pause stops automatic preparation. Saved grids stay in use. ')}
-          <a className="font-bold text-vermilion underline underline-offset-2" href={settingsHref('library', 'beat-grids')}>
+          <a className="font-bold text-vermilion underline underline-offset-2" href={settingsHref('library', 'whole-track-grids-beat-this')}>
             Manage beat grids in Advanced settings →
           </a>
         </p>
@@ -177,7 +177,7 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
       )}
       {data && !data.enabled && <p>
         Legacy grids are active. Choose Whole-track to opt in.
-        {!chooseMode && <> <a className="font-bold text-vermilion underline" href={settingsHref('library', 'beat-grids')}>Open Advanced settings</a>.</>}
+        {!chooseMode && <> <a className="font-bold text-vermilion underline" href={settingsHref('library', 'whole-track-grids-beat-this')}>Open Advanced settings</a>.</>}
       </p>}
       {analysisOff && <p>
         Start or connect the analyzer, then reopen Library Tagger.{' '}

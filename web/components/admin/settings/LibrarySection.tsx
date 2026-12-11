@@ -653,7 +653,7 @@ export function LibrarySection({ data, form, setForm, busy, saveSettings, adminF
 
 
       <Advanced note="beat grids, seed count, propagation thresholds and enrichment">
-      <Card title="Beat grids">
+      <Card title="Whole-track grids (Beat This)">
         <BeatGridAdvanced adminFetch={adminFetch} busy={busy} chooseMode />
       </Card>
       <Card title="Seed phase" sub="how many tracks to LLM-tag">

@@ -191,7 +191,7 @@ export default function LibraryTaggingModal(p: Props) {
   </p>;
   const beatGridOptions = (refresh: boolean) => (
     <details key={refresh ? 'rescan-grids' : 'run-grids'} className="border-t border-dashed border-separator-strong pt-3">
-      <summary className="cursor-pointer text-[11px] font-bold text-ink">Advanced · Beat grids</summary>
+      <summary className="cursor-pointer text-[11px] font-bold text-ink">Advanced · Whole-track grids (Beat This)</summary>
       <p className="mt-2 text-[11px] text-muted">
         Measure beat and bar timing for smoother transitions. Grids can prepare as tracks play, and a batch gets the station ready sooner.
       </p>

@@ -106,6 +106,9 @@ test('a refused seam names the rule that refused it, for the drain log', () => {
   assert.equal(refusal({}), null);
   assert.equal(refusal({ streamed: false }), 'library-mount');
   assert.equal(refusal({ stemBlend: true }), 'stem-blend');
+  assert.equal(refusal({ hotMix: true }), 'hot-mix', 'a Hot Mix seam keeps the fork planner');
+  assert.equal(refusal({ hotMix: false }), null);
+  assert.equal(refusal({ hotMix: true, durationCapSec: 112.7, cueOutSec: 112.7 }), 'hot-mix', 'even a cutoff');
   assert.equal(refusal({ crossSec: undefined }), 'no-cross-stamp');
   assert.equal(refusal({ showFade: true }), 'show-fade');
   assert.equal(refusal({ durationCapSec: 200 }), 'length-cap');

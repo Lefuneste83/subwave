@@ -3370,6 +3370,8 @@ class Queue {
           const gridVerdict = gridSeamDecision({
             streamed: !localPath,
             stemBlend: !!item.stemBlend,
+            hotMix: hotMixOf(this.selectionShow(item)) != null
+              || (!!pairedSuccessor && hotMixOf(this.selectionShow(pairedSuccessor)) != null),
             showFade: !!item.track.showFade,
             durationCapSec: durationCap,
             boundaryCueSec: boundaryCueSec ?? null,

@@ -166,7 +166,7 @@ test('the page sits beside Stems with its own icon, and search finds each switch
   const find = (q: string) => SETTINGS_INDEX.filter(e => `${e.label} ${e.card} ${e.keywords ?? ''}`.toLowerCase().includes(q));
   // Upstream's whole-track Beat This grids (#2496) keep their own card on the
   // Library page, which a 'beat this' search finds too; nothing else may.
-  const upstreamWholeTrack = (e: { section: string; card: string }) => e.section === 'library' && e.card === 'Beat grids';
+  const upstreamWholeTrack = (e: { section: string; card: string }) => e.section === 'library' && e.card === 'Whole-track grids (Beat This)';
   for (const q of ['perc-phase', 'grid-apply', 'beat this', 'phrase ready']) {
     assert.ok(find(q).some(e => e.section === 'beatgrids') && find(q).every(e => e.section === 'beatgrids' || upstreamWholeTrack(e)), q);
   }

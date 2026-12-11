@@ -35,11 +35,11 @@ test('the Enrichment link opens Advanced on the way', () => {
     { section: 'listeners', anchor: 'last-fm', advanced: false });
 });
 
-test('the Beat grids link opens the Library Tagger Advanced card', () => {
-  assert.equal(cardAnchor('Beat grids'), 'beat-grids');
-  assert.equal(settingsHref('library', 'beat-grids'), '/admin/settings?section=library&card=beat-grids');
-  assert.deepEqual(settingsJumpFromQuery('library', 'beat-grids'),
-    { section: 'library', anchor: 'beat-grids', advanced: true });
+test('the Whole-track grids link opens the Library Tagger Advanced card', () => {
+  assert.equal(cardAnchor('Whole-track grids (Beat This)'), 'whole-track-grids-beat-this');
+  assert.equal(settingsHref('library', 'whole-track-grids-beat-this'), '/admin/settings?section=library&card=whole-track-grids-beat-this');
+  assert.deepEqual(settingsJumpFromQuery('library', 'whole-track-grids-beat-this'),
+    { section: 'library', anchor: 'whole-track-grids-beat-this', advanced: true });
 });
 
 test('a URL without a usable card asks for no jump', () => {
