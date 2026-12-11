@@ -34,6 +34,14 @@ interface PlayRecord {
   transitionWhy: string | null;
 }
 
+// A History row as listed: the play plus the file the library holds for its
+// track now (tracks.file_path, null for a track gone from the library or a row
+// with no track id). Read at list time, never stored on the play, so a moved
+// file shows where it is today.
+export interface PlayListRow extends PlayRecord {
+  filePath: string | null;
+}
+
 // The seam fields are optional on write so a caller that predates them (or a
 // test) still records a play; absent is stored as NULL.
 export type PlayWrite = Omit<PlayRecord, 'id' | 'transition' | 'transitionAsk' | 'transitionDrops' | 'transitionWhy'>
@@ -176,21 +184,24 @@ export function playCountsByTrack(): Map<string, number> {
   return out;
 }
 
-export function listPlays(opts: { limit?: number; offset?: number } = {}): { total: number; rows: PlayRecord[] } {
+export function listPlays(opts: { limit?: number; offset?: number } = {}): { total: number; rows: PlayListRow[] } {
   const d = requireDb();
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
   const offset = Math.max(opts.offset ?? 0, 0);
   const total = (d.prepare('SELECT COUNT(*) AS n FROM plays').get() as { n: number }).n;
   const rows = (d.prepare(`
-    SELECT id, track_id, title, artist, album, played_at, source, requested_by, show_id, show_name,
-           transition, transition_ask, transition_drops, transition_why
-    FROM plays ORDER BY id DESC LIMIT ? OFFSET ?
+    SELECT p.id, p.track_id, p.title, p.artist, p.album, p.played_at, p.source, p.requested_by,
+           p.show_id, p.show_name, p.transition, p.transition_ask, p.transition_drops, p.transition_why,
+           t.file_path
+    FROM (SELECT * FROM plays ORDER BY id DESC LIMIT ? OFFSET ?) p
+    LEFT JOIN tracks t ON t.id = p.track_id
+    ORDER BY p.id DESC
   `).all(limit, offset) as Array<{
     id: number; track_id: string | null; title: string | null; artist: string | null;
     album: string | null; played_at: string; source: string | null;
     requested_by: string | null; show_id: string | null; show_name: string | null;
     transition: string | null; transition_ask: string | null; transition_drops: string | null;
-    transition_why: string | null;
+    transition_why: string | null; file_path: string | null;
   }>).map((r) => ({
     id: r.id,
     trackId: r.track_id,
@@ -206,6 +217,7 @@ export function listPlays(opts: { limit?: number; offset?: number } = {}): { tot
     transitionAsk: r.transition_ask,
     transitionDrops: parseDrops(r.transition_drops),
     transitionWhy: r.transition_why,
+    filePath: r.file_path ?? null,
   }));
   return { total, rows };
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useState, type ReactNode } from 'react';
-import { RefreshCw, ListPlus } from 'lucide-react';
+import { RefreshCw, ListPlus, FolderOpen } from 'lucide-react';
 import { Card, Btn } from '../ui';
 import { cn } from '../../../lib/cn';
 import { num } from '../LibraryTaggingPanel';
@@ -13,6 +13,7 @@ import { PreviewBar, PreviewButton, usePreviewControls } from './PreviewControls
 import { BlockMenu, HeartButton, likeStateFor } from './row-actions';
 import { historySeamLine } from '../../../lib/transitionStats';
 import { CHECK_HIT } from './bits';
+import { HistoryPathLine, useShowPaths } from './historyPaths';
 
 function playDayLabel(iso: string): string {
   const d = new Date(iso);
@@ -77,6 +78,7 @@ export function HistoryTab({
   selectionBar?: ReactNode;
 }) {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const [showPaths, setShowPaths] = useShowPaths();
   return (
     <>
       {selectionBar}
@@ -85,9 +87,19 @@ export function HistoryTab({
         title="Play history"
         sub={rows ? `${num(total)} play${total === 1 ? '' : 's'} on record — every aired track, with how it was picked and what show was on` : ''}
         right={
-          <Btn sm onClick={onRefresh} disabled={loading}>
-            <RefreshCw size={11} /> {loading ? 'Loading…' : 'Refresh'}
-          </Btn>
+          <span className="flex items-center gap-1.5">
+            <Btn
+              sm
+              onClick={() => setShowPaths(!showPaths)}
+              aria-pressed={showPaths}
+              title="Show each track's full file path under its row (remembered in this browser)"
+            >
+              <FolderOpen size={11} /> {showPaths ? 'Hide file paths' : 'Show file paths'}
+            </Btn>
+            <Btn sm onClick={onRefresh} disabled={loading}>
+              <RefreshCw size={11} /> {loading ? 'Loading…' : 'Refresh'}
+            </Btn>
+          </span>
         }
         bodyClass="!p-0"
       >
@@ -115,6 +127,7 @@ export function HistoryTab({
             selected={selected}
             onToggleSelect={onToggleSelect}
             onToggleAll={onToggleAll}
+            showPaths={showPaths}
           />
         )}
       </Card>
@@ -140,7 +153,7 @@ export function HistoryTab({
 // TrackRows does: the preview stops when the last list showing rows leaves.
 function HistoryRows({
   rows, loading, queuing, onQueue, likeIndex, liking, onToggleLike, blocking, onBlock,
-  selected, onToggleSelect, onToggleAll,
+  selected, onToggleSelect, onToggleAll, showPaths = false,
 }: {
   rows: PlayEntry[];
   loading: boolean;
@@ -154,6 +167,8 @@ function HistoryRows({
   selected: Set<string>;
   onToggleSelect: (id: string) => void;
   onToggleAll: (rows: Track[]) => void;
+  // "Show file paths": each row's full path on its own line under the title.
+  showPaths?: boolean;
 }) {
   const { snap, player, linkFor } = usePreviewControls();
   // A track can list several times here: the bar goes under the play the
@@ -227,6 +242,7 @@ function HistoryRows({
                     ↳ {seam.text}
                   </div>
                 )}
+                {showPaths && <HistoryPathLine filePath={p.filePath} trackId={p.trackId} />}
               </div>
               {p.showName && (
                 <span className="lib-mtag hidden shrink-0 md:inline-block" title="show on air">{p.showName}</span>
