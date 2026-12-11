@@ -352,6 +352,50 @@ else:
           ans["downbeat_phase"] == "majority" and ans["downbeat_drop_db"] == round(f["downbeat_drop_db"], 1),
           (ans["downbeat_drop_db"], ans["downbeat_phase"]))
 
+print("resumed grids: each part keeps its own beat indices")
+# The beats Beat This! (final0) gave on a real 125 BPM club track, in its 50 fps
+# frames: [frames between beats, how many times], from frame 9. The tracker
+# splits a 72-beat intro (a hair fast, 124.89) from the 826-beat body (125.00)
+# and the merge joins them. Re-indexed by rounding against the intro's period,
+# the body slipped a beat past ~half the track: the line came out at 124.83
+# with a 115 ms median residual. Kept indices: 125.00, a residual of ~2 ms.
+REAL_RLE = [[24, 31], [25, 1], [24, 37], [23, 1], [25, 1], [23, 1], [25, 1], [23, 1], [24, 5], [25, 1], [23, 1],
+            [24, 5], [25, 1], [24, 1], [23, 1], [24, 3], [25, 1], [24, 8], [23, 1], [24, 1], [25, 1], [24, 1],
+            [23, 1], [24, 1], [25, 1], [24, 1], [23, 1], [24, 1], [25, 1], [23, 1], [24, 2], [25, 1], [24, 1],
+            [23, 1], [24, 5], [25, 1], [24, 79], [23, 1], [25, 1], [24, 1], [23, 1], [25, 1], [24, 659], [23, 1],
+            [25, 1], [23, 1], [25, 1], [23, 1], [24, 2], [25, 1], [23, 1], [24, 2], [25, 1], [23, 1], [24, 4],
+            [25, 1], [23, 1], [25, 1], [24, 8], [23, 1], [24, 3]]
+frames = [9]
+for step, count in REAL_RLE:
+    frames += [step] * count
+real = np.cumsum(frames) * 0.02
+f = aw.fit_grid(real, None)
+check("real track: 900 beats", len(real) == 900, len(real))
+check("real track: one segment at 125.00 BPM", len(f["segments"]) == 1 and abs(60 / f["segments"][0]["period_s"] - 125.0) < 0.01,
+      [round(60 / s["period_s"], 3) for s in f["segments"]])
+check("real track: residual a few ms, not a slipped line", f["residual_s"] < 0.005, f["residual_s"])
+# The merge on its own: an earlier part whose period is 0.085 % off, joined to
+# a long later part. Rounding every later beat against the earlier period
+# slips by one after ~590 beats; the part's own indices never do.
+p1, p2 = 60 / 124.893, 60 / 125.0
+g = {"anchor_s": 0.177, "period_s": p1, "first_k": 0, "last_k": 73, "hits": 74,
+     "ts": list(0.177 + p1 * np.arange(74)), "ks": list(range(74))}
+s0 = 0.177 + 74 * p1
+s = {"anchor_s": s0, "period_s": p2, "first_k": 0, "last_k": 825, "hits": 826,
+     "ts": list(s0 + p2 * np.arange(826)), "ks": list(range(826))}
+m = aw._merge_resumed_grids([g, s], aw.GRID_TOLERANCE_S)
+check("merge: joined into one segment", len(m) == 1, len(m))
+check("merge: indices run on, 0..899", m[0]["ks"] == list(range(900)), (m[0]["ks"][:3], m[0]["ks"][-3:]))
+check("merge: the line's tempo is the parts', not a slip's", abs(60 / m[0]["period_s"] - 125.0) < 0.02, 60 / m[0]["period_s"])
+# A join that would leave the line worse than its parts is refused: the later
+# part's fitted period agrees with the earlier one (so the tempo and anchor
+# checks pass), but its beats run 1.3 % faster: no one line holds both.
+s3 = {"anchor_s": s0, "period_s": p1, "first_k": 0, "last_k": 799, "hits": 800,
+      "ts": list(s0 + 60 / 126.5 * np.arange(800)), "ks": list(range(800))}
+m = aw._merge_resumed_grids([g, s3], aw.GRID_TOLERANCE_S)
+check("merge: a join whose line misses its beats is refused", len(m) == 2, len(m))
+check("merge: the output segments carry no beat lists", all("ks" not in sg and "ts" not in sg for sg in aw.fit_grid(real, None)["segments"]))
+
 print("grid_answer")
 b = grid(124.0, 0.48, 400, jitter_ms=6)
 f = aw.fit_grid(b, downbeats_of(b, 4, 2))
