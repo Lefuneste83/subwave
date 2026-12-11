@@ -11,6 +11,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { BEAT_GRID_FIELDS, BeatGridCard, withBeatGridSwitch } from './BeatGridCard';
 import { BeatGridsSection } from './BeatGridsSection';
 import TransitionsView from '../library/TransitionsView';
+import BeatGridReadinessCard from './BeatGridReadinessCard';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TABS } from '../library/types';
 import { settingsForm } from './form-state';
 import { beatGridsSavePayload, dangerSavePayload, stemsSavePayload } from './save-payload';
@@ -183,4 +185,14 @@ test('Hot Mix readiness lives on the Beat grids page, no longer as a Library tab
   assert.ok(entry, 'settings search finds it');
   assert.equal(entry.section, 'beatgrids');
   assert.equal(cardAnchor(entry.card), 'hot-mix-transitions');
+});
+
+test('the readiness card renders on the Settings page, outside the Library page\'s provider', () => {
+  // The Settings page has a query client but no <LibraryProvider>: a read bound
+  // to the Library's context threw "useLibrary must be used inside <LibraryProvider>".
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const adminFetch = async () => new Response('{}', { status: 200 });
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client },
+    createElement(BeatGridReadinessCard, { adminFetch, enabled: false })));
+  assert.match(html, /data-card="hot-mix-transitions"/);
 });
