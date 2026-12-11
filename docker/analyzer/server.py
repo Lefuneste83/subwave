@@ -1069,6 +1069,11 @@ class AnalyzeRequest(BaseModel):
     beat_grid_source: dict[str, Any] | None = None
     beat_grid_device: Literal["auto", "cpu", "gpu"] | None = None
     whole_beat_grid_opt_in: bool = False
+    # Facet requests only: the grid facet also returns the raw Beat This!
+    # beat and downbeat times it fitted (`raw_beats_s`, `raw_downbeats_s`), for
+    # the controller fit's parity check (fork plan I45). Off: the answer is
+    # unchanged, and nothing the controller stores reads them.
+    grid_raw_beats: bool = False
     # Tail facet also measures the outro's vocal ranges (one Demucs pass over
     # the tail window), as the flat response does when Demucs is loaded.
     tail_vocals: bool = False
@@ -1183,6 +1188,8 @@ async def _analyze_payload(req: AnalyzeRequest, payload: dict[str, Any]):
             payload["beat_grid_source"] = req.beat_grid_source
         if facets == ["beat_grid"] and req.beat_grid_device is not None:
             payload["beat_grid_device"] = req.beat_grid_device
+        if req.grid_raw_beats:
+            payload["grid_raw_beats"] = True
         if facets in (["beat_grid"], ["beat_grid_source"]) and req.whole_beat_grid_opt_in:
             payload["whole_beat_grid_opt_in"] = True
         if getattr(req, "tail_vocals", False):
