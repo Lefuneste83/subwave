@@ -27,6 +27,7 @@ import ArchivesPanel from './ArchivesPanel';
 import BackupPanel from './BackupPanel';
 import OrphanStemsPanel from './OrphanStemsPanel';
 import { BeatGridsSection } from './settings/BeatGridsSection';
+import BeatGridReadinessCard from './settings/BeatGridReadinessCard';
 import {
   SETTINGS_AAC_BITRATES,
   SETTINGS_MP3_BITRATES,
@@ -645,6 +646,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                 form={form} setForm={updateForm} busy={busy}
                 saveSettings={saveSettings} fieldErrors={fieldErrors}
                 saved={data.values?.audio}
+                readinessCard={<BeatGridReadinessCard />}
               />
             )}
             {activeSection === 'listeners' && (

@@ -409,6 +409,7 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Orphan stems cleanup', section: 'stems', card: 'Orphan stems cleanup', keywords: 'quarantine purge deleted tracks left library reclaim disk daily pass' },
 
   // ── beat grids ─────────────────────────────────────────────────────────────
+  { label: 'Hot Mix transitions', section: 'beatgrids', card: 'Hot Mix transitions', keywords: 'readiness phrase mix beat mix safe transition coverage library transitions tab counts per show' },
   { label: 'How beat grids work', section: 'beatgrids', card: 'How beat grids work', keywords: 'beat grid bar line downbeat structure phrase ready hot mix phrase beat safe grid-apply perc-phase analyze facets rollback revert transitions history' },
   { label: 'Grid and structure scans', section: 'beatgrids', card: 'Scanning', keywords: 'beat this analyzer scan measure facets grid structure model small0 final0 analyze_grid_model heavy image with_beat_grid' },
   { label: 'Bars from the steady main section', section: 'beatgrids', card: 'Playback', keywords: 'beat grid bars downbeat main segment phrase mix hot mix grid-apply' },

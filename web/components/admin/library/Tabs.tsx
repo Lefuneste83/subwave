@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { Search, Ban, Music, LayoutGrid, History, CalendarClock, AudioWaveform, Disc3, Users, Route } from 'lucide-react';
+import { Search, Ban, Music, LayoutGrid, History, CalendarClock, Disc3, Users, Route } from 'lucide-react';
 import { cn } from '../../../lib/cn';
  
 import type { Tab } from './types';
@@ -18,7 +18,6 @@ export function Tabs({ tab, setTab }: {
     { id: 'mixes', name: 'Mixes', sub: 'what plays next', icon: <Route size={17} /> },
     { id: 'search', name: 'Search', sub: 'navidrome', icon: <Search size={17} /> },
     { id: 'era', name: 'Era', sub: 'suspect albums', icon: <CalendarClock size={17} /> },
-    { id: 'transitions', name: 'Transitions', sub: 'hot mix readiness', icon: <AudioWaveform size={17} /> },
     { id: 'history', name: 'History', sub: 'what aired', icon: <History size={17} /> },
     { id: 'blocked', name: 'Blocked', sub: 'never plays', icon: <Ban size={17} /> },
   ];

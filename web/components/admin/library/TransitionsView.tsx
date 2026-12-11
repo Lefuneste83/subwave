@@ -1,9 +1,9 @@
 'use client';
 
-// Library → Transitions: how many tracks can take each Hot Mix transition,
+// Settings → Beat grids → Hot Mix transitions: how many tracks can take each Hot Mix transition,
 // for the whole library and per Hot Mix show (the words and the arithmetic:
-// transition-readiness-view.ts). Presentational: the read is the tab's
-// (tabs/TransitionsTab.tsx), so this renders from props alone.
+// transition-readiness-view.ts). Presentational: the read is the card's
+// (settings/BeatGridReadinessCard.tsx), so this renders from props alone.
 
 import { useRef } from 'react';
 import { Card } from '../ui';

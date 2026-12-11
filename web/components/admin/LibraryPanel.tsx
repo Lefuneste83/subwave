@@ -10,7 +10,6 @@ import { useTaggerControls } from './library/useTaggerControls';
 import BrowseTab from './library/tabs/BrowseTab';
 import SearchTab from './library/tabs/SearchTab';
 import EraReviewSection from './library/EraReviewSection';
-import TransitionsTab from './library/tabs/TransitionsTab';
 import TracksTab from './library/tabs/TracksTab';
 import HistoryTabContainer from './library/tabs/HistoryTabContainer';
 import BlockedTabContainer from './library/tabs/BlockedTabContainer';
@@ -189,7 +188,6 @@ function LibraryBody() {
 
       {tab === 'era' && <EraReviewSection />}
 
-      {tab === 'transitions' && <TransitionsTab />}
 
       {tab === 'blocked' && <BlockedTabContainer />}
 

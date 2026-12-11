@@ -10,6 +10,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { BEAT_GRID_FIELDS, BeatGridCard, withBeatGridSwitch } from './BeatGridCard';
 import { BeatGridsSection } from './BeatGridsSection';
+import TransitionsView from '../library/TransitionsView';
+import { TABS } from '../library/types';
 import { settingsForm } from './form-state';
 import { beatGridsSavePayload, dangerSavePayload, stemsSavePayload } from './save-payload';
 import { dirtyPaths, ownsErrorPath } from './form-diff';
@@ -27,6 +29,9 @@ function render(form: FormState): string {
 function renderPage(form: FormState, saved?: Partial<Record<(typeof IDS)[number], boolean>>): string {
   return renderToStaticMarkup(createElement(BeatGridsSection, {
     form, setForm: () => {}, busy: false, saveSettings: async () => true, fieldErrors: {}, saved,
+    // The page passes BeatGridReadinessCard (it reads through the query
+    // client); the view it renders, before its first count, stands in here.
+    readinessCard: createElement(TransitionsView, { readiness: null }),
   }));
 }
 
@@ -75,10 +80,10 @@ test('the Playback card renders the three switches, each reflecting the saved va
   assert.equal((html.match(/Off by default/g) ?? []).length, 3);
 });
 
-test('the Beat grids page: documentation, then Scanning, then Playback, each switch from the form', () => {
+test('the Beat grids page: Hot Mix readiness, then documentation, Scanning, Playback, each switch from the form', () => {
   const form = settingsForm({ audio: { barsOnMainSegment: false, barsFromKicks: true, percussionPhaseStored: true } });
   const html = renderPage(form, { barsFromKicks: true, percussionPhaseStored: true });
-  const order = ['how-beat-grids-work', 'scanning', 'playback'].map(a => html.indexOf(`data-card="${a}"`));
+  const order = ['hot-mix-transitions', 'how-beat-grids-work', 'scanning', 'playback'].map(a => html.indexOf(`data-card="${a}"`));
   for (const i of order) assert.ok(i >= 0, 'every card renders');
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'cards in order');
   assert.equal(stateOf(html, 'barsOnMainSegment'), 'off');
@@ -88,15 +93,15 @@ test('the Beat grids page: documentation, then Scanning, then Playback, each swi
   assert.match(html, /2 of 3/);
   assert.match(renderPage(form, {}), /0 of 3/);
   // The documentation names what the operator needs, in plain words.
-  const doc = html.slice(order[0], order[1]);
+  const doc = html.slice(order[1], order[2]);
   for (const words of [
     'Bar line', 'Phrase-ready', 'Hot Mix · Phrase', 'Hot Mix · Beat', 'Hot Mix · Safe',
     'npm run grid-apply', 'npm run analyze -- --facets grid', 'npm run analyze -- --facets structure',
     'npm run perc-phase', '--dry-run', '--ids &lt;file&gt;', '--report &lt;csv&gt;',
-    'Library → Transitions', 'Library → History', 'npm run grid-apply -- --revert', 'Pair-aware transitions',
+    'Hot Mix transitions (the card above)', 'Library → History', 'npm run grid-apply -- --revert', 'Pair-aware transitions',
   ]) assert.ok(doc.includes(words), `doc: ${words}`);
   // Scanning says there is no switch, and where the model comes from.
-  const scan = html.slice(order[1], order[2]);
+  const scan = html.slice(order[2], order[3]);
   for (const words of ['no station-wide switch', 'ANALYZE_GRID_MODEL', 'small0', 'final0', 'WITH_BEAT_GRID=1']) {
     assert.ok(scan.includes(words), `scanning: ${words}`);
   }
@@ -170,4 +175,12 @@ test('the page sits beside Stems with its own icon, and search finds each switch
   for (const q of ['perc-phase', 'grid-apply', 'beat this', 'phrase ready']) {
     assert.ok(find(q).some(e => e.section === 'beatgrids') && find(q).every(e => e.section === 'beatgrids' || upstreamWholeTrack(e)), q);
   }
+});
+
+test('Hot Mix readiness lives on the Beat grids page, no longer as a Library tab', () => {
+  assert.equal((TABS as readonly string[]).includes('transitions'), false, 'the Library has no Transitions tab');
+  const entry = SETTINGS_INDEX.find(e => e.label === 'Hot Mix transitions');
+  assert.ok(entry, 'settings search finds it');
+  assert.equal(entry.section, 'beatgrids');
+  assert.equal(cardAnchor(entry.card), 'hot-mix-transitions');
 });

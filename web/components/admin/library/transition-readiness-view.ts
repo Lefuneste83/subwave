@@ -1,4 +1,4 @@
-// Library → Transitions: the words and numbers of the tab, pure (the count is
+// Settings → Beat grids → Hot Mix transitions: the words and numbers of the card, pure (the count is
 // the controller's, music/transition-readiness.ts; the rules behind each tier
 // are music/transition-readiness-policy.ts). Every coded label gets plain
 // words and a hover line saying what puts a track there.
