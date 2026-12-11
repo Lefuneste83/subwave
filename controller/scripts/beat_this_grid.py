@@ -11,7 +11,11 @@ import os
 PREPROCESSING_VERSION = 1
 SMALL0_SHA256 = "5cff50fb031bc4a43b036f0af4835cf60bf8d43e6ccc8a7e676ed89db53f6eaf"
 FINAL0_SHA256 = "6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965"
-MODEL_SHA256 = {"small0": (SMALL0_SHA256,), "final0": (FINAL0_SHA256,)}
+# Fork: our own export of the same pinned checkpoint with the pinned
+# tools/beat-this/export.py environment (same size, parity 6.3e-5, different
+# bytes). Upstream publishes no final0 asset, so this is the one we can ship.
+FINAL0_FORK_SHA256 = "32530cda7a47f42876ee0b4f6adf33ce813be7584536f87ca069a9dff95279ed"
+MODEL_SHA256 = {"small0": (SMALL0_SHA256,), "final0": (FINAL0_SHA256, FINAL0_FORK_SHA256)}
 
 
 def model_name_for_sha256(sha256):

@@ -538,6 +538,55 @@ def t_model_registry_accepts_both_pinned_exports():
     assert grid.model_name_for_sha256(grid.SMALL0_SHA256) == "small0"
     assert grid.model_name_for_sha256(grid.FINAL0_SHA256) == "final0"
     assert grid.model_name_for_sha256("0" * 64) is None
+    # Fork: our own export of the pinned final0 checkpoint is final0 too.
+    assert grid.model_name_for_sha256(grid.FINAL0_FORK_SHA256) == "final0"
+
+
+class _Proc:
+    def __init__(self, stdout, code):
+        self.stdout, self.returncode = stdout, code
+
+
+def _with_run(outcome):
+    import subprocess
+
+    def run(cmd, **kw):
+        assert "-xerror" in cmd, cmd
+        out, code = outcome
+        if code:
+            raise subprocess.CalledProcessError(code, cmd, output=out)
+        return _Proc(out, 0)
+    return run
+
+
+def t_whole_grid_decode_keeps_a_last_frame_error():
+    import subprocess
+    sr = aw.BT_SR
+    real = aw.subprocess.run
+    try:
+        # 10 s decoded clean: returned as is.
+        aw.subprocess.run = _with_run((b"\0" * 4 * sr * 10, 0))
+        assert len(aw.whole_grid_pcm("x", 10_000)) == 4 * sr * 10
+        # Failed 0.5 s short of the header: what was decoded is kept.
+        aw.subprocess.run = _with_run((b"\0" * 4 * int(sr * 9.5), 1))
+        assert len(aw.whole_grid_pcm("x", 10_000)) == 4 * int(sr * 9.5)
+        # Failed mid-file, or with no header duration: still refused.
+        for header in (10_000, None):
+            aw.subprocess.run = _with_run((b"\0" * 4 * sr * 4, 1))
+            try:
+                aw.whole_grid_pcm("x", header)
+                raise AssertionError("a mid-file decode error was kept")
+            except subprocess.CalledProcessError:
+                pass
+        # Nothing decoded at all: refused.
+        aw.subprocess.run = _with_run((b"", 1))
+        try:
+            aw.whole_grid_pcm("x", 500)
+            raise AssertionError("an empty decode was kept")
+        except subprocess.CalledProcessError:
+            pass
+    finally:
+        aw.subprocess.run = real
 
 
 test("flag values: unset/empty/off are off, beat-this is on, silently", t_flag_values)
@@ -558,6 +607,7 @@ test("facet windows share one source fingerprint and preserve unknown/capped ide
 test("source fingerprint is captured before an owned download is deleted", t_source_fingerprint_survives_owned_cleanup)
 test("the flat route hashes the source only for a learned grid, and still cleans up", t_flat_route_hashes_only_a_learned_grid)
 test("pinned Beat This model hashes retain their model identity", t_model_registry_accepts_both_pinned_exports)
+test("whole-track decode keeps a last-frame error, refuses any other", t_whole_grid_decode_keeps_a_last_frame_error)
 test("real model: bars land on a synthetic band's downbeats", t_real_model_finds_band_downbeats)
 
 if failures:

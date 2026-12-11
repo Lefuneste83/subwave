@@ -519,6 +519,27 @@ test('station defaults to Legacy and persists an explicit Whole-track choice', a
   assert.equal(db.requireDb().prepare('SELECT count(*) FROM whole_track_beat_grids WHERE track_id = ?').pluck().get('opt-in-test'), 1);
 });
 
+// Fork I45 step 3: shadow prepares and stores, and nothing airs from it.
+test('shadow mode prepares whole-track grids and never hands one to the mixer', async () => {
+  const settings = await import('../src/settings.js');
+  const ws = await import('../src/music/whole-beat-grid.js');
+  const { DEFAULTS } = await import('../src/settings/defaults.js');
+  assert.equal(DEFAULTS.audio.wholeTrackGridShadow, false);
+  await settings.update({ audio: { wholeTrackBeatGrids: false, wholeTrackGridShadow: false } });
+  db.upsertTrackMeta('shadow-test', file);
+  assert.equal((await ws.prepareWholeBeatGrid('shadow-test')).outcome, 'unavailable', 'both off: nothing prepared');
+  await settings.update({ audio: { wholeTrackGridShadow: true } });
+  await settings.load();
+  assert.equal(ws.wholeBeatGridShadow(), true);
+  assert.equal(ws.wholeBeatGridEnabled(), false, 'shadow is not the on-air switch');
+  assert.equal(ws.wholeBeatGridPrepareEnabled(), true);
+  assert.equal((await ws.prepareWholeBeatGrid('shadow-test')).outcome, 'measured');
+  assert.equal(ws.cachedWholeBeatGrid('shadow-test'), null, 'the mixer read stays off');
+  assert.equal(ws.savedWholeBeatGrid('shadow-test')?.status, 'ready', 'the shadow read sees it');
+  await settings.update({ audio: { wholeTrackGridShadow: false } });
+  assert.equal(ws.wholeBeatGridPrepareEnabled(), false, 'rolling back is the switch alone');
+});
+
 test('an open removes orphan grid rows without claiming a migration number', async () => {
   const sql = db.requireDb();
   const version = sql.pragma('user_version', { simple: true });

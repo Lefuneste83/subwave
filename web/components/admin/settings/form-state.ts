@@ -67,6 +67,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       barsOnMainSegment: v.audio?.barsOnMainSegment === true,
       barsFromKicks: v.audio?.barsFromKicks === true,
       percussionPhaseStored: v.audio?.percussionPhaseStored === true,
+      wholeTrackGridShadow: v.audio?.wholeTrackGridShadow === true,
     },
     archive: {
       enabled: v.archive?.enabled ?? false,

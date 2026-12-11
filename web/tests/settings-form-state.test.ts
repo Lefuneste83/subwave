@@ -260,7 +260,7 @@ test('the Stems, Beat grids and Broadcast saves post disjoint fields, so none co
   // beat-grid switches from Beat grids.
   assert.equal('audio' in danger, false);
   assert.deepEqual(Object.keys(grids), ['audio']);
-  assert.deepEqual(Object.keys(grids.audio).sort(), ['barsFromKicks', 'barsOnMainSegment', 'percussionPhaseStored']);
+  assert.deepEqual(Object.keys(grids.audio).sort(), ['barsFromKicks', 'barsOnMainSegment', 'percussionPhaseStored', 'wholeTrackGridShadow']);
   assert.deepEqual(Object.keys(stems).sort(), ['audio', 'transitions']);
 });
 

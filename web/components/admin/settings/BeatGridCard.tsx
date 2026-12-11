@@ -1,6 +1,6 @@
 'use client';
 
-// Settings → Beat grids → "Playback": the three station-wide switches behind
+// Settings → Beat grids → "Playback": the four station-wide switches behind
 // a Hot Mix seam's bar lines and drum timing (moved off Broadcast & mixer with
 // the Beat grids page, BeatGridsSection.tsx). They live in `audio.*`
 // (controller settings/defaults.ts, all off by default) and, like the stem
@@ -19,6 +19,9 @@
 // - percussionPhaseStored (music/percussion-phase-policy.ts): read by the
 //   queue when it plans a Hot Mix seam, so it applies from the next seam; it
 //   only has values for tracks `npm run perc-phase` measured.
+// - wholeTrackGridShadow (fork I45, controller music/whole-grid-shadow.ts):
+//   prepares whole-track grids and logs each Hot Mix seam planned again on
+//   them; nothing airs from it.
 
 import type { ReactNode } from 'react';
 import { Label } from '../../ui/label';
@@ -26,7 +29,7 @@ import { fieldAria } from '../../../lib/form';
 import { Card, Seg } from '../ui';
 import type { FormState, FormUpdater } from './shared';
 
-export type BeatGridSwitch = 'barsOnMainSegment' | 'barsFromKicks' | 'percussionPhaseStored';
+export type BeatGridSwitch = 'barsOnMainSegment' | 'barsFromKicks' | 'percussionPhaseStored' | 'wholeTrackGridShadow';
 
 export const BEAT_GRID_FIELDS: readonly { id: BeatGridSwitch; label: string; hint: ReactNode }[] = [
   {
@@ -73,6 +76,18 @@ export const BEAT_GRID_FIELDS: readonly { id: BeatGridSwitch; label: string; hin
         5&ndash;45&nbsp;ms); transitions it already handles are never changed. Needs{' '}
         <code>npm run perc-phase</code> to have measured the tracks. Off by default; takes effect
         from the next transition.
+      </>
+    ),
+  },
+  {
+    id: 'wholeTrackGridShadow',
+    label: 'Compare transitions on whole-track grids (test)',
+    hint: (
+      <>
+        Prepares whole-track beat grids (the Backfill below, and the Beat This model the analyzer
+        has) and, on every Hot Mix transition, plans it a second time on them and logs how the two
+        plans differ (<code>hotMix.shadowSeam</code> in the event log). Nothing on air changes:
+        transitions still use today&rsquo;s grids. Off by default; switching it off stops it at once.
       </>
     ),
   },

@@ -113,6 +113,7 @@ export function beatGridsSavePayload(form: FormState) {
       barsOnMainSegment: form.transitions.barsOnMainSegment,
       barsFromKicks: form.transitions.barsFromKicks,
       percussionPhaseStored: form.transitions.percussionPhaseStored,
+      wholeTrackGridShadow: form.transitions.wholeTrackGridShadow,
     },
   };
   return { patch, fieldErrors: {} as Record<string, string> };

@@ -293,8 +293,13 @@ def downbeats_mode():
 DOWNBEATS = downbeats_mode()
 # Included in docker/Dockerfile.analyzer and docker/Dockerfile.aio.
 # A local offline venv points this at its own copy.
+# Fork (I45): the station's own final0 export (beat_this_grid.py
+# FINAL0_FORK_SHA256) lives in the analyzer's persistent cache volume, so no
+# build downloads it; when present it is the default, else the shipped small0.
+FORK_FINAL0_MODEL = "/opt/analyzer/hf-cache/beat-this/beat_this-final0.onnx"
 BEAT_THIS_MODEL = (
-    os.environ.get("BEAT_THIS_MODEL", "").strip() or "/opt/analyzer/models/beat_this-small0.onnx"
+    os.environ.get("BEAT_THIS_MODEL", "").strip()
+    or (FORK_FINAL0_MODEL if os.path.isfile(FORK_FINAL0_MODEL) else "/opt/analyzer/models/beat_this-small0.onnx")
 )
 # onnxruntime's intra-op threads per worker. 2 keeps a 40 s window near 2 s on
 # a modest CPU (tools/beat-this/README.md has the measurements) without
@@ -6464,6 +6469,30 @@ def track_whole_grid(cpu_tracker, audio, librosa, device):
     return beats, downbeats, "cpu", fallback_reason
 
 
+# A decode error this close to the header's end is a truncated last frame (the
+# common MP3 case: "Header missing" on the final partial frame): every sample
+# before it was decoded strictly, so the timestamps stay source-relative and
+# the grid is kept. Anywhere earlier the strict refusal stands, since frames
+# lost mid-file would shift every later timestamp. Measured on the fork's
+# library: 29 of 228 MP3s refused by -xerror, 27 of them on the last frame.
+WHOLE_GRID_TAIL_ERROR_MS = 1000
+
+
+def whole_grid_pcm(path, header_ms):
+    """The strict (-xerror) mono decode for a whole-track grid. A decode that
+    fails within WHOLE_GRID_TAIL_ERROR_MS of the header's duration keeps what it
+    decoded; any other failure raises as before."""
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", path, "-map", "0:a:0",
+           "-ac", "1", "-ar", str(BT_SR), "-f", "f32le", "pipe:1"]
+    try:
+        return subprocess.run(cmd, capture_output=True, check=True, timeout=WHOLE_FILE_TIMEOUT_S).stdout
+    except subprocess.CalledProcessError as e:
+        decoded_ms = len(e.stdout or b"") / 4 / BT_SR * 1000
+        if header_ms and decoded_ms > 0 and header_ms - decoded_ms <= WHOLE_GRID_TAIL_ERROR_MS:
+            return e.stdout
+        raise
+
+
 def whole_beat_grid_facet(librosa, req, name):
     """Measure or identify the complete recording without a window or stems pass."""
     opt_in = req.get("whole_beat_grid_opt_in") is True
@@ -6496,17 +6525,14 @@ def whole_beat_grid_facet(librosa, req, name):
         import numpy as np
 
         decode_started = time.monotonic()
-        pcm = subprocess.run(
-            ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", path, "-map", "0:a:0",
-             "-ac", "1", "-ar", str(BT_SR), "-f", "f32le", "pipe:1"],
-            capture_output=True, check=True, timeout=WHOLE_FILE_TIMEOUT_S,
-        ).stdout
+        header_ms = probe_audio_format(path).duration_ms
+        pcm = whole_grid_pcm(path, header_ms)
         audio = np.frombuffer(pcm, dtype="<f4")
         duration_s = len(audio) / BT_SR
         duration_ms = round(duration_s * 1000)
         if duration_ms <= 0 or not np.all(np.isfinite(audio)):
             return _failed("no decodable audio")
-        if decoded_short_of(probe_audio_format(path).duration_ms, duration_ms):
+        if decoded_short_of(header_ms, duration_ms):
             return _failed("the recording decoded short of its header duration")
         grid_started = time.monotonic()
         beats, downbeats, measured_device, fallback_reason = track_whole_grid(tracker, audio, librosa, device)

@@ -73,6 +73,21 @@ export function wholeBeatGridEnabled(): boolean {
   return settings.get().audio.wholeTrackBeatGrids === true;
 }
 
+// Fork (I45 step 3): shadow mode, audio.wholeTrackGridShadow, off by default.
+// It prepares and stores whole-track grids exactly as the switch above does
+// (background, backfill, the per-track route) but nothing airs from them:
+// cachedWholeBeatGrid stays behind wholeBeatGridEnabled(), and the Hot Mix
+// seam only compares its plan with one timed on the fitted grid
+// (music/whole-grid-shadow.ts). Rolling back is the switch alone.
+export function wholeBeatGridShadow(): boolean {
+  return settings.get().audio.wholeTrackGridShadow === true;
+}
+
+// Whether whole-track grids are prepared at all: on air, or in shadow.
+export function wholeBeatGridPrepareEnabled(): boolean {
+  return wholeBeatGridEnabled() || wholeBeatGridShadow();
+}
+
 // The analyzer reads in this container, so this is findLibraryFile(), never
 // getLocalPath(), whose proof is the mixer's. A file at another size is not
 // the recording the library row describes: the URL route measures that one.
@@ -91,6 +106,18 @@ function savedGridFor(row: TrackSnapshot | undefined): WholeTrackBeatGrid | null
   const grid = row && parseSavedGrid(row.gridJson, row.gridBlob, row.encodingVersion);
   return grid && (row?.bytes == null || row.bytes === grid.source.bytes)
     && (row?.sourceBytes == null || row.sourceBytes === grid.source.bytes) ? grid : null;
+}
+
+// The saved ready grid for a track whatever the on-air switch says, for the
+// shadow comparison only (never the mixer's read). Null on any doubt.
+export function savedWholeBeatGrid(trackId: string): WholeTrackBeatGrid | null {
+  if (!getDb()) return null;
+  try {
+    const grid = savedGridFor(snapshot(trackId));
+    return grid?.status === 'ready' ? grid : null;
+  } catch {
+    return null;
+  }
 }
 
 // Candidate only. The mixer compares its raw download to source before use.
@@ -119,7 +146,7 @@ const MAX_BACKGROUND_RETRIES = 512;
 export async function prepareQueuedWholeBeatGrid(
   tracks: readonly ({ id?: string | null; duration?: number | null } | undefined)[],
 ): Promise<void> {
-  if (!wholeBeatGridEnabled() || preparing || analyzerJobActive('pick-time-stems') || !getDb()) return;
+  if (!wholeBeatGridPrepareEnabled() || preparing || analyzerJobActive('pick-time-stems') || !getDb()) return;
   const dbNonce = getDbNonce();
   for (const track of tracks) {
     if (!track?.id || !track.duration || track.duration < 0 || track.duration > MAX_BACKGROUND_TRACK_SEC) continue;
@@ -159,7 +186,7 @@ export async function prepareQueuedWholeBeatGrid(
 }
 
 export async function prepareWholeBeatGrid(trackId: string, device: BeatGridDevice = 'auto', refresh = false): Promise<Preparation> {
-  if (!wholeBeatGridEnabled()) {
+  if (!wholeBeatGridPrepareEnabled()) {
     return { outcome: 'unavailable', reason: 'Beat This is off.' };
   }
   if (preparing) return { outcome: 'conflict', code: 'grid-busy', reason: 'A beat grid is already being prepared.' };
