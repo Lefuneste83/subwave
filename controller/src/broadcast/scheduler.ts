@@ -682,7 +682,7 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
       try { grid = t.id ? getGrid(t.id) : null; } catch { /* no library db */ }
       const g = grid?.status === 'ok' ? grid : null;
       const plan = ends.length ? planSafeOut({
-        a: { segments: g?.segments, beatsPerBar: g?.beatsPerBar, bpm: g?.bpm ?? t.bpm, endSec: Math.min(...ends), cueInSec: trim.cueInSec },
+        a: { segments: g?.segments, beatsPerBar: g?.beatsPerBar, bpm: g?.bpm ?? t.bpm, residualMs: g?.residualMs, endSec: Math.min(...ends), cueInSec: trim.cueInSec },
       }) : null;
       if (plan) {
         safeOut = { barSec: plan.barSec, leadSec: plan.leadSec };

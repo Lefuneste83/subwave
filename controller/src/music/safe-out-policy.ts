@@ -33,6 +33,9 @@ export interface SafeSide {
   segments?: GridSegment[] | null;
   beatsPerBar?: number | null;
   bpm?: number | null;
+  // The grid fit's median beat residual: a loose fit has no trusted bar line
+  // (hot-mix-seam.ts MAX_RESIDUAL_MS), and the tempo tag stands in.
+  residualMs?: number | null;
 }
 export interface SafeInput {
   a: SafeSide & { endSec: number; cueInSec?: number | null };
@@ -68,7 +71,7 @@ export function planSafeOut(input: SafeInput): SafePlan | null {
   if (!Number.isFinite(a.endSec) || a.endSec <= 0) return null;
   const aFloor = Math.max(0, a.cueInSec ?? 0);
   const aBpb = a.beatsPerBar && a.beatsPerBar > 0 ? a.beatsPerBar : 4;
-  const aSegs = a.segments?.length && a.bpm ? trustedSegments({ segments: a.segments, beatsPerBar: aBpb, bpm: a.bpm }) : [];
+  const aSegs = a.segments?.length && a.bpm ? trustedSegments({ segments: a.segments, beatsPerBar: aBpb, bpm: a.bpm, residualMs: a.residualMs }) : [];
   let barSec: number | null = null;
   let entrySec: number | null = null;
   let source: SafePlan['source'] = 'fallback';
@@ -93,7 +96,7 @@ export function planSafeOut(input: SafeInput): SafePlan | null {
   const b = input.b;
   if (b) {
     const bBpb = b.beatsPerBar && b.beatsPerBar > 0 ? b.beatsPerBar : 4;
-    const bSegs = b.segments?.length && b.bpm ? trustedSegments({ segments: b.segments, beatsPerBar: bBpb, bpm: b.bpm }) : [];
+    const bSegs = b.segments?.length && b.bpm ? trustedSegments({ segments: b.segments, beatsPerBar: bBpb, bpm: b.bpm, residualMs: b.residualMs }) : [];
     const cue = Math.max(0, b.cueInSec);
     const first = bSegs.flatMap((seg) => downbeats(seg, bBpb))
       .filter((t) => t >= cue - 1e-6 && t - cue <= IN_DOWNBEAT_MAX_SEC)

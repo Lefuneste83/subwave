@@ -116,7 +116,7 @@ export function readinessOf(f: ReadinessFacts, opts: GridPolicyOptions = {}): Re
   const mixBpm = mixTempoOf({ bpm: f.bpm, grid: g ? { status: g.status, applied: g.applied } : null });
   if (mixBpm == null || !g) return { tier: 'out', part: gridOutPart(g), mixBpm: null };
   // The seam planner's side, as queue.planHotMixSeam hands it the grid row.
-  if (!trustedSegments({ segments: g.segments, beatsPerBar: g.beatsPerBar, bpm: g.bpm }).length) {
+  if (!trustedSegments({ segments: g.segments, beatsPerBar: g.beatsPerBar, bpm: g.bpm, residualMs: g.residualMs }).length) {
     return { tier: 'safe', part: 'no-trusted-bars', mixBpm };
   }
   // The structure is read only on the line the grid policy trusts, as the

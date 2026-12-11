@@ -42,6 +42,16 @@
 // later in output time than in its file: `profileOf` and `outAt` replay that
 // rule exactly, so the ramp and the overlap land where the mixer will play
 // them.
+//
+// A loose fit is no beat to trust either. The analyzer reports how far the
+// detected beats sit from the fitted line (`residualMs`, the median); a sound
+// grid sits a few ms off it, inside the fit's own 25 ms tolerance by
+// construction. Past MAX_RESIDUAL_MS the line's tempo is not the track's
+// (a re-indexing slip in the analyzer's segment merge put a 125.00 BPM track
+// at 124.83, its beats up to 120 ms off the line, and its seam drifted ~40 ms
+// across the blend), so either side's loose grid refuses the seam, and the
+// caller takes the safe transition. A grid measured before the analyzer
+// reported the residual (null) is judged as before.
 import type { GridSegment } from './library-db/grid.js';
 
 export const SYNC_MAX_PCT = 6;
@@ -54,6 +64,8 @@ export const IN_DOWNBEAT_MAX_SEC = 30;
 // A phrase window's times (structure bars, stored to the ms) find their grid
 // downbeat within this.
 export const WINDOW_MATCH_SEC = 0.03;
+// A grid whose median beat residual is past this times no seam (header).
+export const MAX_RESIDUAL_MS = 25;
 // A segment's period must agree with the track's tempo to within this.
 const PERIOD_AGREE = 0.01;
 // The mixer refuses a factor outside [0.85, 1.15]; stay well inside it.
@@ -68,6 +80,14 @@ export interface SeamSide {
   segments: GridSegment[];
   beatsPerBar: number | null;
   bpm: number | null;
+  // The fit's median beat residual (header); absent or null = not reported.
+  residualMs?: number | null;
+}
+
+// Whether a side's fit is too loose to time a seam (header).
+export function looseFit(side: Pick<SeamSide, 'residualMs'>): boolean {
+  const r = side.residualMs;
+  return r != null && Number.isFinite(r) && r > MAX_RESIDUAL_MS;
 }
 
 // File seconds of the two downbeats a phrase window names.
@@ -171,9 +191,11 @@ export const periodOf = (seg: GridSegment) => seg.periodUs / 1e6;
 export const segStart = (seg: GridSegment) => seg.anchorMs / 1000;
 const segEnd = (seg: GridSegment) => segStart(seg) + (seg.beats - 1) * periodOf(seg);
 
-// Segments whose beat is the track's beat, with a known bar phase.
+// Segments whose beat is the track's beat, with a known bar phase. None on a
+// loosely fitted grid (header): the safe transition and the readiness count
+// read this same answer.
 export function trustedSegments(side: SeamSide): GridSegment[] {
-  if (!side.bpm || side.bpm <= 0) return [];
+  if (!side.bpm || side.bpm <= 0 || looseFit(side)) return [];
   const main = 60 / side.bpm;
   return side.segments.filter((seg) => seg.downbeatMs != null && seg.beats >= 8 && seg.periodUs > 0
     && Math.abs(periodOf(seg) / main - 1) <= PERIOD_AGREE);
@@ -203,6 +225,8 @@ const round = (x: number, d: number) => Math.round(x * 10 ** d) / 10 ** d;
 
 export function planHotMixSeam(input: SeamInput): SeamVerdict {
   const syncPct = Math.min(Math.max(0, input.stepPct), SYNC_MAX_PCT);
+  if (looseFit(input.a)) return { ok: false, reason: `the outgoing track's beat grid fits loosely (beats ${input.a.residualMs} ms off it)` };
+  if (looseFit(input.b)) return { ok: false, reason: `the incoming track's beat grid fits loosely (beats ${input.b.residualMs} ms off it)` };
   const aSegs = trustedSegments(input.a);
   const bSegs = trustedSegments(input.b);
   if (!aSegs.length) return { ok: false, reason: 'no trusted beat grid on the outgoing track' };

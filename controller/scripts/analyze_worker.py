@@ -2210,7 +2210,19 @@ def _merge_resumed_grids(segs, tol_s):
     tracks: the pass after a breakdown sat within 4-6 ms of the first part's
     grid, the 13-25 beats inside the breakdown half a beat off. A real tempo
     change, or a beat that comes back off the old grid, stays its own segment.
-    Each merge refits the line over both parts."""
+    Each merge refits the line over both parts.
+
+    Each part keeps its OWN beat indices (`ks`); only the later part's offset
+    is read off the earlier grid, at its first beat, where the anchor check
+    just placed it. Re-indexing every beat by rounding against the earlier
+    part's period slipped by a beat wherever that period's small error added
+    up past half a beat over a long later part: a 72-beat intro at 124.89 BPM
+    joined to 826 beats at 125.00 put the line at 124.83, beats up to 120 ms
+    off it (median residual 115 ms), and Hot Mix seams drifted ~40 ms across
+    a blend. A merged line whose median residual is over `tol_s` is refused,
+    so a join never makes the fit worse than its parts."""
+    import numpy as np
+
     out = []
     for s in segs:
         joined = False
@@ -2222,12 +2234,15 @@ def _merge_resumed_grids(segs, tol_s):
             if abs(s["anchor_s"] - (g["anchor_s"] + round(k) * g["period_s"])) > tol_s:
                 continue
             ts = g["ts"] + s["ts"]
-            ks = [int(round((t_ - g["anchor_s"]) / g["period_s"])) for t_ in ts]
+            ks = list(g["ks"]) + [int(round(k)) + int(sk) for sk in s["ks"]]
             a, pp = _fit_line(ks, ts)
             if not pp or pp <= 0:
                 continue
+            res = np.abs(np.asarray(ts) - (a + np.asarray(ks) * pp))
+            if float(np.median(res)) > tol_s:
+                continue
             merged = {"anchor_s": a, "period_s": pp, "first_k": 0, "last_k": max(ks),
-                      "hits": g["hits"] + s["hits"], "ts": ts}
+                      "hits": g["hits"] + s["hits"], "ts": ts, "ks": ks}
             # Everything after g inside the merged span was the lost beat.
             out = out[:gi] + [merged]
             joined = True
@@ -2317,7 +2332,7 @@ def fit_grid(beats, downbeats, tol_s=GRID_TOLERANCE_S, break_after=GRID_BREAK_AF
             a, p, ks, ts = _fold_sparse_grid(a, p, ks, ts, tol_s)
             last_k = ks[-1]
             segs.append({"anchor_s": a, "period_s": p, "first_k": 0, "last_k": last_k,
-                         "hits": len(ks), "ts": ts})
+                         "hits": len(ks), "ts": ts, "ks": [int(k_) for k_ in ks]})
         i = last_hit + 1 if last_hit > start else start + 1
     segs = _merge_resumed_grids(segs, tol_s)
     for s in segs:
@@ -2362,7 +2377,7 @@ def fit_grid(beats, downbeats, tol_s=GRID_TOLERANCE_S, break_after=GRID_BREAK_AF
     halfbar = _downbeat_halfbar([k for (sj, k) in placed if sj == main_si], bpb) if bpb else None
     hits = sum(s["hits"] for s in segs)
     return {
-        "segments": [{k: v for k, v in s.items() if k != "ts"} for s in segs],
+        "segments": [{k: v for k, v in s.items() if k not in ("ts", "ks")} for s in segs],
         "beats_per_bar": bpb,
         "coverage": hits / n,
         "residual_s": float(np.median(residuals)) if residuals else None,

@@ -2563,13 +2563,13 @@ class Queue {
       stepPct: mixCfg.maxStepPct,
       overlapBeats: mixCfg.phraseBars * 4,
       a: {
-        segments: aGrid.segments, beatsPerBar: aGrid.beatsPerBar, bpm: aGrid.bpm,
+        segments: aGrid.segments, beatsPerBar: aGrid.beatsPerBar, bpm: aGrid.bpm, residualMs: aGrid.residualMs,
         cueInSec: aCues.length ? Math.max(...aCues) : 0,
         endSec: Math.min(...ends),
         start: mixIn ? { tempo: mixIn.tempo, holdSec: mixIn.holdSec, glideSec: mixIn.glideSec } : null,
       },
       b: {
-        segments: bGrid.segments, beatsPerBar: bGrid.beatsPerBar, bpm: bGrid.bpm,
+        segments: bGrid.segments, beatsPerBar: bGrid.beatsPerBar, bpm: bGrid.bpm, residualMs: bGrid.residualMs,
         cueInSec: silenceTrim.resolveSilenceTrim(successor.track).cueInSec ?? 0,
         durationSec: knownDurationSec(successor.track),
       },
@@ -2692,7 +2692,7 @@ class Queue {
     if (safeBuilt) {
       const fallback = safeOutPolicy.fallbackForPlannedCut(safeOutPolicy.planSafeOut({
         a: {
-          segments: aGrid.segments, beatsPerBar: aGrid.beatsPerBar, bpm: aGrid.bpm,
+          segments: aGrid.segments, beatsPerBar: aGrid.beatsPerBar, bpm: aGrid.bpm, residualMs: aGrid.residualMs,
           endSec: plan.outCueSec, cueInSec: seamInput.a.cueInSec,
         },
         b: null,
@@ -2770,9 +2770,9 @@ class Queue {
     const a = usable(s.aGrid);
     const b = usable(s.bGrid);
     const plan = safeOutPolicy.planSafeOut({
-      a: { segments: a?.segments, beatsPerBar: a?.beatsPerBar, bpm: a?.bpm ?? item.track.bpm, endSec: s.endSec, cueInSec: s.aCueInSec },
+      a: { segments: a?.segments, beatsPerBar: a?.beatsPerBar, bpm: a?.bpm ?? item.track.bpm, residualMs: a?.residualMs, endSec: s.endSec, cueInSec: s.aCueInSec },
       b: {
-        segments: b?.segments, beatsPerBar: b?.beatsPerBar, bpm: b?.bpm ?? successor.track.bpm,
+        segments: b?.segments, beatsPerBar: b?.beatsPerBar, bpm: b?.bpm ?? successor.track.bpm, residualMs: b?.residualMs,
         cueInSec: silenceTrim.resolveSilenceTrim(successor.track).cueInSec ?? 0,
       },
     });
