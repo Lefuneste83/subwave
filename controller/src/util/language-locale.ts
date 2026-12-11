@@ -99,7 +99,7 @@ export function languageLocale(language: unknown): string | null {
  * language and for a malformed date. The date is already the station's, so it
  * is formatted at noon UTC and cannot slip a day, in the Gregorian calendar.
  */
-export function localizedDayLabel(isoDate: unknown, language: unknown, { weekdayOnly = false }: { weekdayOnly?: boolean } = {}): string | null {
+export function localizedDayLabel(isoDate: unknown, language: unknown, { weekdayOnly = false, withYear = false }: { weekdayOnly?: boolean; withYear?: boolean } = {}): string | null {
   const locale = languageLocale(language);
   if (!locale || locale.split('-')[0] === 'en') return null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(isoDate ?? ''))) return null;
@@ -107,9 +107,11 @@ export function localizedDayLabel(isoDate: unknown, language: unknown, { weekday
   if (Number.isNaN(at.getTime())) return null;
   // Gregorian whatever the locale's default calendar (Persian, Buddhist,
   // Islamic): the line sits beside the English one and must name the same day.
-  // `weekdayOnly` drops the day and month (broadcast/date-policy.ts).
+  // `weekdayOnly` drops the day and month (broadcast/date-policy.ts);
+  // `withYear` adds the year, as upstream's fullDateText does for a
+  // date-subject skill's `today` (#2505).
   return new Intl.DateTimeFormat(locale, weekdayOnly
     ? { weekday: 'long', timeZone: 'UTC', calendar: 'gregory' }
-    : { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC', calendar: 'gregory' },
+    : { weekday: 'long', day: 'numeric', month: 'long', ...(withYear ? { year: 'numeric' as const } : {}), timeZone: 'UTC', calendar: 'gregory' },
   ).format(at);
 }

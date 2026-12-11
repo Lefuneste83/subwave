@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { buildStationServices } from './station-services.js';
 import { getEffectivePersona, personaLanguages, spokenContext } from '../../../settings.js';
 import { repairLegacySkillData } from '../../../skills/abstain-policy.js';
-import { skillWantsFullDate } from '../../../broadcast/date-policy.js';
+import { fullDateText, skillWantsFullDate, stationYear, withPublishedAgo, withYearsAgo } from '../../../broadcast/date-policy.js';
 import { localizedDayLabel } from '../../../util/language-locale.js';
 
 // `onResult(kind, data)` reports what each tool handed back, including the
@@ -74,19 +74,36 @@ export function buildSegmentTools(
 // director's situation names only the weekday, since it offers every eligible
 // skill at once and anything it writes would otherwise be handed the date; so
 // the date rides on the date-subject skill's own result, and reaches the
-// model only when that skill's tool is called ("on this day" items carry a
-// year, never today's day and month). In the persona's language when ICU has
-// it (util/language-locale.ts), else English. A result that is not a plain
-// object, an error, or one that already says `today` is left as it is.
-export function withSkillDate(cap: any, ctx: any, data: any): any {
-  if (!skillWantsFullDate(cap)) return data;
-  if (!data || typeof data !== 'object' || Array.isArray(data) || data.error || 'today' in data) return data;
+// model only when that skill's tool is called. `today` names the year (fork:
+// in the persona's language when ICU has it, util/language-locale.ts), and
+// each dated item gains `yearsAgo` (withYearsAgo): an "on this day" item from
+// 2025 read against a model's own training year was a fact "from the future"
+// to it, and the segment stood down (#2503). Both tool paths apply it (the
+// agent's tool call above, fetchSegmentData below). A result that is not a
+// plain object, or an error, is left as it is; a `today` the tool wrote
+// itself is kept.
+//
+// Every other skill gets no `today` and no year, but its dated items (a feed's
+// `published` day) gain a relative `publishedAgo` from the station's day
+// (withPublishedAgo, #2513), so a news item from yesterday never reads as
+// "from the future" against a guessed year either.
+// Fork: the date-subject skill's `today` in the on-air persona's language
+// (util/language-locale.ts, with the year), else upstream's English
+// fullDateText. Null when the context lacks the day or month.
+function skillToday(ctx: any): string | null {
   const date = ctx?.date;
-  if (!date?.dayLabel || !date?.monthLabel) return data;
+  if (!date?.dayLabel || !date?.monthLabel || !date?.dayOfMonth) return null;
   const at = Date.parse(ctx?.at ?? '');
   const { primary } = personaLanguages(getEffectivePersona(Number.isFinite(at) ? new Date(at) : new Date()));
-  const today = localizedDayLabel(date.iso, primary) ?? `${date.dayLabel}, ${date.dayOfMonth} ${date.monthLabel}`;
-  return { ...data, today };
+  return localizedDayLabel(date.iso, primary, { withYear: true }) ?? fullDateText(date);
+}
+
+export function withSkillDate(cap: any, ctx: any, data: any): any {
+  if (!data || typeof data !== 'object' || Array.isArray(data) || data.error) return data;
+  const dated = withPublishedAgo(data, ctx?.date?.iso);
+  if (!skillWantsFullDate(cap)) return dated;
+  const today = 'today' in dated ? null : skillToday(ctx);
+  return withYearsAgo(cap, today ? { ...dated, today } : dated, stationYear(ctx?.date));
 }
 
 // Direct-call variant for the non-agentic segment path (pool mode, where the
@@ -101,7 +118,7 @@ export async function fetchSegmentData(cap: any, ctx: any, state: any): Promise<
   const services = buildStationServices();
   try {
     const p = Promise.resolve(cap.toolFn(spokenContext(ctx), state, services, cap.config, {}));
-    return repairLegacySkillData(cap, await withTimeout(p, 8000));
+    return withSkillDate(cap, ctx, repairLegacySkillData(cap, await withTimeout(p, 8000)));
   } catch (err: any) {
     return { error: err?.message || String(err) };
   }

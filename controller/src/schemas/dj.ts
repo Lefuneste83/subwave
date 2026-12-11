@@ -149,6 +149,22 @@ export function isDjSegmentType(value: unknown): value is DjSegmentType {
 }
 
 /**
+ * Why a press placed before a queued track was refused: `before` on
+ * `POST /dj/drop`, `/dj/say`, `/dj/segment` and `/dj/skill`, and the take-back
+ * `DELETE /dj/drop/:id` (broadcast/placed-line.ts). Sent as `reason`:
+ *   * `not-queued` (409) — no queued row has that qid (or, on a take-back, the
+ *     press is no longer in the queue);
+ *   * `airing` (409) — the change into that track has started;
+ *   * `break-armed` (409) — a pause-and-talk break is in the mixer behind the
+ *     row, so the bed ahead of it can't be resized;
+ *   * `mixer-busy` (503) — the mixer did not answer in time; try again;
+ *   * `not-placeable` (400) — a segment about the moment it is written in (a
+ *     time check, a link, banter, a programme intro or outro).
+ */
+export const PLACE_REFUSAL_REASONS = ['not-queued', 'airing', 'break-armed', 'mixer-busy', 'not-placeable'] as const;
+export type PlaceRefusalReason = (typeof PLACE_REFUSAL_REASONS)[number];
+
+/**
  * Body for `POST /dj/skip`.
  *
  * `expectId` is the on-air track's `subsonic_id` as the caller saw it on
@@ -167,3 +183,25 @@ export const skipBodySchema = z.preprocess(
 );
 
 export type SkipBody = z.infer<typeof skipBodySchema>;
+
+/**
+ * Fade out now (S7), `POST /dj/fade`: the skip's body, so `expectId` makes it
+ * a targeted fade refused once that track has gone. No length: the station
+ * decides it (broadcast/fade-policy.ts) and the answer reports it.
+ */
+export const fadeBodySchema = skipBodySchema;
+export type FadeBody = SkipBody;
+
+/**
+ * Why a fade faded nothing (the `reason` of its 409/503): the targeted skip's
+ * four, and
+ *   * `ending`: the track ends on its own sooner than a fade would (it is
+ *     inside the fade plus its own crossfade);
+ *   * `already-fading`: a fade is running;
+ *   * `nothing-on-air`: the station has no track on air it knows of;
+ *   * `blend-queued`: a rendered stem-blend clip waits behind the track, and
+ *     it carries the track's own tail, so a fade would end in it at full level;
+ *   * `mixer-too-old`: the mixer has no `fade_out` (an older broadcast image).
+ */
+export const FADE_REFUSAL_REASONS = [...SKIP_REFUSAL_REASONS, 'ending', 'already-fading', 'nothing-on-air', 'blend-queued', 'mixer-too-old'] as const;
+export type FadeRefusalReason = (typeof FADE_REFUSAL_REASONS)[number];

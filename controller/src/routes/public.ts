@@ -292,6 +292,12 @@ router.get('/now-playing', async (req, res) => {
         }
       }
     }
+    // cueOutSec and gridCrossSec are mixer/queue coordination state, not
+    // listener metadata.
+    if (nowPlaying) {
+      delete nowPlaying.cueOutSec;
+      delete nowPlaying.gridCrossSec;
+    }
     // From the 15s listener-monitor cache; no per-request Icecast hit.
     const stream = getStreamStatus();
     const stationSettings = settings.get();
@@ -574,7 +580,7 @@ router.get('/state', (req, res) => {
     // listener types one: the decision POST /request refuses on
     // (util/requests-open.ts), as an allowlist of open, reason and the line to
     // show. Absent on an older controller, which players read as open.
-    requests: publicRequestsState(requestsClosureNow()),
+    requests: publicRequestsState(requestsClosureNow(activeShow)),
     // For rendering timestamps in station-local time (#418).
     timezone: getStationTimezone(),
     locale: s.locale,
@@ -613,12 +619,14 @@ router.post(
   async (req, res) => {
     await settings.load();
     const s = settings.get();
+    const mount = typeof req.body?.mount === 'string' ? req.body.mount : '';
     const allow = listenerAuthDecision({
       enabled: s?.privacy?.listenerAuth === true,
       password: s?.privacy?.password || '',
+      alexaEnabled: s?.alexa?.enabled === true,
       action: typeof req.body?.action === 'string' ? req.body.action : '',
       pass: typeof req.body?.pass === 'string' ? req.body.pass : '',
-      mount: typeof req.body?.mount === 'string' ? req.body.mount : '',
+      mount,
     });
     if (allow) {
       res.setHeader('icecast-auth-user', '1');

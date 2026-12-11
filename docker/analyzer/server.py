@@ -28,7 +28,7 @@ import threading
 import time
 import urllib.request
 from contextlib import asynccontextmanager
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Literal
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
@@ -1064,6 +1064,11 @@ class AnalyzeRequest(BaseModel):
     # the file by HTTP Range (FLAC / MP3 with a provable length); anything
     # else falls back to the capped download, reported in source.fallback.
     ranged: bool = False
+    # Beat-grid requests can reuse a current result when its complete source
+    # fingerprint matches the bytes fetched for this track.
+    beat_grid_source: dict[str, Any] | None = None
+    beat_grid_device: Literal["auto", "cpu", "gpu"] | None = None
+    whole_beat_grid_opt_in: bool = False
     # Tail facet also measures the outro's vocal ranges (one Demucs pass over
     # the tail window), as the flat response does when Demucs is loaded.
     tail_vocals: bool = False
@@ -1174,6 +1179,12 @@ async def _analyze_payload(req: AnalyzeRequest, payload: dict[str, Any]):
         payload["facets"] = facets
         if getattr(req, "ranged", False):
             payload["ranged"] = True
+        if facets == ["beat_grid"] and req.beat_grid_source is not None:
+            payload["beat_grid_source"] = req.beat_grid_source
+        if facets == ["beat_grid"] and req.beat_grid_device is not None:
+            payload["beat_grid_device"] = req.beat_grid_device
+        if facets in (["beat_grid"], ["beat_grid_source"]) and req.whole_beat_grid_opt_in:
+            payload["whole_beat_grid_opt_in"] = True
         if getattr(req, "tail_vocals", False):
             payload["tail_vocals"] = True
         if req.stream_url and "url" not in payload:

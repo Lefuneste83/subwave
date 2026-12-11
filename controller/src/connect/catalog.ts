@@ -186,6 +186,10 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'upcoming items carry `airsAt`, a live-edge forecast of when they start. Both are ' +
           'absent when the station cannot measure them. ' +
           'Polled by the web player every 5s alongside /now-playing. ' +
+          '`requests` says whether listener requests are open now: `{ open: true }`, or ' +
+          '`{ open: false, reason: "station" | "show", message }` with the plain-text line to show ' +
+          'in place of the request form; absent on an older controller, which means open ' +
+          '(docs/api.md, Listener requests). ' +
           'The DJ booth log is operator diagnostics and is not part of this read.',
         auth: 'none',
         responseExample: {
@@ -198,6 +202,7 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           autoPick: true,
           autoLink: true,
           theme: { active: 'midnight' },
+          requests: { open: true },
           timezone: 'Europe/London',
         },
       },
@@ -376,7 +381,9 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'Submit a free-text request ("something slower", "play some Bowie"). ' +
           'Returns a 202 receipt with a requestId immediately; the booth resolves ' +
           'it asynchronously. Poll GET /request/:id for the result. Rate-limited ' +
-          'and paused when nobody is listening.',
+          'and paused when nobody is listening. 503 { success: false, message } while ' +
+          'requests are closed (the line GET /state → requests publishes) or nobody is ' +
+          'listening (left out of /state on purpose); show its message.',
         auth: 'none',
         mutatesAir: true,
         bodyExample: { text: 'something slower than this', name: 'alex' },
@@ -399,6 +406,66 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           track: { title: 'Open Eye Signal', artist: 'Jon Hopkins' },
           queuePosition: 1,
           message: null,
+        },
+      },
+    ],
+  },
+  {
+    id: 'alexa',
+    label: 'Alexa Custom Skill',
+    blurb:
+          'The self-hosted Alexa Custom Skill integration. Configure the webhook in '
+          + 'your own Alexa Developer Console skill and select the stream mount Alexa '
+          + 'should play. If listener authentication is enabled, playback uses a '
+          + 'temporary signed URL; the station password is never returned.',
+    endpoints: [
+      {
+        method: 'GET',
+        path: '/alexa/connection',
+        summary: 'Alexa skill configuration',
+          description:
+            'Admin-only configuration for the deployment-owned Alexa Custom Skill. '
+          + 'Returns the station URL, webhook URL, selected stream mount, available '
+          + 'stream formats, direct-skill settings, and the signed-token lifetime. '
+          + 'Protected listener streams are supported through temporary signed URLs. '
+          + 'It never returns station passwords or Alexa credentials.',
+        auth: 'admin',
+        responseExample: {
+          station: 'Example Station',
+          streamUrl: 'https://radio.example.com/stream.mp3',
+          streamMount: '/stream.mp3',
+          streamOptions: [
+            { mount: '/stream.mp3', label: 'MP3', enabled: true },
+            { mount: '/stream.opus', label: 'Opus', enabled: false },
+            { mount: '/stream.aac', label: 'AAC', enabled: false },
+          ],
+          listenerAuth: false,
+          directSkill: { enabled: false, skillId: '', tokenTtlHours: 24 },
+        },
+      },
+      {
+        method: 'POST',
+        path: '/alexa/connection/test',
+        summary: 'Test Alexa skill connection',
+        description:
+          'Admin-only diagnostic that checks the public HTTPS origin, direct skill '
+          + 'configuration, listener accessibility (including signed access for a '
+          + 'protected stream), selected stream format, and '
+          + 'Alexa webhook reachability using the unsaved draft values in the request body.',
+        auth: 'admin',
+        bodyExample: {
+          enabled: true,
+          skillId: 'amzn1.ask.skill.example',
+          streamMount: '/stream.mp3',
+          tokenTtlHours: 24,
+        },
+        responseExample: {
+          ok: true,
+          checks: [
+            { id: 'site-url', label: 'Public URL', ok: true },
+            { id: 'stream', label: 'Public stream', ok: true },
+            { id: 'webhook', label: 'Alexa webhook', ok: true },
+          ],
         },
       },
     ],

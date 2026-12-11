@@ -42,7 +42,8 @@ const DATE_FIELDS = ['date', 'clock', 'time'];
 // The full date is the hourly check's alone (broadcast/date-policy.ts);
 // every other prompt gets the weekday.
 const FULL = dateDetailFor('hourly-check');
-const ENGLISH_DAY = 'Day: Thursday, 26 November (autumn)';
+// The full English line names the station's year too (upstream #2505).
+const ENGLISH_DAY = 'Day: Thursday, 26 November 2026 (autumn)';
 const ENGLISH_WEEKDAY = 'Day: Thursday (autumn)';
 const persona = (language: string) => ({ id: 'p_t', name: 'Host', language });
 

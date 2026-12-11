@@ -20,7 +20,9 @@ test('every top-level router module is imported and mounted', () => {
     if (!file.endsWith('.ts')) continue;
     if (!/export const router\b/.test(readFileSync(join(src, 'routes', file), 'utf8'))) continue;
     const mod = file.replace(/\.ts$/, '');
-    const imp = server.match(new RegExp(`import \\{ router as (\\w+) \\} from '\\./routes/${mod}\\.js';`));
+    // The router may share its import line with other names (upstream's
+    // request.ts and mic.ts export a boot helper beside it).
+    const imp = server.match(new RegExp(`import \\{[^}]*\\brouter as (\\w+)\\b[^}]*\\} from '\\./routes/${mod}\\.js';`));
     if (!imp) { missing.push(`${file}: not imported`); continue; }
     if (!new RegExp(`app\\.use\\(${imp[1]}\\)`).test(server)) missing.push(`${file}: imported as ${imp[1]} but never app.use'd`);
   }

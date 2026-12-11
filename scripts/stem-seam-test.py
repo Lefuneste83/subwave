@@ -268,6 +268,10 @@ def mixer(radio_path, work):
         start = radio.index("def dj_transition(a, b) =")
     end = radio.index("# The PRE-cross handle", start)
     with open(os.path.join(work, "transition.liq"), "w") as f:
+        # The live cross looks up stream proofs. Local fixtures leave that map empty.
+        proofs = radio.find("subhttp_grid_proofs = ref([])")
+        if proofs >= 0:
+            f.write(radio[proofs:radio.index("# Per-handoff completion outcomes", proofs)])
         f.write(radio[start:end])
     region = radio[radio.index('music = amplify(override="liq_amplify"'):radio.index("# DJ VOICE")]
     cross = re.search(r'^music = cross\(.*?^\)', region, re.M | re.S)
@@ -276,7 +280,10 @@ def mixer(radio_path, work):
     mapping = region.find("music = metadata.map")
     wiring = region[mapping:cross.end()] if mapping >= 0 else cross.group()
     with open(os.path.join(work, "cross.liq"), "w") as f:
-        f.write(wiring.replace("  dj_transition,", "  seam_transition,"))
+        # The cross names dj_transition, or since S7 its fade-out wrapper
+        # (fade_out_transition: dj_transition except the seam after a fade's
+        # own skip, which never happens here). Both become the logging wrapper.
+        f.write(re.sub(r'^  (?:fade_out_transition|dj_transition),$', '  seam_transition,', wiring, flags=re.M))
     print(float(default.group(1)))
 
 

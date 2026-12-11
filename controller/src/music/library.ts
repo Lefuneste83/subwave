@@ -20,6 +20,7 @@ import { curveOutro, tailFromCurveOn } from './tail-levels.js';
 import type { TrackOutro } from './library-db/types.js';
 import { clearWalk } from './library-walk.js';
 import { mixTempoOf } from './hot-mix-policy.js';
+import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 
 let loaded = false;
 
@@ -31,6 +32,9 @@ export async function load() {
   // for a never-tagged DB; a deliberate model swap goes via --reseed.
   await db.open({ embeddingDim: resolveEmbeddingDim(), adoptStoredDim: true });
   loaded = true;
+  // Count the Beat Grids panel's coverage for this open, in the background:
+  // its GET only reads the stored figure (beat-grid-coverage.ts).
+  requestBeatGridCoverageRefresh({ now: true });
 }
 
 // Re-open after a backup restore swaps library.db underneath us.
@@ -410,8 +414,25 @@ export function sectionCount(t: { structure?: any[] | null } | null | undefined)
   return Array.isArray(t?.structure) && t.structure.length ? t.structure.length : null;
 }
 
+// Rows built here from the mirror, so a reader that needs the mirror's own
+// `genres` can take them from the row it holds instead of reading it again
+// (music/genre-facts.ts, #2513). A WeakSet, never a field: the slim shape is
+// spread, serialised and handed on, and a copy is not vouched for, so it falls
+// back to the lookup.
+const mirrorRows = new WeakSet<object>();
+
+function fromMirror<T extends object>(row: T): T {
+  mirrorRows.add(row);
+  return row;
+}
+
+/** Whether this object is a row slimTrack built from the mirror, not a copy. */
+export function isMirrorRow(row: unknown): boolean {
+  return typeof row === 'object' && row !== null && mirrorRows.has(row);
+}
+
 function slimTrack(r: db.EnergyPoolRecord) {
-  return {
+  return fromMirror({
     id: r.id,
     title: r.title,
     artist: r.artist,
@@ -451,7 +472,7 @@ function slimTrack(r: db.EnergyPoolRecord) {
     tailVocalRangesInvalid: r.tailVocalRangesInvalid,
     // Scalar mean pace (0..1); the full curve stays in the record.
     paceMean: paceMeanOf(r.pace),
-  };
+  });
 }
 
 // Ids only, for callers that sample a bucket rather than read it: no row
@@ -489,7 +510,7 @@ export function tracksLikeThis(seed: string, k: number, opts: db.KnnOpts = {}): 
   const out: any[] = [];
   for (const hit of hits) {
     const t = db.getTrack(hit.id);
-    if (t) out.push({ ...slimTrack(t), _similarity: hit.similarity });
+    if (t) out.push(fromMirror({ ...slimTrack(t), _similarity: hit.similarity }));
   }
   return servable(out);
 }
@@ -509,7 +530,7 @@ export function tracksLikeThisAudio(seed: string, k: number, opts: db.KnnOpts = 
   const out: any[] = [];
   for (const hit of hits) {
     const t = db.getTrack(hit.id);
-    if (t) out.push({ ...slimTrack(t), _similarity: hit.similarity });
+    if (t) out.push(fromMirror({ ...slimTrack(t), _similarity: hit.similarity }));
   }
   return servable(out);
 }
@@ -542,7 +563,7 @@ export function tracksByVector(vec: number[] | Float32Array, k: number, opts: db
   const out: any[] = [];
   for (const hit of hits) {
     const t = db.getTrack(hit.id);
-    if (t) out.push({ ...slimTrack(t), _similarity: hit.similarity });
+    if (t) out.push(fromMirror({ ...slimTrack(t), _similarity: hit.similarity }));
   }
   return servable(out);
 }
@@ -555,7 +576,7 @@ export function tracksByAudioVector(vec: number[] | Float32Array, k: number, opt
   const out: any[] = [];
   for (const hit of hits) {
     const t = db.getTrack(hit.id);
-    if (t) out.push({ ...slimTrack(t), _similarity: hit.similarity });
+    if (t) out.push(fromMirror({ ...slimTrack(t), _similarity: hit.similarity }));
   }
   return servable(out);
 }

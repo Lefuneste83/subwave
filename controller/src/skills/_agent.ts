@@ -15,6 +15,7 @@ import { preparationSkillAt, prepareEpisodeContext } from '../broadcast/show-pre
 // frequency-derived floor on the gap between ANY two segments, disabled or
 // persona-unowned capabilities, and window/provider gating.
 
+import { writingForLater } from '../broadcast/placed-line.js';
 import { z } from 'zod';
 import { queue } from '../broadcast/queue.js';
 import * as session from '../broadcast/session.js';
@@ -413,7 +414,9 @@ export const directorAgent = defineAgent({
   // declined" trail on providers that don't comply first time, and burned the
   // full agentTimeoutMs before recovery got a turn. The per-provider discovery
   // widening is opt-in precisely so it can't override this; the director does
-  // not opt in.
+  // not opt in. On a stable-tool-list leg (local Ollama, #2483) the cap grows
+  // only by refused early `done`s (at most two, commit-gate-policy.ts); a
+  // declined, invalid or late answer still hands off to recovery at once.
   maxSteps: 2,
   // Wall-clock ceiling. Without it a model that ignores toolChoice can drive the
   // done-tool recovery into a multi-step stall (#555) and hang the tick; the
@@ -441,7 +444,9 @@ export function buildSituation(ctx, { forced = false, contextFields, recentCurio
   const lines = ['The current moment:'];
   const ctxLines = buildContextLines(ctx, { contextFields, steer: true, speaker, date });
   if (ctxLines.length) lines.push(...ctxLines);
-  const cur = queue.current?.track;
+  // A line placed in the queue airs at a later change (broadcast/placed-line.ts),
+  // when this track is long gone, so it is not written around it.
+  const cur = writingForLater() ? null : queue.current?.track;
   if (cur) lines.push(`On air now: "${cur.title}" by ${cur.artist || 'unknown'}`);
   // Scale the recap cap with the persona's verbosity: at the default 140 chars
   // a long persona's segment is cut after its first sentence, hiding a repeated
@@ -682,7 +687,11 @@ export async function agenticTick(ctx) {
     }
 
     if (exchange) {
-      const delivery = await queue.deliverExchange(exchange.lines, exchange.kind, { castNames: exchange.castNames });
+      // A co-hosted skill takes a pauseTalk show's silent break like a solo
+      // one (#2435); banter and programme beats keep their ducked delivery.
+      const delivery = await queue.deliverExchange(exchange.lines, exchange.kind, {
+        castNames: exchange.castNames, pauseTalkEligible: true,
+      });
       // Losing the boundary is a stand-down, not a render failure (#2259).
       if (!delivery.accepted && delivery.reason === 'boundary-taken') {
         queue.log('scheduler', `[segment] ${exchange.kind} stood down — the next track boundary is already taken`);
@@ -913,7 +922,11 @@ export async function runCapability(
       queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${reason}`);
       return { aired: false, queued: false, deferred: false, text: null, reason };
     }
-    const delivery = await queue.deliverExchange(result.lines, cap.kind, { castNames: [host, ...guests].map(p => p.name) });
+    // The caller's opt-in, as the solo announce below takes it: a programme
+    // beat passes false and keeps its ducked placement on a co-hosted show too.
+    const delivery = await queue.deliverExchange(result.lines, cap.kind, {
+      castNames: [host, ...guests].map(p => p.name), pauseTalkEligible,
+    });
     // Losing the boundary is a stand-down, not a render failure (#2259): a cron
     // fire or a programme beat whose exchange met a clip already waiting there.
     if (!delivery.accepted && delivery.reason === 'boundary-taken') {

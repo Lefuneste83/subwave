@@ -13,6 +13,8 @@ import {
 // Liquidsoap shares the `broadcast` container with icecast2; the legacy
 // `liquidsoap` hostname still works as a pinned .env override.
 const HOST = process.env.LIQUIDSOAP_HOST || 'broadcast';
+/** The mixer's host, for its other ports (the live mic's harbor, S20). */
+export const MIXER_HOST = HOST;
 const PORT = parseInt(process.env.LIQUIDSOAP_PORT || '1234', 10);
 
 export function sendCommand(cmd: string, timeoutMs = 3000, { requireComplete = false }: { requireComplete?: boolean } = {}): Promise<string> {
@@ -122,6 +124,18 @@ export async function restartLiquidsoap() {
 // Unlike restart, this returns a normal "OK" — Liquidsoap stays up.
 export async function skipTrack() {
   return sendCommand('skip', 2000);
+}
+
+// Fade out now (S7, radio.liq `fade_out`): ramp the music to silence over
+// `seconds`, then the mixer skips the track itself. 'busy' while a fade runs;
+// 'unsupported' from a mixer older than the command, which answers
+// "ERROR: unknown command"; 'error' for anything else it says.
+export async function fadeOutTrack(seconds: number): Promise<'ok' | 'busy' | 'unsupported' | 'error'> {
+  const reply = (await sendCommand(`fade_out ${seconds}`, 2000)).trim();
+  if (reply === 'OK') return 'ok';
+  if (reply === 'BUSY') return 'busy';
+  if (/^ERROR: unknown command/i.test(reply)) return 'unsupported';
+  return 'error';
 }
 
 // What a skip would air next from dj_queue. 'unknown' covers a telnet failure

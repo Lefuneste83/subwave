@@ -60,6 +60,12 @@
 #       at 0.22) while the clip plays and recovers after it. Lifts the
 #       duck_voice default, smooth_add_track and the voice layer's call from
 #       radio.liq, so a rewrite that type-checks but airs no duck fails here.
+#   scripts/fx-render-test.sh sfxlevel
+#       Regression check — a sound effect must air at its own level: a stinger
+#       over a steady tone reads within 1.5 dB of its file while the tone sits
+#       at the layer's p under it and recovers after. Lifts smooth_add_track
+#       and the sound-effects layer from radio.liq (the layer aired every
+#       stinger at 1 - p, 10.5 dB down, until its pre-gain made that up).
 #   scripts/fx-render-test.sh orphans
 #       Regression check — jingle seams must not leave never-started clocks
 #       behind (a_source/b_source built but unused on a jingle seam leaked ~3
@@ -687,6 +693,14 @@ hot_mix_ref() {
   grep -m1 -E '^hot_mix_stretch = ref\((true|false)\)$' "$HERE/../liquidsoap/radio.liq" || true
 }
 
+# The whole-track grid helpers (#2496: subhttp_grid_proofs, no_grid,
+# verified_grid, verified_grid_cross) that the lifted stamps and dj_transition
+# read: lifted verbatim, only where radio.liq declares them, so a mixer from
+# before the grid still lifts unchanged.
+grid_ref() {
+  awk '/^subhttp_grid_proofs = ref/{on=1} on{print} on&&/^def verified_grid_cross\(m\) =$/{f=1} f&&/^end$/{exit}' "$HERE/../liquidsoap/radio.liq"
+}
+
 xchain() {
   # Do cross's buffers follow each track's OWN stamp along a chain? Two tracks
   # (xdur) cannot see it: the 2.4.5 lag only shows from the third transition on,
@@ -701,7 +715,7 @@ xchain() {
   for f in 1 2 3 4 5; do
     [ -f "$WORK/x$f.wav" ] || ffmpeg -v error -y -f lavfi -i "sine=frequency=$((220 + f * 110)):duration=30" -af volume=-12dB -ar 44100 -ac 2 "$WORK/x$f.wav"
   done
-  { hot_mix_ref; awk '/^cross_prev_end = ref/{on=1} /^# BUFFER SIZING/{on=0} on' "$HERE/../liquidsoap/radio.liq"; } > "$WORK/xchain-stamps.liq"
+  { hot_mix_ref; grid_ref; awk '/^cross_prev_end = ref/{on=1} /^# BUFFER SIZING/{on=0} on' "$HERE/../liquidsoap/radio.liq"; } > "$WORK/xchain-stamps.liq"
   grep -q "def strip_cross_stamps" "$WORK/xchain-stamps.liq" \
     || { echo "XCHAIN FAIL — could not lift cross_stamps/strip_cross_stamps out of radio.liq"; return 1; }
   cat > "$WORK/xchain.liq" <<'LIQ'
@@ -815,7 +829,7 @@ jingleseam() {
   # rewrite are LIFTED from radio.liq so the harness cannot drift from the
   # mixer; each seam logs what it armed.
   gen_tones
-  { hot_mix_ref; awk '/^cross_prev_end = ref/{on=1} /^# BUFFER SIZING/{on=0} on' "$HERE/../liquidsoap/radio.liq"; } > "$WORK/jseam-stamps.liq"
+  { hot_mix_ref; grid_ref; awk '/^cross_prev_end = ref/{on=1} /^# BUFFER SIZING/{on=0} on' "$HERE/../liquidsoap/radio.liq"; } > "$WORK/jseam-stamps.liq"
   grep -E '^  (boundary_fading|jingle_out|washing|looping|sweeping|dissolving|chopping|blending) = ' \
     "$HERE/../liquidsoap/radio.liq" > "$WORK/jseam-arming.liq"
   local mark
@@ -1240,7 +1254,7 @@ safelate() {
   [ -f "$WORK/sl-a.wav" ] || ffmpeg -v error -y -f lavfi -i "sine=frequency=50:duration=40" -f lavfi -i "sine=frequency=3000:duration=40" \
     -filter_complex "[0][1]amix=inputs=2:normalize=0,volume=-12dB" -ar 44100 -ac 2 "$WORK/sl-a.wav"
   [ -f "$WORK/sl-b.wav" ] || ffmpeg -v error -y -f lavfi -i "sine=frequency=880:duration=20" -af volume=-12dB -ar 44100 -ac 2 "$WORK/sl-b.wav"
-  awk '/^cross_prev_end = /{on=1} on{print} on&&/^  strip_cross_stamps\(seam\)$/{getline; print; exit}' "$rl" > "$WORK/sl-cross.liq"
+  { grid_ref; awk '/^cross_prev_end = /{on=1} on{print} on&&/^  strip_cross_stamps\(seam\)$/{getline; print; exit}' "$rl"; } > "$WORK/sl-cross.liq"
   awk '/^def hot_mix_tempo\(s\) =/{on=1} on{print} on&&/^end$/{exit}' "$rl" > "$WORK/sl-tempo.liq"
   grep -q 'def dj_transition' "$WORK/sl-cross.liq" && grep -q 'def cross_stamps' "$WORK/sl-cross.liq" \
     && grep -q 'soundtouch' "$WORK/sl-tempo.liq" \
@@ -1349,6 +1363,8 @@ duckdepth() {
 settings.frame.audio.samplerate := 44100
 duck_voice = ref($p)
 $(cat "$WORK/duck-def.liq")
+# Fade out now (S7) rides the voice duck's normal side: 1 outside a fade.
+def fade_out_gain() = 1. end
 music_bus = once(single("/work/duck-music.wav"))
 # The voice becomes available at 5 s of the clock, as a pushed voice_queue
 # clip does, and unavailable when it ends.
@@ -1391,6 +1407,79 @@ LIQ
   awk -v v="$voice" -v a="$before" 'BEGIN { exit !(v >= a - 3) }' \
     || { echo "DUCKDEPTH FAIL — the voice did not air over the music"; fail=1; }
   [ "$fail" = 0 ] && echo "DUCKDEPTH PASS — the music ducks to ${want} dB under the voice and recovers after"
+  return "$fail"
+}
+
+# SFX LEVEL: a stinger must air at its own level. smooth_add_track plays its
+# special at 1 - p while it holds the programme at p, so the sound-effects
+# layer (p = 0.7) aired every stinger at 0.3, 10.5 dB under its file and
+# 7.4 dB under the music it sits on: an operator's press answered ok and was
+# not heard (#1689 raised the pre-gain from 0.7 to 1.0 and left this). Lifts
+# smooth_add_track and the layer's own lines from radio.liq, puts a steady
+# 2 kHz tone under a 300 Hz "stinger" from 5 s to 8 s, and reads each band
+# alone: the stinger within 1.5 dB of its file's level, the music down to p
+# under it and back after.
+sfxlevel() {
+  mkdir -p "$WORK"
+  local radio="$HERE/../liquidsoap/radio.liq"
+  awk '/^def smooth_add_track\(/{on=1} on{print} on&&/^end$/{exit}' "$radio" > "$WORK/sfx-def.liq"
+  grep -q 'def smooth_add_track' "$WORK/sfx-def.liq" \
+    || { echo "SFXLEVEL FAIL — could not lift smooth_add_track out of radio.liq"; return 1; }
+  awk '/^sfx_duck = /{on=1} on{print} on&&/^\)$/{exit}' "$radio" > "$WORK/sfx-call.liq"
+  grep -q 'special=sfx_bed' "$WORK/sfx-call.liq" && grep -q '^sfx_bed = ' "$WORK/sfx-call.liq" \
+    || { echo "SFXLEVEL FAIL — could not lift the sound-effects layer out of radio.liq"; return 1; }
+  local p
+  p=$(sed -n 's/^sfx_duck = \([0-9.]*\)$/\1/p' "$WORK/sfx-call.liq")
+  [[ "$p" =~ ^[0-9]*\.?[0-9]+$ ]] \
+    || { echo "SFXLEVEL FAIL — could not read sfx_duck out of radio.liq"; return 1; }
+
+  [ -f "$WORK/duck-music.wav" ] || ffmpeg -v error -y -f lavfi -i "sine=frequency=2000:duration=20" -af volume=-12dB -ar 44100 -ac 2 "$WORK/duck-music.wav"
+  [ -f "$WORK/sfx-stinger.wav" ] || ffmpeg -v error -y -f lavfi -i "sine=frequency=300:duration=3" -af volume=-12dB -ar 44100 -ac 2 "$WORK/sfx-stinger.wav"
+  cat > "$WORK/sfx.liq" <<LIQ
+settings.frame.audio.samplerate := 44100
+$(cat "$WORK/sfx-def.liq")
+music_bus = once(single("/work/duck-music.wav"))
+radio = source.tracks(music_bus).audio
+# The stinger becomes available at 5 s of the clock, as a pushed sfx_queue
+# clip does, and unavailable when it ends.
+sfx_queue = switch(track_sensitive=false,
+  [({source.time(music_bus) >= 5.}, once(single("/work/sfx-stinger.wav")))])
+$(cat "$WORK/sfx-call.liq")
+radio = source(source.tracks(music_bus).{audio = radio})
+radio = max_duration(14., radio)
+clock.assign_new(sync="none", [radio])
+output.file(%wav, fallible=true, on_stop=shutdown, "/work/sfx.wav", radio)
+LIQ
+  local log
+  log=$(liq sfx.liq) || { echo "$log" | tail -20; echo "SFXLEVEL FAIL — the render crashed"; return 1; }
+
+  lvl() { # lvl <file> <start> <dur> <filter>: RMS through the filter
+    ffmpeg -hide_banner -nostats -ss "$2" -t "$3" -i "$1" \
+      -af "$4,astats=metadata=0:reset=0" -f null - 2>&1 \
+      | awk '/Overall/{o=1} o && /RMS level dB/{print $NF; exit}'
+  }
+  local hi="highpass=f=1200,highpass=f=1200" lo="lowpass=f=600,lowpass=f=600,lowpass=f=600"
+  local before during after stinger file
+  before=$(lvl "$WORK/sfx.wav" 1 3 "$hi"); during=$(lvl "$WORK/sfx.wav" 5.8 1.8 "$hi"); after=$(lvl "$WORK/sfx.wav" 10 3 "$hi")
+  stinger=$(lvl "$WORK/sfx.wav" 5.8 1.8 "$lo"); file=$(lvl "$WORK/sfx-stinger.wav" 0.5 1.8 "$lo")
+  for v in "$before" "$during" "$after" "$stinger" "$file"; do
+    [[ "$v" =~ ^-?[0-9]+(\.[0-9]+)?$ ]] \
+      || { echo "SFXLEVEL FAIL — no level measured (a render came out short or silent)"; return 1; }
+  done
+  local want dip back off
+  want=$(awk -v p="$p" 'BEGIN { printf "%.2f", 20 * log(p) / log(10) }')
+  dip=$(awk -v a="$before" -v b="$during" 'BEGIN { printf "%.2f", b - a }')
+  back=$(awk -v a="$before" -v b="$after" 'BEGIN { printf "%.2f", b - a }')
+  off=$(awk -v a="$file" -v b="$stinger" 'BEGIN { printf "%.2f", b - a }')
+  echo "  stinger: ${stinger} dB on air against ${file} dB in its file (${off} dB); music ${dip} dB under it (want ${want}, p=${p}), ${back} dB after"
+  local fail=0
+  awk -v d="$off" 'BEGIN { if (d < 0) d = -d; exit !(d <= 1.5) }' \
+    || { echo "SFXLEVEL FAIL — the stinger did not air at its own level"; fail=1; }
+  awk -v d="$dip" -v w="$want" 'BEGIN { x = d - w; if (x < 0) x = -x; exit !(x <= 1.5) }' \
+    || { echo "SFXLEVEL FAIL — the music did not dip to p under the stinger"; fail=1; }
+  awk -v d="$back" 'BEGIN { if (d < 0) d = -d; exit !(d <= 0.5) }' \
+    || { echo "SFXLEVEL FAIL — the music did not come back after the stinger"; fail=1; }
+  [ "$fail" = 0 ] && echo "SFXLEVEL PASS — the stinger airs at its own level over music held at ${want} dB"
   return "$fail"
 }
 
@@ -1505,7 +1594,8 @@ case "${1:-}" in
   sweepstep) sweepstep ;;
   ampgain) ampgain ;;
   duckdepth) duckdepth ;;
+  sfxlevel) sfxlevel ;;
   xdur)   xdur ;;
   xchain) xchain ;;
-  *) echo "usage: $0 probe | render <a-audio> <b-audio> [dry|sweep|washout|both|blend|dissolve|chop|loop|all] | loopcheck | loopgaps | jingleseam | jingledry | eqpower | ampgain | sweepstep | duckdepth | safelate | orphans | xdur | xchain"; exit 2 ;;
+  *) echo "usage: $0 probe | render <a-audio> <b-audio> [dry|sweep|washout|both|blend|dissolve|chop|loop|all] | loopcheck | loopgaps | jingleseam | jingledry | eqpower | ampgain | sweepstep | duckdepth | sfxlevel | safelate | orphans | xdur | xchain"; exit 2 ;;
 esac
