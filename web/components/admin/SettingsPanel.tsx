@@ -646,7 +646,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                 form={form} setForm={updateForm} busy={busy}
                 saveSettings={saveSettings} fieldErrors={fieldErrors}
                 saved={data.values?.audio}
-                readinessCard={<BeatGridReadinessCard />}
+                readinessCard={<BeatGridReadinessCard adminFetch={adminFetch} enabled={hydrated && !needsAuth} />}
               />
             )}
             {activeSection === 'listeners' && (
