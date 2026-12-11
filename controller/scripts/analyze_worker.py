@@ -2564,9 +2564,12 @@ def decode_mono(src, sr=22050, max_s=GRID_MAX_SECONDS, timeout_s=None):
     return np.frombuffer(proc.stdout, dtype=np.float32), sr
 
 
-def facet_grid(src):
+def facet_grid(src, raw_beats=False):
     """The `grid` facet over the whole track: ok + fitted grid, unmeasurable
-    (too short, no beat), or unavailable (no Beat This! in this image)."""
+    (too short, no beat), or unavailable (no Beat This! in this image). With
+    `raw_beats` the answer also carries the beat and downbeat times the fit
+    read (`raw_beats_s`, `raw_downbeats_s`, 4 decimals): the controller fit's
+    parity check against real tracks (src/music/grid-fit.ts, fork plan I45)."""
     if not src:
         return _unmeasurable("no-whole-file-source")
     gridder = get_gridder()
@@ -2581,8 +2584,16 @@ def facet_grid(src):
         fit = fit_grid(beats, downbeats)
         if fit is None:
             return _unmeasurable("no-beat")
+        if raw_beats:
+            # The fit before the audio-only half-bar step, as the port has it.
+            plain = grid_answer(fit, len(beats), decoded_s, gridder.model)
         place_half_bar(fit, y, sr)
-        return _ok(grid_answer(fit, len(beats), decoded_s, gridder.model))
+        ans = grid_answer(fit, len(beats), decoded_s, gridder.model)
+        if raw_beats:
+            ans["raw_beats_s"] = [round(float(t), 4) for t in beats]
+            ans["raw_downbeats_s"] = [round(float(t), 4) for t in (downbeats if downbeats is not None else [])]
+            ans["fit_before_half_bar"] = plain
+        return _ok(ans)
     except Exception as e:  # noqa: BLE001
         return _failed(e)
 
@@ -6542,7 +6553,7 @@ def analyze_facet_request(librosa, req):
         # The structure does, on the grid the request carries.
         result = whole_file_facets(whole_input, facets)
         if "grid" in facets:
-            result["grid"] = facet_grid(whole_input)
+            result["grid"] = facet_grid(whole_input, raw_beats=req.get("grid_raw_beats") is True)
         if "structure" in facets:
             result["structure"] = facet_structure(whole_input, req.get("structure_grid"))
         edges = result.get("edges") or {}
