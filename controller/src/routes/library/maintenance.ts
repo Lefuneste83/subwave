@@ -33,7 +33,7 @@ import {
 import { manualTagSchema, originalYearSchema } from '../../schemas/library.js';
 import type { z } from 'zod';
 import { parseIntSafe, encodeCursor, decodeCursor } from './params.js';
-import { prepareWholeBeatGrid, wholeBeatGridEnabled } from '../../music/whole-beat-grid.js';
+import { prepareWholeBeatGrid, wholeBeatGridPrepareEnabled } from '../../music/whole-beat-grid.js';
 import { beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatGridBackfill } from '../../music/beat-grid-backfill.js';
 
 type ManualTagBody = z.output<ReturnType<typeof manualTagSchema>>;
@@ -69,7 +69,7 @@ router.patch('/library/beat-grids', requireAdmin, validateBody(beatGridSettingsB
 
 router.post('/library/beat-grids/backfill', requireAdmin, validateBody(beatGridBackfillBodySchema, { messages: 'verbatim' }), (req, res) => {
   const { limit, refresh } = req.body as BeatGridBackfillBody;
-  if (!wholeBeatGridEnabled()) return res.status(409).json({ error: 'Beat This is off.' });
+  if (!wholeBeatGridPrepareEnabled()) return res.status(409).json({ error: 'Beat This is off.' });
   if (!startBeatGridBackfill(limit, refresh, () => tagger.running)) {
     return res.status(409).json({ error: 'Library maintenance is already running or the library is unavailable.' });
   }

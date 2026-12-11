@@ -339,6 +339,7 @@ export interface TransitionsForm {
   barsOnMainSegment: boolean;      // trust bars measured on the grid's main segment
   barsFromKicks: boolean;          // bar line from the kick entries
   percussionPhaseStored: boolean;  // stored percussion phase fills the live seam check's refusals
+  wholeTrackGridShadow: boolean;   // fork I45: compare Hot Mix seams on whole-track grids, air nothing from them
   /** settings.transitions.effects — which gestures the DJ may reach for. Always
    *  fully populated in the form; an absent stored field loads as `true`. */
   effects: Record<TransitionEffect, boolean>;
@@ -508,6 +509,7 @@ export interface SettingsData {
       barsOnMainSegment?: boolean;
       barsFromKicks?: boolean;
       percussionPhaseStored?: boolean;
+      wholeTrackGridShadow?: boolean;
     };
     stream?: {
       opusEnabled?: boolean;

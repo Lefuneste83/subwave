@@ -6,7 +6,7 @@ import { quietAfterMinutes, quietGateDecision, quietOnlyEnabled, type QuietState
 import { isHeld, servedFilter } from './held-rows.js';
 import { getDb, getDbNonce } from './library-db.js';
 import { CURRENT_GRID_SQL, GRID_LIBRARY_ROWS_SQL, beatGridCounts, requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
-import { prepareWholeBeatGrid, wholeBeatGridEnabled } from './whole-beat-grid.js';
+import { prepareWholeBeatGrid, wholeBeatGridEnabled, wholeBeatGridPrepareEnabled, wholeBeatGridShadow } from './whole-beat-grid.js';
 
 const currentGrid = CURRENT_GRID_SQL;
 const libraryRows = GRID_LIBRARY_ROWS_SQL;
@@ -30,7 +30,7 @@ let job: Backfill | null = null;
 // never counted here.
 export function beatGridStatus() {
   return {
-    enabled: wholeBeatGridEnabled(), paused: settings.get().audio.beatGridBackgroundPaused,
+    enabled: wholeBeatGridEnabled(), shadow: wholeBeatGridShadow(), paused: settings.get().audio.beatGridBackgroundPaused,
     pickTimeDevice: settings.get().audio.beatGridPickTimeDevice,
     counts: beatGridCounts(), job,
   };
@@ -82,7 +82,7 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
       run.total = ids.length;
       for (const id of ids) {
         while (run.status === 'running') {
-          if (db !== getDb() || nonce !== getDbNonce() || !wholeBeatGridEnabled()) {
+          if (db !== getDb() || nonce !== getDbNonce() || !wholeBeatGridPrepareEnabled()) {
             throw new Error('The library or Beat This configuration changed.');
           }
           const audio = settings.get().audio;

@@ -98,7 +98,11 @@ export type BeatGridSource = z.infer<typeof beatGridSourceSchema>;
 
 export const beatThisModelSha256 = {
   small0: ['5cff50fb031bc4a43b036f0af4835cf60bf8d43e6ccc8a7e676ed89db53f6eaf'],
-  final0: ['6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965'],
+  final0: [
+    '6ea0954f813f58cd945bd9215c0ed39330e811baa428ede6576bc32149eca965',
+    // Fork: our export of the same pinned checkpoint (tools/beat-this/export.py).
+    '32530cda7a47f42876ee0b4f6adf33ce813be7584536f87ca069a9dff95279ed',
+  ],
 } as const;
 export const beatThisModelSchema = z.enum(['small0', 'final0']);
 
@@ -4905,6 +4909,7 @@ export const audioPatchSchema = settingsBlockOf({
   beatGridBackgroundPaused: settingsBoolLike(),
   beatGridPickTimeDevice: settingsStrictOneOf(['cpu', 'gpu'] as const, 'Pick-time device must be cpu or gpu'),
   wholeTrackBeatGrids: settingsBoolLike(),
+  wholeTrackGridShadow: settingsBoolLike(),
   stemCache: settingsBoolLike(),
   analyzeQuietOnly: settingsBoolLike(),
   // Number() with NO floor — a fractional GB budget is stored as a float today,

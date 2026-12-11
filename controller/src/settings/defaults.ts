@@ -760,6 +760,9 @@ export const DEFAULTS = {
     beatGridBackgroundPaused: false,
     beatGridPickTimeDevice: 'cpu' as 'cpu' | 'gpu',
     wholeTrackBeatGrids: false,
+    // Fork (I45 step 3): prepare whole-track grids and compare Hot Mix seams
+    // timed on them, airing nothing from them (music/whole-grid-shadow.ts).
+    wholeTrackGridShadow: false,
     // Keep the Demucs stems the analysis pass already computes (head + tail
     // windows) as FLAC under state/stems/<id>/, so a transition render is a fast
     // mix instead of a fresh separation. Needs the demucs stack like

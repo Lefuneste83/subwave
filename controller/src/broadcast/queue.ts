@@ -11,7 +11,8 @@ import { config, STATE_DIR } from '../config.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
 import * as subsonic from '../music/subsonic.js';
 import * as mix from '../music/mix.js';
-import { cachedWholeBeatGrid, prepareQueuedWholeBeatGrid, wholeBeatGridEnabled } from '../music/whole-beat-grid.js';
+import { cachedWholeBeatGrid, prepareQueuedWholeBeatGrid, savedWholeBeatGrid, wholeBeatGridEnabled, wholeBeatGridPrepareEnabled, wholeBeatGridShadow } from '../music/whole-beat-grid.js';
+import * as wholeGridShadow from '../music/whole-grid-shadow.js';
 import { quietOnlyEnabled } from '../music/analyze-quiet-pure.js';
 import { bulkPassRunning } from '../music/tagger-lock.js';
 import * as library from '../music/library.js';
@@ -2514,6 +2515,29 @@ class Queue {
   // The overlap is the show's phrase length; with its phrase mix on, the seam
   // is first placed on both tracks' measured kicks (music/phrase-mix-policy.ts)
   // and, when that cannot be, searched as before with one booth line saying why.
+  // Fork I45 step 3 (music/whole-grid-shadow.ts): the seam planned again on
+  // the fitted whole-track grids, compared and logged; nothing airs from it.
+  // Like for like: a phrase-placed seam is compared on its plain beat-mix plan.
+  private shadowHotMixSeam(
+    pairTitle: string, input: hotMixSeam.SeamInput, plainLive: hotMixSeam.SeamVerdict | null, phrase: boolean,
+    aId: string, aGrid: NonNullable<ReturnType<typeof getGrid>>, bId: string, bGrid: NonNullable<ReturnType<typeof getGrid>>,
+  ): void {
+    try {
+      const live = plainLive ?? hotMixSeam.planHotMixSeam(input);
+      const rec = wholeGridShadow.shadowSeam(input, live,
+        { stored: aGrid, whole: savedWholeBeatGrid(aId) }, { stored: bGrid, whole: savedWholeBeatGrid(bId) });
+      logEvent('hotMix.shadowSeam', { aId, bId, phrase, ...rec });
+      const what = rec.aSide !== 'fit' || rec.bSide !== 'fit'
+        ? `not compared (out: ${rec.aSide}; in: ${rec.bSide})`
+        : rec.same ? 'same plan'
+          : rec.live !== rec.shadow ? `live ${rec.live}${rec.liveReason ? ` (${rec.liveReason})` : ''}, shadow ${rec.shadow}${rec.shadowReason ? ` (${rec.shadowReason})` : ''}`
+            : `in cue ${rec.inCueDeltaMs} ms, out cue ${rec.outCueDeltaMs} ms, tempo ${rec.aBpmDelta}/${rec.bBpmDelta}${rec.otherBeat ? ', OTHER BEAT' : ''}`;
+      this.log('mix', `Hot Mix shadow ${pairTitle}: ${what}`);
+    } catch (err) {
+      this.log('mix', `Hot Mix shadow ${pairTitle}: failed (${(err as Error).message})`);
+    }
+  }
+
   async planHotMixSeam(item: QueueItem, successor: QueueItem, ctx: {
     trim: { cueInSec: number | null; cueOutSec: number | null };
     endSecs: Array<number | null | undefined>;
@@ -2606,6 +2630,7 @@ class Queue {
       }
     }
     verdict ??= hotMixSeam.planHotMixSeam(seamInput);
+    if (wholeBeatGridShadow()) this.shadowHotMixSeam(pairTitle, seamInput, phrase ? null : verdict, !!phrase, item.track.id, aGrid, successor.track.id, bGrid);
     if (!verdict.ok) return safe(verdict.reason);
     const plan = verdict.plan;
     // Where the ear hears the beat (music/percussion-phase.ts): a grid sits a
@@ -7735,7 +7760,7 @@ class Queue {
   async maybePrepareQueuedBeatGrid(): Promise<void> {
     const audio = settings.get().audio;
     if (beatGridBackground.stationVeto({
-      enabled: wholeBeatGridEnabled(),
+      enabled: wholeBeatGridPrepareEnabled(),
       paused: audio.beatGridBackgroundPaused,
       queued: !!(this.upcoming[0] || this.current),
       quietOnly: quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio),

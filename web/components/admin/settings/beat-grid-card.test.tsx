@@ -1,5 +1,5 @@
 // Settings → Beat grids (BeatGridsSection): the documentation card, the
-// Scanning card and the Playback card (BeatGridCard) with the three audio.*
+// Scanning card and the Playback card (BeatGridCard) with the four audio.*
 // beat-grid switches, moved off Broadcast & mixer. Rendered to static markup,
 // because web has no DOM harness; the toggle is driven through the same
 // updater the Seg calls, then through each page's save payload.
@@ -22,7 +22,7 @@ import { BEAT_GRID_FORM_KEYS, SECTIONS, SETTINGS_INDEX, sectionById } from './re
 import { cardAnchor } from '../ui';
 import type { FormState } from './shared';
 
-const IDS = ['barsOnMainSegment', 'barsFromKicks', 'percussionPhaseStored'] as const;
+const IDS = ['barsOnMainSegment', 'barsFromKicks', 'percussionPhaseStored', 'wholeTrackGridShadow'] as const;
 
 function render(form: FormState): string {
   return renderToStaticMarkup(createElement(BeatGridCard, { form, setForm: () => {} }));
@@ -58,7 +58,7 @@ test('hydration: only a stored true is on, absent and malformed are off', () => 
   assert.equal(prod.transitions.percussionPhaseStored, false);
 });
 
-test('the Playback card renders the three switches, each reflecting the saved value, with its help', () => {
+test('the Playback card renders the four switches, each reflecting the saved value, with its help', () => {
   const html = render(settingsForm({ audio: { barsOnMainSegment: true, barsFromKicks: true, percussionPhaseStored: false } }));
   assert.match(html, /data-card="playback"/);
   assert.deepEqual(BEAT_GRID_FIELDS.map(f => f.id), [...IDS]);
@@ -79,7 +79,7 @@ test('the Playback card renders the three switches, each reflecting the saved va
   assert.match(html, /npm run analyze -- --facets structure/);
   assert.match(html, /npm run perc-phase/);
   assert.match(html, /On Hot Mix shows/);
-  assert.equal((html.match(/Off by default/g) ?? []).length, 3);
+  assert.equal((html.match(/Off by default/g) ?? []).length, 4);
 });
 
 test('the Beat grids page: Hot Mix readiness, then documentation, Scanning, Playback, each switch from the form', () => {
@@ -92,8 +92,8 @@ test('the Beat grids page: Hot Mix readiness, then documentation, Scanning, Play
   assert.equal(stateOf(html, 'barsFromKicks'), 'on');
   assert.equal(stateOf(html, 'percussionPhaseStored'), 'on');
   // The header counts the SAVED switches.
-  assert.match(html, /2 of 3/);
-  assert.match(renderPage(form, {}), /0 of 3/);
+  assert.match(html, /2 of 4/);
+  assert.match(renderPage(form, {}), /0 of 4/);
   // The documentation names what the operator needs, in plain words.
   const doc = html.slice(order[1], order[2]);
   for (const words of [
@@ -111,7 +111,7 @@ test('the Beat grids page: Hot Mix readiness, then documentation, Scanning, Play
   for (const id of IDS) assert.equal(html.split(`id="beat-grid-${id}-label"`).length - 1, 1, id);
 });
 
-test('a toggle dirties Beat grids only, and its save posts exactly the three switches under audio', () => {
+test('a toggle dirties Beat grids only, and its save posts exactly the four switches under audio', () => {
   const baseline = settingsForm({ audio: { barsOnMainSegment: true, barsFromKicks: true, stemCache: true, stemCacheGb: 20 } });
   const grids = sectionById('beatgrids')!.formKeys;
   const broadcast = sectionById('broadcast')!.formKeys;
@@ -121,7 +121,7 @@ test('a toggle dirties Beat grids only, and its save posts exactly the three swi
   assert.deepEqual(dirtyPaths(form, baseline, broadcast), []);
   assert.deepEqual(dirtyPaths(form, baseline, stems), []);
   const { patch, fieldErrors } = beatGridsSavePayload(form);
-  assert.deepEqual(patch, { audio: { barsOnMainSegment: true, barsFromKicks: true, percussionPhaseStored: true } });
+  assert.deepEqual(patch, { audio: { barsOnMainSegment: true, barsFromKicks: true, percussionPhaseStored: true, wholeTrackGridShadow: false } });
   assert.deepEqual(fieldErrors, {});
   // Switching one off posts false (the controller's patch registry takes a boolean).
   assert.equal(beatGridsSavePayload(withBeatGridSwitch(baseline, 'barsFromKicks', false)).patch.audio.barsFromKicks, false);
