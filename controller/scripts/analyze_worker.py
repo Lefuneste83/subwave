@@ -2159,6 +2159,12 @@ def _fit_line(ks, ts):
 # one's grid continues it (the beat came back after a breakdown).
 GRID_SAME_TEMPO = 0.002
 
+# Every tolerance test is widened by this, so a distance that lands exactly on
+# the tolerance (beats on 20 ms frames against a 25 ms tolerance do) reads the
+# same whatever the floating-point noise of the line fit: the controller's port
+# (src/music/grid-fit.ts) fits the line another way, and the two must agree.
+GRID_TIE_EPS_S = 1e-6
+
 
 # A segment whose hits mostly skip the same number of grid lines was fitted at
 # a divisor of the beat: dense detections where it started (hi-hats in an
@@ -2194,7 +2200,7 @@ def _fold_sparse_grid(a, p, ks, ts, tol_s):
     na, np_ = _fit_line(nks, nts)
     if not np_ or np_ <= 0:
         return a, p, ks, ts
-    good = [(k, t_) for k, t_ in zip(nks, nts) if abs(t_ - (na + k * np_)) <= tol_s]
+    good = [(k, t_) for k, t_ in zip(nks, nts) if abs(t_ - (na + k * np_)) <= tol_s + GRID_TIE_EPS_S]
     if len(good) < 2:
         return a, p, ks, ts
     na, np_ = _fit_line([k for k, _ in good], [t_ for _, t_ in good])
@@ -2231,7 +2237,7 @@ def _merge_resumed_grids(segs, tol_s):
             if abs(s["period_s"] / g["period_s"] - 1) > GRID_SAME_TEMPO:
                 continue
             k = (s["anchor_s"] - g["anchor_s"]) / g["period_s"]
-            if abs(s["anchor_s"] - (g["anchor_s"] + round(k) * g["period_s"])) > tol_s:
+            if abs(s["anchor_s"] - (g["anchor_s"] + round(k) * g["period_s"])) > tol_s + GRID_TIE_EPS_S:
                 continue
             ts = g["ts"] + s["ts"]
             ks = list(g["ks"]) + [int(round(k)) + int(sk) for sk in s["ks"]]
@@ -2239,7 +2245,7 @@ def _merge_resumed_grids(segs, tol_s):
             if not pp or pp <= 0:
                 continue
             res = np.abs(np.asarray(ts) - (a + np.asarray(ks) * pp))
-            if float(np.median(res)) > tol_s:
+            if float(np.median(res)) > tol_s + GRID_TIE_EPS_S:
                 continue
             merged = {"anchor_s": a, "period_s": pp, "first_k": 0, "last_k": max(ks),
                       "hits": g["hits"] + s["hits"], "ts": ts, "ks": ks}
@@ -2312,7 +2318,7 @@ def fit_grid(beats, downbeats, tol_s=GRID_TOLERANCE_S, break_after=GRID_BREAK_AF
         while j < n:
             tj = float(b[j])
             k = int(round((tj - a) / p))
-            if k > last_k and abs(tj - (a + k * p)) <= tol_s:
+            if k > last_k and abs(tj - (a + k * p)) <= tol_s + GRID_TIE_EPS_S:
                 ks.append(k)
                 ts.append(tj)
                 last_k, last_hit, misses = k, j, 0
@@ -2345,11 +2351,11 @@ def fit_grid(beats, downbeats, tol_s=GRID_TOLERANCE_S, break_after=GRID_BREAK_AF
     db = np.sort(np.asarray(downbeats if downbeats is not None else [], dtype=float))
     placed = []  # (segment index, k)
     for si, s in enumerate(segs):
-        lo = s["anchor_s"] - tol_s
-        hi = s["anchor_s"] + s["last_k"] * s["period_s"] + tol_s
+        lo = s["anchor_s"] - tol_s - GRID_TIE_EPS_S
+        hi = s["anchor_s"] + s["last_k"] * s["period_s"] + tol_s + GRID_TIE_EPS_S
         for d in db[(db >= lo) & (db <= hi)]:
             k = int(round((float(d) - s["anchor_s"]) / s["period_s"]))
-            if abs(float(d) - (s["anchor_s"] + k * s["period_s"])) <= tol_s:
+            if abs(float(d) - (s["anchor_s"] + k * s["period_s"])) <= tol_s + GRID_TIE_EPS_S:
                 placed.append((si, k))
     bpb = None
     agreement = None
