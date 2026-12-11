@@ -192,6 +192,10 @@ export interface PlayEntry {
   // On a DJ Hot Mix seam's row only: the track's Hot Mix tempo and the
   // (Camelot) key it opens in, read when the History is, not at air time.
   mixBpm?: number | null;
+  // The file the library holds for this track NOW (tracks.file_path, read
+  // when the History is listed): null with no track id or a track gone from
+  // the library. Optional so an older controller reads the same as null.
+  filePath?: string | null;
   mixKey?: string | null;
   // Why a Hot Mix seam stopped short of the phrase mix (a HOT_MIX_REASONS
   // code); null on any other row and on rows written before it was stored.
