@@ -1,7 +1,10 @@
 'use client';
 
 // Settings → Beat grids: the station-wide side of Hot Mix's beat grids, on one
-// page like Stems. Three cards, in order: what a grid is and how to run the
+// page like Stems. Four cards, in order: how many tracks can take each Hot Mix
+// transition (readiness, the former Library Transitions tab, passed in as
+// `readinessCard` so this section still renders without a query client), what
+// a grid is and how to run the
 // passes (documentation, no controls), what measures them (Scanning, no
 // station-wide control: the passes follow the shows, and the model is the
 // analyzer's ANALYZE_GRID_MODEL), and the three audio.* switches (Playback,
@@ -187,7 +190,7 @@ export function BeatGridDocCard() {
                 text: <>The Beat grid and Track structure rows: how many tracks are measured and how many are due.</>,
               },
               {
-                term: 'Library → Transitions',
+                term: 'Hot Mix transitions (the card above)',
                 text: (
                   <>
                     How many tracks can take a phrase mix, a beat mix or only the safe transition, for the
@@ -290,9 +293,11 @@ export interface BeatGridsSectionProps {
   fieldErrors: SettingsFieldErrors;
   /** The saved switches, for the header (never the unsaved form). */
   saved?: Partial<Record<(typeof BEAT_GRID_FIELDS)[number]['id'], boolean>>;
+  /** The Hot Mix readiness card (BeatGridReadinessCard), first on the page. */
+  readinessCard?: ReactNode;
 }
 
-export function BeatGridsSection({ form, setForm, busy, saveSettings, fieldErrors, saved }: BeatGridsSectionProps) {
+export function BeatGridsSection({ form, setForm, busy, saveSettings, fieldErrors, saved, readinessCard }: BeatGridsSectionProps) {
   const on = BEAT_GRID_FIELDS.filter(f => saved?.[f.id] === true).length;
   return (
     <>
@@ -304,6 +309,7 @@ export function BeatGridsSection({ form, setForm, busy, saveSettings, fieldError
           { n: `${on} of ${BEAT_GRID_FIELDS.length}`, l: 'switches on', accent: on > 0 },
         ]}
       />
+      {readinessCard}
       <BeatGridDocCard />
       <BeatGridScanningCard />
       <BeatGridCard form={form} setForm={setForm} />
