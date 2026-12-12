@@ -440,6 +440,50 @@ check("answer: main tempo by time span", abs(ans["bpm"] - 90.0) < 0.1, ans["bpm"
 check("answer: no downbeats, no scores", ans["downbeat_halfbar"] is None and ans["downbeat_phase"] is None,
       (ans["downbeat_halfbar"], ans["downbeat_phase"]))
 
+print("facet_grid: why no grid")
+# Too few detections to fit: no-beat. Plenty of beats on a drifting tempo, that
+# no constant run holds GRID_MIN_COVERAGE of: no-steady-grid, never no-beat.
+few = grid(120.0, 0.0, aw.GRID_MIN_BEATS - 1)
+check("miss: under GRID_MIN_BEATS detections is no-beat", aw.fit_grid(few, None) is None
+      and aw.grid_miss_reason(few) == "no-beat", aw.grid_miss_reason(few))
+# A live take, modelled on a real one the fit refused (Beat This! found 1,086
+# beats over 8 minutes, 5-95 % of the spacings within 0.42-0.46 s, 29 % fitted):
+# a tempo wandering +-2 BPM around 138, each beat played 10 ms either side.
+rng = np.random.default_rng(7)
+bpm = 138.0 + 2.0 * np.sin(np.linspace(0, 10 * np.pi, 1000)) + rng.normal(0, 0.8, 1000)
+drift = np.sort(np.cumsum(60.0 / bpm) + rng.normal(0, 0.010, 1000))
+check("miss: a drifting tempo fits no grid", aw.fit_grid(drift, None) is None, aw.fit_grid(drift, None))
+check("miss: ... and says no-steady-grid", aw.grid_miss_reason(drift) == "no-steady-grid", aw.grid_miss_reason(drift))
+
+_real_gridder, _real_decode = aw.get_gridder, aw.decode_mono
+
+
+class _FakeGridder:
+    model = "final0"
+
+    def __init__(self, beats):
+        self.beats = beats
+
+    def __call__(self, y, sr):
+        return self.beats, None
+
+
+def _facet_with(beats, seconds=300.0):
+    aw.get_gridder = lambda: _FakeGridder(beats)
+    aw.decode_mono = lambda src: (np.zeros(int(seconds * 100), dtype=np.float32), 100)
+    try:
+        return aw.facet_grid("http://example.invalid/stream")
+    finally:
+        aw.get_gridder, aw.decode_mono = _real_gridder, _real_decode
+
+
+check("facet: few beats answers no-beat", _facet_with(few) == {"status": "unmeasurable", "reason": "no-beat"},
+      _facet_with(few))
+check("facet: a drifting tempo answers no-steady-grid",
+      _facet_with(drift) == {"status": "unmeasurable", "reason": "no-steady-grid"}, _facet_with(drift))
+check("facet: a steady track still answers ok", _facet_with(grid(124.0, 0.5, 400))["status"] == "ok",
+      _facet_with(grid(124.0, 0.5, 400)).get("status"))
+
 if FAILED:
     print(f"\n{len(FAILED)} check(s) failed")
     sys.exit(1)
