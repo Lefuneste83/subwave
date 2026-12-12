@@ -6474,8 +6474,9 @@ def track_whole_grid(cpu_tracker, audio, librosa, device):
 # sample before it was decoded strictly, so the timestamps stay
 # source-relative and the grid is kept. Anywhere earlier the strict refusal
 # stands, since frames lost mid-file would shift every later timestamp.
-# The end is the header's duration when ffprobe reads one, else a lenient
-# decode's length: an MP3 without a Xing/VBR header has only an estimated
+# The end is the header's duration when the strict decode reaches it, else a
+# lenient decode's length (a header 1.15 s past the audio, a Xing count a
+# little off, refused 7 more in the backfill's retries): an MP3 without a Xing/VBR header has only an estimated
 # duration, which probe_audio_format reports as unknown (fork backfill, 12 Dec:
 # 1,419 of 1,426 refusals were MP3s, most of them with no trusted header).
 # Measured on the fork's library: 27 of the first 29 MP3 refusals were on the
@@ -6499,13 +6500,16 @@ def whole_grid_pcm(path, header_ms):
         decoded_ms = _decoded_ms(e.stdout)
         if decoded_ms <= 0:
             raise
-        end_ms = header_ms
-        if not end_ms:
-            lenient = [c for c in cmd if c != "-xerror"]
-            try:
-                end_ms = _decoded_ms(subprocess.run(lenient, capture_output=True, timeout=WHOLE_FILE_TIMEOUT_S).stdout)
-            except (OSError, subprocess.SubprocessError):
-                end_ms = None
+        if header_ms and header_ms - decoded_ms <= WHOLE_GRID_TAIL_ERROR_MS:
+            return e.stdout
+        # No header duration, or one the audio does not reach (a Xing frame
+        # count a little off, or an encoder's padding): the audio ends where
+        # a lenient decode ends.
+        lenient = [c for c in cmd if c != "-xerror"]
+        try:
+            end_ms = _decoded_ms(subprocess.run(lenient, capture_output=True, timeout=WHOLE_FILE_TIMEOUT_S).stdout)
+        except (OSError, subprocess.SubprocessError):
+            raise e from None
         if end_ms and end_ms - decoded_ms <= WHOLE_GRID_TAIL_ERROR_MS:
             return e.stdout
         raise
