@@ -6,7 +6,11 @@ import { quietAfterMinutes, quietGateDecision, quietOnlyEnabled, type QuietState
 import { isHeld, servedFilter } from './held-rows.js';
 import { getDb, getDbNonce } from './library-db.js';
 import { CURRENT_GRID_SQL, GRID_LIBRARY_ROWS_SQL, beatGridCounts, requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
-import { prepareWholeBeatGrid, wholeBeatGridEnabled, wholeBeatGridPrepareEnabled, wholeBeatGridShadow } from './whole-beat-grid.js';
+import { onAirBeatGridPreparing, prepareWholeBeatGrid, wholeBeatGridEnabled, wholeBeatGridPrepareEnabled, wholeBeatGridShadow } from './whole-beat-grid.js';
+import { config } from '../config.js';
+import { refreshCapabilities, sidecarConcurrency } from './analyzer.js';
+import { analyzerJobActive } from './analyzer-job-slot.js';
+import { backfillLanes, bulkLaneMayStart } from './beat-grid-backfill-policy.js';
 
 const currentGrid = CURRENT_GRID_SQL;
 const libraryRows = GRID_LIBRARY_ROWS_SQL;
@@ -80,51 +84,124 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
       }
       if (limit > 0) ids.length = Math.min(ids.length, limit);
       run.total = ids.length;
-      for (const id of ids) {
-        while (run.status === 'running') {
-          if (db !== getDb() || nonce !== getDbNonce() || !wholeBeatGridPrepareEnabled()) {
-            throw new Error('The library or Beat This configuration changed.');
-          }
-          const audio = settings.get().audio;
-          const enabled = quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio);
-          const count = enabled ? await probeListenerCount() : null;
-          const decision = quietGateDecision(quiet, { enabled, count, now: Date.now(), quietAfterMs: quietAfterMinutes(audio) * 60_000 });
-          quiet = decision.state;
-          run.waiting = run.paused || !decision.proceed || maintenanceRunning();
-          if (run.waiting) { await delay(1500); continue; }
-          if (run.status !== 'running') break;
-          if (isHeld(id)) { run.skipped++; break; }
-          const started = performance.now();
-          const result = await prepareWholeBeatGrid(id, 'gpu', refresh).catch(() => ({ outcome: 'failed' as const, reason: 'Analysis request failed.' }));
-          if (result.outcome === 'conflict' && result.code === 'grid-busy') {
-            await delay(1500);
-            continue;
-          }
-          if (result.outcome === 'conflict' && result.code === 'stems-busy') {
-            run.waiting = true;
-            await delay(1500);
-            continue;
-          }
-          if (result.outcome === 'unavailable') throw new Error(result.reason);
-          if (result.outcome === 'measured') {
-            if (result.grid.status === 'ready') run.ready++;
-            else run.sparse++;
-            run.device = result.device ?? null;
-            run.fallbackReason = result.fallbackReason ?? null;
-          } else if (result.outcome === 'reused' || result.outcome === 'missing') run.skipped++;
-          else run.failed++;
-          logEvent('beatGrid.backfillTrack', {
-            trackId: id, elapsedMs: Math.round(performance.now() - started), outcome: result.outcome,
-            device: 'device' in result ? result.device : null,
-            fallbackReason: 'fallbackReason' in result ? result.fallbackReason : null,
-            reason: 'reason' in result ? result.reason : null,
-            decodeError: 'decodeError' in result ? result.decodeError ?? null : null,
-          });
-          // Give the now-playing watcher a chance to claim the slot.
-          if (run.status === 'running') await delay(1600);
-          break;
+      // Fork: one lane per configured analyzer worker (beat-grid-backfill-policy.ts).
+      await refreshCapabilities().catch(() => {});
+      const lanes = backfillLanes(config.analyzer.concurrency, sidecarConcurrency());
+      logEvent('beatGrid.backfillStarted', { total: ids.length, lanes, refresh });
+      // Gates every lane reads before it starts a track: pause, quiet times,
+      // a running maintenance job, and (bulk lanes) on-air analyzer work.
+      const gate = async (bulk: boolean): Promise<boolean> => {
+        if (db !== getDb() || nonce !== getDbNonce() || !wholeBeatGridPrepareEnabled()) {
+          throw new Error('The library or Beat This configuration changed.');
         }
-        if (run.status !== 'running') break;
+        const audio = settings.get().audio;
+        const enabled = quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio);
+        const count = enabled ? await probeListenerCount() : null;
+        const decision = quietGateDecision(quiet, { enabled, count, now: Date.now(), quietAfterMs: quietAfterMinutes(audio) * 60_000 });
+        quiet = decision.state;
+        const onAir = bulk && !bulkLaneMayStart({
+          onAirGridPreparing: onAirBeatGridPreparing(), pickTimeStemsRunning: analyzerJobActive('pick-time-stems'),
+        });
+        run.waiting = run.paused || !decision.proceed || maintenanceRunning() || onAir;
+        return !run.waiting;
+      };
+      // One track: 'again' when it has to wait and retry, 'done' otherwise.
+      const measure = async (id: string, bulk: boolean): Promise<'again' | 'done'> => {
+        if (isHeld(id)) { run.skipped++; return 'done'; }
+        const started = performance.now();
+        const result = await prepareWholeBeatGrid(id, 'gpu', refresh, { bulk })
+          .catch(() => ({ outcome: 'failed' as const, reason: 'Analysis request failed.' }));
+        if (result.outcome === 'conflict' && (result.code === 'grid-busy' || result.code === 'stems-busy')) {
+          if (result.code === 'stems-busy') run.waiting = true;
+          await delay(1500);
+          return 'again';
+        }
+        if (result.outcome === 'unavailable') throw new Error(result.reason);
+        if (result.outcome === 'measured') {
+          if (result.grid.status === 'ready') run.ready++;
+          else run.sparse++;
+          run.device = result.device ?? null;
+          run.fallbackReason = result.fallbackReason ?? null;
+        } else if (result.outcome === 'reused' || result.outcome === 'missing') run.skipped++;
+        else run.failed++;
+        logEvent('beatGrid.backfillTrack', {
+          trackId: id, elapsedMs: Math.round(performance.now() - started), outcome: result.outcome,
+          device: 'device' in result ? result.device : null,
+          fallbackReason: 'fallbackReason' in result ? result.fallbackReason : null,
+          reason: 'reason' in result ? result.reason : null,
+          decodeError: 'decodeError' in result ? result.decodeError ?? null : null,
+          ...(lanes > 1 ? { lanes } : {}),
+        });
+        return 'done';
+      };
+      if (lanes > 1) {
+        let next = 0;
+        // The first lane to fail stops them all, and the run fails with its error.
+        let failure: unknown = null;
+        const going = () => run.status === 'running' && failure === null;
+        const lane = async () => {
+          try {
+            while (going()) {
+              if (!(await gate(true))) { await delay(1500); continue; }
+              if (!going() || next >= ids.length) return;
+              const id = ids[next++];
+              while (going() && (await measure(id, true)) === 'again') {
+                while (going() && !(await gate(true))) await delay(1500);
+              }
+            }
+          } catch (error) {
+            failure ??= error;
+          }
+        };
+        await Promise.all(Array.from({ length: lanes }, lane));
+        if (failure !== null) throw failure;
+      } else {
+        for (const id of ids) {
+          while (run.status === 'running') {
+            if (db !== getDb() || nonce !== getDbNonce() || !wholeBeatGridPrepareEnabled()) {
+              throw new Error('The library or Beat This configuration changed.');
+            }
+            const audio = settings.get().audio;
+            const enabled = quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio);
+            const count = enabled ? await probeListenerCount() : null;
+            const decision = quietGateDecision(quiet, { enabled, count, now: Date.now(), quietAfterMs: quietAfterMinutes(audio) * 60_000 });
+            quiet = decision.state;
+            run.waiting = run.paused || !decision.proceed || maintenanceRunning();
+            if (run.waiting) { await delay(1500); continue; }
+            if (run.status !== 'running') break;
+            if (isHeld(id)) { run.skipped++; break; }
+            const started = performance.now();
+            const result = await prepareWholeBeatGrid(id, 'gpu', refresh).catch(() => ({ outcome: 'failed' as const, reason: 'Analysis request failed.' }));
+            if (result.outcome === 'conflict' && result.code === 'grid-busy') {
+              await delay(1500);
+              continue;
+            }
+            if (result.outcome === 'conflict' && result.code === 'stems-busy') {
+              run.waiting = true;
+              await delay(1500);
+              continue;
+            }
+            if (result.outcome === 'unavailable') throw new Error(result.reason);
+            if (result.outcome === 'measured') {
+              if (result.grid.status === 'ready') run.ready++;
+              else run.sparse++;
+              run.device = result.device ?? null;
+              run.fallbackReason = result.fallbackReason ?? null;
+            } else if (result.outcome === 'reused' || result.outcome === 'missing') run.skipped++;
+            else run.failed++;
+            logEvent('beatGrid.backfillTrack', {
+              trackId: id, elapsedMs: Math.round(performance.now() - started), outcome: result.outcome,
+              device: 'device' in result ? result.device : null,
+              fallbackReason: 'fallbackReason' in result ? result.fallbackReason : null,
+              reason: 'reason' in result ? result.reason : null,
+              decodeError: 'decodeError' in result ? result.decodeError ?? null : null,
+            });
+            // Give the now-playing watcher a chance to claim the slot.
+            if (run.status === 'running') await delay(1600);
+            break;
+          }
+          if (run.status !== 'running') break;
+        }
       }
       const cancelled = run.status === 'cancelling';
       run.status = cancelled ? 'cancelled' : 'complete';
