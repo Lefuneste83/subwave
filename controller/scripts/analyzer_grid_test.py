@@ -352,6 +352,26 @@ else:
           ans["downbeat_phase"] == "majority" and ans["downbeat_drop_db"] == round(f["downbeat_drop_db"], 1),
           (ans["downbeat_drop_db"], ans["downbeat_phase"]))
 
+    print("whole_grid_half_bar_drop (fork: the drop for #2496's whole-track grids)")
+    beats_ms = [round(t * 1000) for t in exact]
+    for k, want in ((128, 0), (129, 2), (130, 2), (127, 0)):
+        down_ms = [round(t * 1000) for t in bar_downbeats(exact, phases)]
+        got = aw.whole_grid_half_bar_drop(low_end(k), SR, beats_ms, down_ms)
+        check(f"drop at beat {k}: its time and the jump", got is not None and got["beatMs"] == round(exact[k] * 1000)
+              and abs(got["jumpDb"] - 20.0) < 1.5, got)
+        # The same placement place_half_bar makes on the same fit.
+        f = aw.fit_grid([ms / 1000 for ms in beats_ms], [ms / 1000 for ms in down_ms])
+        aw.place_half_bar(f, low_end(k), SR)
+        m = f["segments"][0]
+        maj = int(round((m["downbeat_s"] - m["anchor_s"]) / m["period_s"])) % 4
+        check(f"drop at beat {k}: place_half_bar agrees (phase {want})", maj == want, maj)
+    got = aw.whole_grid_half_bar_drop(low_end(None), SR, beats_ms, [round(t * 1000) for t in bar_downbeats(exact, phases)])
+    check("no clear drop: a weak jump, still reported", got is not None and got["jumpDb"] is not None
+          and got["jumpDb"] < aw.GRID_DROP_MIN_DB, got)
+    check("outside the case (agreement passes): None",
+          aw.whole_grid_half_bar_drop(low_end(128), SR, beats_ms, [round(t * 1000) for t in downbeats_of(exact, 4, 1)]) is None)
+    check("no pulse: None", aw.whole_grid_half_bar_drop(silent, SR, [0, 500], [0]) is None)
+
 print("resumed grids: each part keeps its own beat indices")
 # The beats Beat This! (final0) gave on a real 125 BPM club track, in its 50 fps
 # frames: [frames between beats, how many times], from frame 9. The tracker
