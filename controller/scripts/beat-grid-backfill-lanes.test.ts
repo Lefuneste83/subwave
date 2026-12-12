@@ -139,6 +139,46 @@ test('the backfill runs one lane per worker, leaves the on-air slot free and yie
   assert.equal(job.failed, 0);
   assert.equal(maxInFlight, POOL + 1, 'the lanes plus the one on-air preparation, never more');
   for (const id of ids) assert.equal(grids.savedWholeBeatGrid(id)?.status, 'ready', id);
+
+  // The run's live log: a start, one line per track, the wait for on-air work
+  // said once with its end, and the summary; closed when the run ends.
+  const page = backfill.beatGridLogSince(0, job.logId)!;
+  assert.ok(page, 'the run has a log');
+  assert.equal(page.runId, job.logId);
+  assert.equal(page.closed, true);
+  const lines = page.entries.map(e => (typeof e.line === 'string' ? e.line : e.line.text));
+  assert.match(lines[0], /finding eligible tracks/);
+  assert.ok(lines.some(l => /^9 tracks to measure, 3 at a time\.$/.test(l)), lines.join('\n'));
+  assert.equal(lines.filter(l => l.startsWith('Ready · Fixture – Fixture · ')).length, ids.length);
+  assert.equal(lines.filter(l => /busy with on-air work/.test(l)).length, 1, 'the wait is said once');
+  assert.ok(lines.includes('Resumed.'));
+  assert.equal(lines.at(-1), 'Done: 9 ready, 0 no usable grid, 0 skipped, 0 failed.');
+  // A reader that already has the lines gets nothing new; a stale run id reads from the start.
+  assert.equal(backfill.beatGridLogSince(page.nextSeq, job.logId)!.entries.length, 0);
+  assert.equal(backfill.beatGridLogSince(page.nextSeq, 'an-older-run')!.entries.length, page.entries.length);
+});
+
+test('the log says what happened to each track, and where a decode error was', async () => {
+  const { backfillLine, clock, waitLine } = await import('../src/music/beat-grid-backfill-log.js');
+  assert.equal(clock(65_400), '1:05');
+  assert.equal(clock(3_725_000), '1:02:05');
+  assert.equal(clock(null), '?');
+  assert.deepEqual(backfillLine('A – B', { outcome: 'measured', grid: { status: 'ready' }, device: 'gpu' }, 2140),
+    { kind: 'success', text: 'Ready · A – B · 2.1 s on CUDA' });
+  assert.deepEqual(backfillLine('A – B', { outcome: 'measured', grid: { status: 'ready' }, device: 'gpu',
+    decodeError: { kind: 'tail', atMs: 245_300, endMs: 245_310 } }, 2000),
+  { kind: 'warning', text: 'Ready · A – B · 2.0 s on CUDA · last-frame decode error at 4:05 kept' });
+  assert.deepEqual(backfillLine('A – B', { outcome: 'failed', reason: 'x', decodeError: { kind: 'mid', atMs: 49_660, endMs: 521_980 } }, 900),
+    { kind: 'error', text: 'Failed · A – B · mid-file decode error at 0:50 of 8:42: the file is damaged · 0.9 s' });
+  assert.deepEqual(backfillLine('A – B', { outcome: 'failed', reason: 'The analyzer could not measure a whole-track beat grid.' }, 1000),
+    { kind: 'error', text: 'Failed · A – B · The analyzer could not measure a whole-track beat grid. · 1.0 s' });
+  assert.equal(backfillLine('A – B', { outcome: 'measured', grid: { status: 'sparse' }, device: 'cpu' }, 3000).text,
+    'No usable grid · A – B · 3.0 s on CPU');
+  assert.equal(backfillLine('A – B', { outcome: 'measured', grid: { status: 'ready' }, device: 'cpu', fallbackReason: 'CUDA out of memory' }, 3000).fallback,
+    'CPU fallback for A – B: CUDA out of memory');
+  assert.equal(backfillLine('A – B', { outcome: 'reused' }, 10).text, 'Skipped · A – B · its grid is current');
+  assert.match(waitLine('quiet'), /quiet time/);
+  assert.equal(waitLine('other'), 'Waiting: other.');
 });
 
 test('a failing lane stops every lane and fails the run', async () => {

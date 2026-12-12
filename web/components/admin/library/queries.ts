@@ -36,6 +36,8 @@ export const libraryKeys = {
   // the `tagger` family so a snapshot refresh never refetches the log.
   taggerLog: () => ['library', 'tagger-log'] as const,
   taggerLogFiles: () => ['library', 'tagger-log-files'] as const,
+  // Fork: the beat-grid run's live log, read by sequence number like the tagger's.
+  beatGridLog: () => ['library', 'beat-grid-log'] as const,
   analysisFailures: () => ['library', 'analysis-failures'] as const,
   moodVocab: () => ['library', 'mood-vocab'] as const,
   genres: () => ['library', 'genres'] as const,
