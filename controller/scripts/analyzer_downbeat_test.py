@@ -547,11 +547,13 @@ class _Proc:
         self.stdout, self.returncode = stdout, code
 
 
-def _with_run(outcome):
+def _with_run(outcome, lenient_bytes=None):
     import subprocess
 
     def run(cmd, **kw):
-        assert "-xerror" in cmd, cmd
+        if "-xerror" not in cmd:
+            assert lenient_bytes is not None, "an unexpected lenient decode"
+            return _Proc(lenient_bytes, 0)
         out, code = outcome
         if code:
             raise subprocess.CalledProcessError(code, cmd, output=out)
@@ -570,14 +572,19 @@ def t_whole_grid_decode_keeps_a_last_frame_error():
         # Failed 0.5 s short of the header: what was decoded is kept.
         aw.subprocess.run = _with_run((b"\0" * 4 * int(sr * 9.5), 1))
         assert len(aw.whole_grid_pcm("x", 10_000)) == 4 * int(sr * 9.5)
-        # Failed mid-file, or with no header duration: still refused.
+        # Failed mid-file: still refused, with or without a header duration
+        # (without one, the lenient decode's 10 s is the end).
         for header in (10_000, None):
-            aw.subprocess.run = _with_run((b"\0" * 4 * sr * 4, 1))
+            aw.subprocess.run = _with_run((b"\0" * 4 * sr * 4, 1), b"\0" * 4 * sr * 10)
             try:
                 aw.whole_grid_pcm("x", header)
                 raise AssertionError("a mid-file decode error was kept")
             except subprocess.CalledProcessError:
                 pass
+        # No trusted header (an MP3 without a Xing header): the lenient
+        # decode's length is the end, and a last-frame error is kept.
+        aw.subprocess.run = _with_run((b"\0" * 4 * int(sr * 9.5), 1), b"\0" * 4 * int(sr * 9.6))
+        assert len(aw.whole_grid_pcm("x", None)) == 4 * int(sr * 9.5)
         # Nothing decoded at all: refused.
         aw.subprocess.run = _with_run((b"", 1))
         try:
