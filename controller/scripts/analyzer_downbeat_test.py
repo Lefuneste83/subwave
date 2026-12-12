@@ -581,6 +581,10 @@ def t_whole_grid_decode_keeps_a_last_frame_error():
                 raise AssertionError("a mid-file decode error was kept")
             except subprocess.CalledProcessError:
                 pass
+        # A header past where the audio ends (strict = lenient, header 1.2 s
+        # later): the lenient decode decides, and the error is the last frame.
+        aw.subprocess.run = _with_run((b"\0" * 4 * int(sr * 8.8), 1), b"\0" * 4 * int(sr * 8.8))
+        assert len(aw.whole_grid_pcm("x", 10_000)) == 4 * int(sr * 8.8)
         # No trusted header (an MP3 without a Xing header): the lenient
         # decode's length is the end, and a last-frame error is kept.
         aw.subprocess.run = _with_run((b"\0" * 4 * int(sr * 9.5), 1), b"\0" * 4 * int(sr * 9.6))
