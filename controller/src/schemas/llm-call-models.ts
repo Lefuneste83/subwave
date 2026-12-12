@@ -1,7 +1,8 @@
 // Fork: a per-call model on an LLM leg. Each kind of call the station makes
 // (the `kind` every djText / djObject / djAgent call carries, shown in the
 // telemetry as `[djAgentPick] provider:model`) can name its own model on the
-// primary and on the backup leg, served by that leg's provider: a tool-capable
+// primary and on the backup leg, served by that leg's provider, while that
+// leg's `callRouting` switch is on: a tool-capable
 // model for the picks, a stronger writer for the DJ's speech. A kind with no
 // entry, and any kind not in the catalogue, uses the leg's own model, so an
 // empty map is the station as before. Mirrored to the web by

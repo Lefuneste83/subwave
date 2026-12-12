@@ -316,8 +316,8 @@ Each kind of LLM call (the `kind` every `djText` / `djObject` / `djAgent` call c
 
 - `legs.ts` `primaryLeg(kind)` / `fallbackLeg(kind)` swap only the model; provider, keys and URLs stay the leg's. No map, or a kind with no row, is today's leg exactly.
 - Failover runs per call: a pick on its tools model fails over to the backup leg's row for the same kind, or the backup model. The sticky window is keyed by the leg that went down; a call on another model is neither held by it nor clears it (`isCurrentPrimaryKey`).
-- `llm.callModelsOff` ("Disable context routing") sends every call to its leg's own model and keeps both maps.
-- The maps are leg fields (`LLM_LEG_FIELDS`), so the swap button moves each with its provider. The flag is station-wide and stays.
+- Each leg's `callRouting` switch (off by default) gates its map: off, every call on that leg runs on the leg's own model and the map is kept. In Settings the switch opens the leg's table.
+- The maps and switches are leg fields (`LLM_LEG_FIELDS`), so the swap button moves each with its provider.
 
 ## Reasoning levels per leg
 

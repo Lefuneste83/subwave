@@ -105,8 +105,8 @@ test('every LLM call kind the code sends is in the catalogue', async () => {
 });
 
 test('the map survives a cold load on both legs, and update() refuses an unknown kind', async () => {
-  await configure({ ...base, callModels: { djAgentPick: 'tool-model', bogus: 'x' },
-    fallback: { ...fallback, callModels: { generateLink: 'writer-model' } } });
+  await configure({ ...base, callRouting: true, callModels: { djAgentPick: 'tool-model', bogus: 'x' },
+    fallback: { ...fallback, callRouting: true, callModels: { generateLink: 'writer-model' } } });
   const llm = settings.get().llm as any;
   assert.deepEqual(llm.callModels, { djAgentPick: 'tool-model' });
   assert.deepEqual(llm.fallback.callModels, { generateLink: 'writer-model' });
@@ -123,13 +123,15 @@ test('the map survives a cold load on both legs, and update() refuses an unknown
 });
 
 test('the swap button moves each leg\'s per-call models with its leg', async () => {
-  await configure({ ...base, callModels: { djAgentPick: 'tool-model' },
+  await configure({ ...base, callRouting: true, callModels: { djAgentPick: 'tool-model' },
     fallback: { ...fallback, callModels: { generateLink: 'writer-model' } } });
   await settings.update(buildLlmSwapPatch(settings.get(), resolveEmbeddingCfg()));
   let llm = settings.get().llm as any;
   assert.equal(llm.model, 'backup-model');
   assert.deepEqual(llm.callModels, { generateLink: 'writer-model' });
   assert.deepEqual(llm.fallback.callModels, { djAgentPick: 'tool-model' });
+  assert.equal(llm.callRouting, false, 'the switch moves with its leg');
+  assert.equal(llm.fallback.callRouting, true);
   await settings.update(buildLlmSwapPatch(settings.get(), resolveEmbeddingCfg()));
   llm = settings.get().llm as any;
   assert.deepEqual(llm.callModels, { djAgentPick: 'tool-model' });
@@ -138,8 +140,8 @@ test('the swap button moves each leg\'s per-call models with its leg', async () 
 
 test('a call runs on its kind\'s model, the rest on the leg\'s own', async () => {
   resetFailoverStickyForTest();
-  await configure({ ...base, callModels: { djAgentPick: 'tool-model' },
-    fallback: { ...fallback, callModels: { djAgentPick: 'backup-tools' } } });
+  await configure({ ...base, callRouting: true, callModels: { djAgentPick: 'tool-model' },
+    fallback: { ...fallback, callRouting: true, callModels: { djAgentPick: 'backup-tools' } } });
   assert.equal(primaryLeg('djAgentPick').label, 'locca:tool-model');
   assert.equal(primaryLeg('generateLink').label, 'locca:main-model');
   assert.equal(primaryLeg().label, 'locca:main-model');
@@ -160,25 +162,38 @@ test('a call runs on its kind\'s model, the rest on the leg\'s own', async () =>
   ]);
 });
 
-test('aliases ride their row, and "Disable context routing" sends every call to the leg\'s model', async () => {
+test('aliases ride their row, and each leg\'s switch gates its own table', async () => {
   assert.equal(callRouteOf('tag-library-batch'), 'tag-library');
   assert.equal(callRouteOf('somethingElse'), undefined);
-  await configure({ ...base, callModels: { 'tag-library': 'tagger-model', djAgentPick: 'tool-model' },
-    fallback: { ...fallback, callModels: { 'tag-library': 'backup-tagger' } } });
+  await configure({ ...base, callRouting: true, callModels: { 'tag-library': 'tagger-model', djAgentPick: 'tool-model' },
+    fallback: { ...fallback, callRouting: true, callModels: { 'tag-library': 'backup-tagger' } } });
   assert.equal(primaryLeg('tag-library-batch').label, 'locca:tagger-model');
   assert.equal(tagModelLabel(), 'locca:tagger-model', 'a Retag is stamped with the tagging model');
   assert.deepEqual(tagModelLabels(), ['locca:tagger-model', 'ollama:backup-tagger']);
-  await settings.update({ llm: { callModelsOff: true } });
+  // Main off: the main leg runs its own model, the backup keeps routing.
+  await settings.update({ llm: { callRouting: false } });
   assert.equal(primaryLeg('djAgentPick').label, 'locca:main-model');
-  assert.equal(fallbackLeg('tag-library')!.label, 'ollama:backup-model');
   assert.equal(tagModelLabel(), 'locca:main-model');
-  assert.deepEqual((settings.get().llm as any).callModels, { 'tag-library': 'tagger-model', djAgentPick: 'tool-model' }, 'the maps are kept');
+  assert.equal(fallbackLeg('tag-library')!.label, 'ollama:backup-tagger');
+  assert.deepEqual((settings.get().llm as any).callModels, { 'tag-library': 'tagger-model', djAgentPick: 'tool-model' }, 'the table is kept');
+  // Backup off too.
+  await settings.update({ llm: { fallback: { callRouting: false } } });
+  assert.equal(fallbackLeg('tag-library')!.label, 'ollama:backup-model');
   store.setCache(null);
   await settings.load();
-  assert.equal((settings.get().llm as any).callModelsOff, true, 'survives a cold load');
-  await assert.rejects(settings.update({ llm: { callModelsOff: 'yes' } }), /must be a boolean/);
-  await settings.update({ llm: { callModelsOff: false } });
+  assert.equal((settings.get().llm as any).callRouting, false, 'survives a cold load');
+  assert.equal((settings.get().llm as any).fallback.callRouting, false);
+  await assert.rejects(settings.update({ llm: { callRouting: 'yes' } }), /llm\.callRouting must be a boolean/);
+  await assert.rejects(settings.update({ llm: { fallback: { callRouting: 1 } } }), /callRouting must be a boolean/);
+  await settings.update({ llm: { callRouting: true } });
   assert.equal(primaryLeg('djAgentPick').label, 'locca:tool-model');
+});
+
+test('a table with its switch off, or absent, is today\'s leg', async () => {
+  await configure({ ...base, callModels: { djAgentPick: 'tool-model' }, fallback: { ...fallback, callModels: { djAgentPick: 'x' } } });
+  assert.equal((settings.get().llm as any).callRouting, false, 'off by default');
+  assert.equal(primaryLeg('djAgentPick').label, 'locca:main-model');
+  assert.equal(fallbackLeg('djAgentPick')!.label, 'ollama:backup-model');
 });
 
 test('with no maps a call\'s leg is exactly today\'s', async () => {
@@ -191,7 +206,7 @@ test('with no maps a call\'s leg is exactly today\'s', async () => {
 
 test('a sticky window on one kind\'s model neither holds nor is cleared by another kind\'s call', async () => {
   resetFailoverStickyForTest(60_000, 3_600_000);
-  await configure({ ...base, callModels: { djAgentPick: 'tool-model' }, fallback });
+  await configure({ ...base, callRouting: true, callModels: { djAgentPick: 'tool-model' }, fallback });
   const legs: string[] = [];
   const run = (kind: string, downModel: string | null) => quietly(() => withFailover(kind, () => ({}), async (leg: any) => {
     legs.push(leg.label);

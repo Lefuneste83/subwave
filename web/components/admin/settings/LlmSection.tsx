@@ -686,8 +686,8 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
         compatibleMode: form.llm.compatibleMode,
         reasoning: form.llm.reasoning,
         reasoningEffort: form.llm.reasoningEffort,
+        callRouting: form.llm.callRouting,
         callModels: form.llm.callModels,
-        callModelsOff: form.llm.callModelsOff,
         toolChoice: form.llm.toolChoice,
         pauseWhenEmpty: form.llm.pauseWhenEmpty,
         dailyTokenCap: form.llm.dailyTokenCap,
@@ -714,6 +714,7 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
           compatibleMode: form.llm.fallback.compatibleMode,
           reasoning: form.llm.fallback.reasoning,
           reasoningEffort: form.llm.fallback.reasoningEffort,
+          callRouting: form.llm.fallback.callRouting,
           callModels: form.llm.fallback.callModels,
           toolChoice: form.llm.fallback.toolChoice,
           ...(INLINE_KEY_PROVIDERS.includes(activeFallbackProvider) && compatFallbackKeyInput.trim()
@@ -1147,8 +1148,8 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
               models={primaryDiscovery.models}
               value={form.llm.callModels}
               onChange={callModels => setForm(f => ({ ...f, llm: { ...f.llm, callModels } }))}
-              off={form.llm.callModelsOff}
-              onOffChange={callModelsOff => setForm(f => ({ ...f, llm: { ...f.llm, callModelsOff } }))}
+              on={form.llm.callRouting}
+              onToggle={callRouting => setForm(f => ({ ...f, llm: { ...f.llm, callRouting } }))}
             />
           </div>
 
@@ -1533,7 +1534,8 @@ export function LlmSection({ data, form, setForm, busy, saveSettings, adminFetch
                   models={fallbackDiscovery.models}
                   value={form.llm.fallback.callModels}
                   onChange={callModels => setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, callModels } } }))}
-                  off={form.llm.callModelsOff}
+                  on={form.llm.fallback.callRouting}
+                  onToggle={callRouting => setForm(f => ({ ...f, llm: { ...f.llm, fallback: { ...f.llm.fallback, callRouting } } }))}
                 />
               </div>
 
