@@ -24,7 +24,7 @@ export function vocalBadge(instrumental: VocalVerdict, opts: { unknown?: 'badge'
   if (instrumental === true) return { label: 'instrumental', title: 'no singing detected in the analysed windows' };
   if (instrumental === false) return { label: 'vocal', title: 'singing detected in the analysed windows' };
   if (instrumental === null && opts.unknown === 'badge') {
-    return { label: 'vocals ?', title: 'vocals not analysed yet' };
+    return { label: 'not analysed', title: 'vocals not analysed yet' };
   }
   return null;
 }

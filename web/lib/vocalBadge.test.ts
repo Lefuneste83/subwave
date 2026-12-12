@@ -13,7 +13,7 @@ test('an instrumental verdict and a vocal one each get their own badge', () => {
 });
 
 test('an unmeasured track is badged only where null means not measured', () => {
-  assert.equal(vocalBadge(null, { unknown: 'badge' })?.label, 'vocals ?');
+  assert.equal(vocalBadge(null, { unknown: 'badge' })?.label, 'not analysed');
   assert.equal(vocalBadge(null, { unknown: 'hide' }), null);
   assert.equal(vocalBadge(null), null);
 });
