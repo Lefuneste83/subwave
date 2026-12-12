@@ -1971,9 +1971,13 @@ GRID_BREAK_AFTER = 4
 GRID_MIN_SEGMENT_BEATS = 8
 GRID_MIN_BEATS = 16
 # Share of the detected beats the segments must hold for the track to have a
-# grid at all. Below it the detections are no pulse (ambient, a field
-# recording) and a short run of them landing on a line is chance: no grid, and
-# no tempo, rather than a made-up one.
+# grid at all. Below it a short run of detections landing on a line may be
+# chance: no grid, and no tempo, rather than a made-up one. Two kinds of track
+# land here, and facet_grid names them apart: too few detections to fit at
+# all (`no-beat`: ambient, a field recording, speech), and plenty of beats
+# that no run of constant tempo holds (`no-steady-grid`). The second is mostly
+# played music whose tempo drifts (live drums wander a few BPM, and beats keep
+# leaving a line held to GRID_TOLERANCE_S), rarely music with no pulse.
 GRID_MIN_COVERAGE = 0.5
 GRID_MIN_SECONDS = 10.0
 # The half-bar rescue (controller/src/music/grid-policy.ts decides whether to
@@ -2599,9 +2603,18 @@ def decode_mono(src, sr=22050, max_s=GRID_MAX_SECONDS, timeout_s=None):
     return np.frombuffer(proc.stdout, dtype=np.float32), sr
 
 
+def grid_miss_reason(beats):
+    """Why fit_grid found no grid for these detections: too few to fit
+    (`no-beat`, fit_grid's own GRID_MIN_BEATS test), else no constant tempo
+    held enough of them (`no-steady-grid`, under GRID_MIN_COVERAGE)."""
+    return "no-beat" if len(beats) < GRID_MIN_BEATS else "no-steady-grid"
+
+
 def facet_grid(src, raw_beats=False):
     """The `grid` facet over the whole track: ok + fitted grid, unmeasurable
-    (too short, no beat), or unavailable (no Beat This! in this image). With
+    (`too-short`; `no-beat`, too few beats detected to fit; `no-steady-grid`,
+    beats detected but no constant tempo holds enough of them, see
+    GRID_MIN_COVERAGE), or unavailable (no Beat This! in this image). With
     `raw_beats` the answer also carries the beat and downbeat times the fit
     read (`raw_beats_s`, `raw_downbeats_s`, 4 decimals): the controller fit's
     parity check against real tracks (src/music/grid-fit.ts, fork plan I45)."""
@@ -2618,7 +2631,7 @@ def facet_grid(src, raw_beats=False):
         beats, downbeats = gridder(y, sr)
         fit = fit_grid(beats, downbeats)
         if fit is None:
-            return _unmeasurable("no-beat")
+            return _unmeasurable(grid_miss_reason(beats))
         if raw_beats:
             # The fit before the audio-only half-bar step, as the port has it.
             plain = grid_answer(fit, len(beats), decoded_s, gridder.model)
