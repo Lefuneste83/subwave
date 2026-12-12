@@ -148,6 +148,14 @@ export function cachedWholeBeatGrid(trackId: string | null | undefined): WholeTr
 const sameSource = (a: BeatGridSource, b?: BeatGridSource) => !!b && a.sha256 === b.sha256 && a.bytes === b.bytes;
 const sourceChanged: Preparation = { outcome: 'conflict', code: 'changed', reason: 'The recording or its library entry changed during preparation. Try again.' };
 let preparing = false;
+// Fork: tracks being measured right now, by any path, so two preparations
+// never measure the same track; and how many bulk (library backfill) lanes
+// are in flight. A bulk preparation takes neither `preparing` nor the
+// analyzer job slot: those stay the on-air paths' (beat-grid-backfill-policy.ts).
+const inFlightTracks = new Set<string>();
+let bulkInFlight = 0;
+export function bulkBeatGridsInFlight(): number { return bulkInFlight; }
+export function onAirBeatGridPreparing(): boolean { return preparing; }
 const backgroundRetries = new Map<string, { row: TrackSnapshot; dbNonce: string; after: number }>();
 
 // Limit speculative work to ordinary recordings. Explicit preparation still
@@ -200,9 +208,16 @@ export async function prepareQueuedWholeBeatGrid(
   }
 }
 
-export async function prepareWholeBeatGrid(trackId: string, device: BeatGridDevice = 'auto', refresh = false): Promise<Preparation> {
+export async function prepareWholeBeatGrid(
+  trackId: string, device: BeatGridDevice = 'auto', refresh = false, opts: { bulk?: boolean } = {},
+): Promise<Preparation> {
   if (!wholeBeatGridPrepareEnabled()) {
     return { outcome: 'unavailable', reason: 'Beat This is off.' };
+  }
+  const bulk = opts.bulk === true;
+  if (inFlightTracks.has(trackId)) return { outcome: 'conflict', code: 'grid-busy', reason: 'This track\'s beat grid is already being prepared.' };
+  if (bulk && analyzerJobActive('pick-time-stems')) {
+    return { outcome: 'conflict', code: 'stems-busy', reason: 'The analyzer is busy with pick-time stem separation.' };
   }
   if (preparing) return { outcome: 'conflict', code: 'grid-busy', reason: 'A beat grid is already being prepared.' };
   const before = snapshot(trackId);
@@ -212,16 +227,18 @@ export async function prepareWholeBeatGrid(trackId: string, device: BeatGridDevi
   const cached = refresh ? null : savedGridFor(before);
   const path = localAudioPath(before, trackId);
 
-  preparing = true;
+  if (bulk) bulkInFlight++;
+  else preparing = true;
+  inFlightTracks.add(trackId);
   try {
-    if (!claimAnalyzerJob('beat-grid')) {
+    if (!bulk && !claimAnalyzerJob('beat-grid')) {
       return { outcome: 'conflict', code: 'stems-busy', reason: 'The analyzer is busy with pick-time stem separation.' };
     }
     let answer;
     try {
       answer = await requestWholeBeatGrid(trackId, 'beat_grid', cached?.source, device, path ?? undefined);
     } finally {
-      releaseAnalyzerJob('beat-grid');
+      if (!bulk) releaseAnalyzerJob('beat-grid');
     }
     if (answer?.status === 'unavailable') {
       return { outcome: 'unavailable', reason: answer.reason ?? 'Beat This is unavailable on the analyzer.' };
@@ -269,6 +286,8 @@ export async function prepareWholeBeatGrid(trackId: string, device: BeatGridDevi
       ...(decodeError ? { decodeError } : {}),
     } : sourceChanged;
   } finally {
-    preparing = false;
+    inFlightTracks.delete(trackId);
+    if (bulk) bulkInFlight--;
+    else preparing = false;
   }
 }
