@@ -34,7 +34,7 @@ import { manualTagSchema, originalYearSchema } from '../../schemas/library.js';
 import type { z } from 'zod';
 import { parseIntSafe, encodeCursor, decodeCursor } from './params.js';
 import { prepareWholeBeatGrid, wholeBeatGridPrepareEnabled } from '../../music/whole-beat-grid.js';
-import { beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatGridBackfill } from '../../music/beat-grid-backfill.js';
+import { beatGridLogSince, beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatGridBackfill } from '../../music/beat-grid-backfill.js';
 
 type ManualTagBody = z.output<ReturnType<typeof manualTagSchema>>;
 type OriginalYearBody = z.output<ReturnType<typeof originalYearSchema>>;
@@ -80,6 +80,14 @@ router.patch('/library/beat-grids/backfill', requireAdmin, validateBody(beatGrid
   const { paused } = req.body as { paused: boolean };
   if (!pauseBeatGridBackfill(paused)) return res.status(409).json({ error: 'No beat grid backfill is running.' });
   return res.json(beatGridStatus());
+});
+
+// Fork: the beat-grid run's live log after sequence number `after`, read like
+// the tagger's (/library/tagger/log). `log: null` = no run since the
+// controller started.
+router.get('/library/beat-grids/log', requireAdmin, (req, res) => {
+  const run = typeof req.query.run === 'string' ? req.query.run : null;
+  res.json({ log: beatGridLogSince(Number(req.query.after), run) });
 });
 
 router.post('/library/beat-grids/cancel', requireAdmin, (_req, res) => {

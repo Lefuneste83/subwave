@@ -1,14 +1,17 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, Play } from 'lucide-react';
+import { Activity, Maximize2, Minimize2, Play, Terminal } from 'lucide-react';
 import { useDynamicStyle } from '../../../hooks/useDynamicStyle';
 import { adminJson, type AdminFetch } from '../../../lib/admin-query';
 import { errorMessage } from '../../../lib/notify';
 import { Btn } from '../ui';
 import { settingsHref } from '../settings/settings-link';
 import { useLibrary } from './LibraryContext';
+import { useBeatGridRunLog } from './useBeatGridRunLog';
+import type { RunLogView } from './run-log';
+import { cn } from '../../../lib/cn';
 
 const endpoint = '/library/beat-grids';
 const queryKey = ['library', 'beat-grids'] as const;
@@ -30,6 +33,7 @@ type Status = {
     device: 'cpu' | 'gpu' | null;
     fallbackReason: string | null;
     error: string | null;
+    logId?: string | null;
   } | null;
 };
 
@@ -107,12 +111,74 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
 
 export function BeatGridLibraryJob() {
   const { adminFetch, ready } = useLibrary();
-  const { data, action } = useBeatGrids(adminFetch, ready);
+  const { data, action, running } = useBeatGrids(adminFetch, ready);
   return <>
     <BeatGridProgress job={data?.job} onPause={paused => action.mutate({ suffix: '/backfill', method: 'PATCH', body: { paused } })}
       onCancel={() => action.mutate({ suffix: '/cancel' })} pending={action.isPending} />
+    {data?.job?.logId && <BeatGridLog running={running} />}
     {action.error && <p role="alert" className="text-[11px] text-vermilion">{errorMessage(action.error)}</p>}
   </>;
+}
+
+// Fork: the run's live log, one line per track as the scan goes, in the same
+// box as the tagger's run log. It follows the newest line unless the operator
+// has scrolled up to read.
+const LOG_STYLE = {
+  error: 'text-vermilion font-semibold',
+  warning: 'text-vermilion',
+  success: 'text-emerald-500',
+  info: 'text-muted',
+} as const;
+
+export function BeatGridLogLines({ log }: { log: RunLogView | null }) {
+  return <>
+    {log?.gap && <div className="text-muted">… earlier lines are no longer held here (the newest 5,000 are kept).</div>}
+    {log?.entries.length
+      ? log.entries.map(({ seq, line }) => typeof line === 'string'
+        ? <div key={seq} className="whitespace-pre-wrap">{line}</div>
+        : <div key={seq} className={cn('whitespace-pre-wrap', LOG_STYLE[line.kind] ?? LOG_STYLE.info)}>
+          <span className="text-muted">{new Date(line.at).toLocaleTimeString()}</span>  {line.text}
+        </div>)
+      : 'No lines yet.'}
+  </>;
+}
+
+function BeatGridLog({ running }: { running: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [tall, setTall] = useState(false);
+  const log = useBeatGridRunLog(open, running);
+  const box = useRef<HTMLPreElement>(null);
+  const stick = useRef(true);
+  const count = log?.entries.length ?? 0;
+  useEffect(() => {
+    if (open && box.current && stick.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [open, count]);
+  return (
+    <div className="flex basis-full flex-col gap-1">
+      <div className="flex items-center gap-3">
+        <button type="button" className="inline-flex items-center gap-1.5 text-[11px] font-bold text-muted hover:text-ink"
+          aria-expanded={open} onClick={() => setOpen(o => !o)}>
+          <Terminal size={13} /> {open ? 'Hide beat grid log' : 'View beat grid log'}
+        </button>
+        {open && (
+          <button type="button" className="inline-flex items-center gap-1.5 text-[11px] font-bold text-muted hover:text-ink"
+            onClick={() => setTall(t => !t)}>
+            {tall ? <Minimize2 size={13} /> : <Maximize2 size={13} />} {tall ? 'Shrink log' : 'Expand log'}
+          </button>
+        )}
+      </div>
+      {open && (
+        <pre ref={box} aria-live="polite"
+          className={cn('term term-crt m-0 overflow-y-auto !border-t !border-l-0 border-separator-strong', tall ? 'max-h-[80vh]' : 'max-h-96')}
+          onScroll={e => {
+            const el = e.currentTarget;
+            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+          }}>
+          <BeatGridLogLines log={log} />
+        </pre>
+      )}
+    </div>
+  );
 }
 
 function BeatGridProgress({ job, onPause, onCancel, pending }: {

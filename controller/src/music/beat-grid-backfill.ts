@@ -11,6 +11,9 @@ import { config } from '../config.js';
 import { refreshCapabilities, sidecarConcurrency } from './analyzer.js';
 import { analyzerJobActive } from './analyzer-job-slot.js';
 import { backfillLanes, bulkLaneMayStart } from './beat-grid-backfill-policy.js';
+import { RunLog, type RunLogPage } from '../broadcast/tagger-run-log.js';
+import type { TaggerEventKind } from './tagger-progress.js';
+import { backfillLine, waitLine, type BackfillLineResult } from './beat-grid-backfill-log.js';
 
 const currentGrid = CURRENT_GRID_SQL;
 const libraryRows = GRID_LIBRARY_ROWS_SQL;
@@ -27,8 +30,21 @@ type Backfill = {
   device: 'cpu' | 'gpu' | null;
   fallbackReason: string | null;
   error: string | null;
+  // Fork: the run's live log (GET /library/beat-grids/log), shown on the
+  // Library page as the scan goes. In memory only, the newest 5000 lines.
+  logId: string | null;
 };
 let job: Backfill | null = null;
+let log: RunLog | null = null;
+
+export function beatGridLogSince(after: number, runId?: string | null): RunLogPage | null {
+  if (!log) return null;
+  return log.since(runId && runId !== log.runId ? 0 : after);
+}
+
+function say(kind: TaggerEventKind, text: string): void {
+  log?.event({ kind, text, at: new Date().toISOString() }, () => false);
+}
 
 // A pure read: the counts are the stored figure (beat-grid-coverage.ts),
 // never counted here.
@@ -59,11 +75,36 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
   const nonce = getDbNonce();
   const eligible = refresh ? 'g.track_id IS NOT NULL' :
     `NOT coalesce((${currentGrid}) AND g.status IN ('ready', 'sparse'), 0)`;
+  const logId = `beat-grids-${Date.now().toString(36)}`;
   const run: Backfill = {
     status: 'running', total: 0, ready: 0, sparse: 0, skipped: 0, failed: 0,
-    waiting: false, paused: false, device: null, fallbackReason: null, error: null,
+    waiting: false, paused: false, device: null, fallbackReason: null, error: null, logId,
   };
   job = run;
+  log?.close();
+  log = new RunLog({ runId: logId, holdMs: 0 });
+  say('info', refresh ? 'Re-measuring beat grids: finding tracks…' : 'Preparing beat grids: finding eligible tracks…');
+  const label = (id: string) => {
+    try {
+      const row = db.prepare('SELECT artist, title FROM tracks WHERE id = ?').get(id) as { artist: string | null; title: string | null } | undefined;
+      return row ? `${row.artist || 'Unknown artist'} – ${row.title || id}` : id;
+    } catch {
+      return id;
+    }
+  };
+  // Say a wait once when it starts and once when it ends, never per poll.
+  let waitSaid: string | null = null;
+  const sayWait = (reason: string | null) => {
+    if (reason === waitSaid) return;
+    if (reason) say('info', waitLine(reason));
+    else if (waitSaid) say('info', 'Resumed.');
+    waitSaid = reason;
+  };
+  const report = (id: string, result: BackfillLineResult, elapsedMs: number) => {
+    const line = backfillLine(label(id), result, elapsedMs);
+    say(line.kind, line.text);
+    if (line.fallback) say('warning', line.fallback);
+  };
   void (async () => {
     let quiet: QuietState = { quietSince: null };
     try {
@@ -88,6 +129,7 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
       await refreshCapabilities().catch(() => {});
       const lanes = backfillLanes(config.analyzer.concurrency, sidecarConcurrency());
       logEvent('beatGrid.backfillStarted', { total: ids.length, lanes, refresh });
+      say('info', `${ids.length.toLocaleString('en')} track${ids.length === 1 ? '' : 's'} to ${refresh ? 're-measure' : 'measure'}, ${lanes} at a time.`);
       // Gates every lane reads before it starts a track: pause, quiet times,
       // a running maintenance job, and (bulk lanes) on-air analyzer work.
       const gate = async (bulk: boolean): Promise<boolean> => {
@@ -102,12 +144,14 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
         const onAir = bulk && !bulkLaneMayStart({
           onAirGridPreparing: onAirBeatGridPreparing(), pickTimeStemsRunning: analyzerJobActive('pick-time-stems'),
         });
-        run.waiting = run.paused || !decision.proceed || maintenanceRunning() || onAir;
+        const busy = maintenanceRunning();
+        run.waiting = run.paused || !decision.proceed || busy || onAir;
+        sayWait(run.paused ? 'paused' : !decision.proceed ? 'quiet' : busy ? 'maintenance' : onAir ? 'on-air' : null);
         return !run.waiting;
       };
       // One track: 'again' when it has to wait and retry, 'done' otherwise.
       const measure = async (id: string, bulk: boolean): Promise<'again' | 'done'> => {
-        if (isHeld(id)) { run.skipped++; return 'done'; }
+        if (isHeld(id)) { run.skipped++; say('info', `Skipped · ${label(id)} · held back by a library walk`); return 'done'; }
         const started = performance.now();
         const result = await prepareWholeBeatGrid(id, 'gpu', refresh, { bulk })
           .catch(() => ({ outcome: 'failed' as const, reason: 'Analysis request failed.' }));
@@ -132,6 +176,7 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
           decodeError: 'decodeError' in result ? result.decodeError ?? null : null,
           ...(lanes > 1 ? { lanes } : {}),
         });
+        report(id, result, performance.now() - started);
         return 'done';
       };
       if (lanes > 1) {
@@ -166,10 +211,12 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
             const count = enabled ? await probeListenerCount() : null;
             const decision = quietGateDecision(quiet, { enabled, count, now: Date.now(), quietAfterMs: quietAfterMinutes(audio) * 60_000 });
             quiet = decision.state;
-            run.waiting = run.paused || !decision.proceed || maintenanceRunning();
+            const busy = maintenanceRunning();
+            run.waiting = run.paused || !decision.proceed || busy;
+            sayWait(run.paused ? 'paused' : !decision.proceed ? 'quiet' : busy ? 'maintenance' : null);
             if (run.waiting) { await delay(1500); continue; }
             if (run.status !== 'running') break;
-            if (isHeld(id)) { run.skipped++; break; }
+            if (isHeld(id)) { run.skipped++; say('info', `Skipped · ${label(id)} · held back by a library walk`); break; }
             const started = performance.now();
             const result = await prepareWholeBeatGrid(id, 'gpu', refresh).catch(() => ({ outcome: 'failed' as const, reason: 'Analysis request failed.' }));
             if (result.outcome === 'conflict' && result.code === 'grid-busy') {
@@ -196,6 +243,7 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
               reason: 'reason' in result ? result.reason : null,
               decodeError: 'decodeError' in result ? result.decodeError ?? null : null,
             });
+            report(id, result, performance.now() - started);
             // Give the now-playing watcher a chance to claim the slot.
             if (run.status === 'running') await delay(1600);
             break;
@@ -205,10 +253,13 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
       }
       const cancelled = run.status === 'cancelling';
       run.status = cancelled ? 'cancelled' : 'complete';
+      say(cancelled ? 'warning' : 'success', `${cancelled ? 'Cancelled' : 'Done'}: ${run.ready} ready, ${run.sparse} no usable grid, ${run.skipped} skipped, ${run.failed} failed.`);
     } catch (error) {
       run.status = 'failed';
       run.error = error instanceof Error ? error.message : 'Beat grid backfill failed.';
+      say('error', `Stopped: ${run.error}`);
     } finally {
+      log?.close();
       run.waiting = false;
       requestBeatGridCoverageRefresh({ now: true });
     }
