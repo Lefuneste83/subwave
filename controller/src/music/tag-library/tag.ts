@@ -2,6 +2,7 @@
 
 import * as db from '../library-db.js';
 import { primaryLeg, fallbackLeg, probeLegReachable } from '../../llm/provider.js';
+import { TAG_CALL_KIND } from '../../schemas/llm-call-models.js';
 import { isUnreachable, isQuotaOrAuthError, errReason } from '../../llm/sdk.js';
 import { tagBatch, tagOne, type TagResult } from '../tagger-core.js';
 import { reportProgress } from '../tagger-progress.js';
@@ -261,8 +262,9 @@ function logUntaggable(untaggable: TagState['untaggable']): void {
 // `machines` names the LLMs the run uses, for its banner; `notice` says why a
 // configured fallback sits this run out, for the mood-tagging step.
 export async function resolveTagConsumers(): Promise<{ consumers: TagConsumer[]; machines: string[]; notice: string | null }> {
-  const primary = primaryLeg();
-  const fb = fallbackLeg();
+  // Fork: the tagging row's per-call model, when it names one.
+  const primary = primaryLeg(TAG_CALL_KIND);
+  const fb = fallbackLeg(TAG_CALL_KIND);
   const single = (notice: string | null) => ({ consumers: [{ label: primary.label }], machines: [llmWhere(primary)], notice });
   if (!fb) return single(null);
 
