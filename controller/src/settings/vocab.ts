@@ -428,6 +428,10 @@ export function applyLlmLegPatch(target: Record<string, unknown>, patch: unknown
     target.reasoningEffort = l.reasoningEffort;
   }
   // Fork: per-call models. Whole-map REPLACE: the editor sends the full set.
+  if (l.callRouting !== undefined) {
+    if (typeof l.callRouting !== 'boolean') throw new Error(`${label}.callRouting must be a boolean`);
+    target.callRouting = l.callRouting;
+  }
   if (l.callModels !== undefined) {
     target.callModels = validateCallModels(l.callModels, `${label}.callModels`);
   }

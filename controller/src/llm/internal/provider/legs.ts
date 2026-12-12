@@ -38,10 +38,10 @@ export function legLabel(cfg: any): string {
 // Fork: `kind` (the call's telemetry kind) picks the leg's per-call model when
 // its `callModels` names one (schemas/llm-call-models.ts); everything else
 // about the leg, provider and credentials included, stays the leg's.
-// `llm.callModelsOff` ("Disable context routing") sends every call to the
-// leg's own model while keeping both maps for later.
+// Each leg's `callRouting` switch: off, every call runs on the leg's own
+// model and its map is kept for later.
 function withCallModel(cfg: any, kind?: string): any {
-  if (!kind || !cfg?.callModels || settings.get().llm?.callModelsOff === true) return cfg;
+  if (!kind || cfg?.callRouting !== true || !cfg?.callModels) return cfg;
   const model = callModelFor('', cfg.callModels, kind);
   return model ? { ...cfg, model } : cfg;
 }
@@ -53,7 +53,7 @@ export function currentPrimaryLegs(): Leg[] {
   const legs: Leg[] = [];
   try { legs.push(primaryLeg()); } catch { /* misconfigured: none */ }
   const llm = settings.get().llm;
-  const callModels = llm?.callModelsOff === true ? undefined : llm?.callModels as Record<string, string> | undefined;
+  const callModels = llm?.callRouting === true ? llm?.callModels as Record<string, string> | undefined : undefined;
   for (const kind of Object.keys(callModels ?? {})) {
     try { legs.push(primaryLeg(kind)); } catch { /* skip */ }
   }
