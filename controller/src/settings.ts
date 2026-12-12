@@ -98,6 +98,7 @@ import {
 } from './settings/defaults.js';
 import { validateCompatParams, normalizeLlmBodyParams } from './settings/compat-params.js';
 import { normalizeReasoningEffort } from './schemas/reasoning.js';
+import { normalizeCallModels } from './schemas/llm-call-models.js';
 import { effectiveAlexaStreamMount, isAlexaStreamMountEnabled } from './alexa/stream.js';
 import { normalizeAlexaIntentPolicy } from './alexa/intent-policy.js';
 // A bound on the engine's composed prompt, not a validated vocabulary — it lives
@@ -1089,6 +1090,8 @@ export async function load() {
         typeof stored.llm?.reasoning === 'boolean' ? stored.llm.reasoning : DEFAULTS.llm.reasoning,
       // Absent or unknown → 'default', today's "On" (#2296).
       reasoningEffort: normalizeReasoningEffort(stored.llm?.reasoningEffort),
+      // Fork: per-call models; malformed reads as none.
+      callModels: normalizeCallModels(stored.llm?.callModels),
       // Only 'auto' downgrades the forced tool_choice; anything else (incl. a
       // pre-field settings.json) lands on the 'required' default. See issue #570.
       toolChoice: stored.llm?.toolChoice === 'auto' ? 'auto' : DEFAULTS.llm.toolChoice,
@@ -1120,6 +1123,7 @@ export async function load() {
           ?? (stored.llm?.pickerAgent === false ? 'shortlist' : DEFAULTS.llm.trackSelection),
       shortlistPasses: clampShortlistPasses(stored.llm?.shortlistPasses, DEFAULTS.llm.shortlistPasses),
       shortlistSearchPreparation: stored.llm?.shortlistSearchPreparation === true,
+      callModelsOff: stored.llm?.callModelsOff === true,
       // A new explicit opt-in. Older settings files and malformed values remain
       // off, so guests never become an invisible source of editorial influence.
       guestMusicalLeanings:
@@ -1201,6 +1205,7 @@ export async function load() {
           reasoning:
             typeof fb.reasoning === 'boolean' ? fb.reasoning : DEFAULTS.llm.fallback.reasoning,
           reasoningEffort: normalizeReasoningEffort(fb.reasoningEffort),
+          callModels: normalizeCallModels(fb.callModels),
           toolChoice: fb.toolChoice === 'auto' ? 'auto' : DEFAULTS.llm.fallback.toolChoice,
           numCtx: clampNumCtx(fb.numCtx, DEFAULTS.llm.fallback.numCtx),
           repeatPenalty: clampRepeatPenalty(fb.repeatPenalty, DEFAULTS.llm.fallback.repeatPenalty),
@@ -2314,6 +2319,10 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     if (l.trackSelection !== undefined) {
       next.llm.trackSelection = l.trackSelection === 'shortlist' ? 'shortlist' : 'agentic';
       next.llm.pickerAgent = next.llm.trackSelection === 'agentic';
+    }
+    if (l.callModelsOff !== undefined) {
+      if (typeof l.callModelsOff !== 'boolean') throw new Error('llm.callModelsOff must be a boolean');
+      next.llm.callModelsOff = l.callModelsOff;
     }
     if (typeof l.shortlistSearchPreparation === 'boolean') {
       next.llm.shortlistSearchPreparation = l.shortlistSearchPreparation;

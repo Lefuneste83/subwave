@@ -149,6 +149,8 @@ export interface LlmFallbackForm {
   reasoning: boolean;
   // The level On asks for, per leg (#2296); read only where the leg can express one.
   reasoningEffort: 'default' | 'low' | 'medium' | 'high';
+  // Fork: per-call models (CallModelsTable); a swap moves it between the legs.
+  callModels: Record<string, string>;
   // Per-leg, like the primary's: a swap moves it between the legs.
   toolChoice: string;
   discoverySteps: number;
@@ -175,6 +177,9 @@ export interface LlmForm {
   reasoning: boolean;
   // The level On asks for, per leg (#2296); read only where the leg can express one.
   reasoningEffort: 'default' | 'low' | 'medium' | 'high';
+  // Fork: per-call models, and "Disable context routing" (station-wide).
+  callModels: Record<string, string>;
+  callModelsOff: boolean;
   toolChoice: string;
   pickerAgent: boolean;
   trackSelection: 'agentic' | 'shortlist';
