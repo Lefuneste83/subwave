@@ -145,10 +145,6 @@ export const REASONING_RULES: Record<GatewayReasoningRule, ProviderCapabilities[
   // OpenAI's 'minimal', whatever the model.
   noneWhenOff: ({ reasoning, forceNoThink, effort }) =>
     (reasoning && !forceNoThink ? onLevel(effort, undefined) : 'none'),
-  // A gateway that serializes the level to whatever vendor the `provider/model`
-  // id resolves to. Gemma downstreams are the exception, same 400 as the google
-  // entry (#1044), so omit the param for them. A thinking-mandatory Claude
-  // downstream gets 'minimal' instead of 'none'. Vercel AI Gateway's.
   // A gateway serving many vendors' bare ids (Cheaper Inference's). OpenAI
   // ids keep OpenAI's rule exactly. Every other id is sent 'none' when
   // reasoning is off or a tool is forced, because a model that thinks by
@@ -164,6 +160,10 @@ export const REASONING_RULES: Record<GatewayReasoningRule, ProviderCapabilities[
     if (reasoning && !forceNoThink) return onLevel(effort, undefined);
     return geminiAlwaysThinksModelId(modelId) ? undefined : 'none';
   },
+  // A gateway that serializes the level to whatever vendor the `provider/model`
+  // id resolves to. Gemma downstreams are the exception, same 400 as the google
+  // entry (#1044), so omit the param for them. A thinking-mandatory Claude
+  // downstream gets 'minimal' instead of 'none'. Vercel AI Gateway's.
   vendorRouted: ({ modelId, reasoning, forceNoThink, effort }) => {
     if (gemmaModelId(modelId)) return undefined;
     if (reasoning && !forceNoThink) return onLevel(effort, undefined);
