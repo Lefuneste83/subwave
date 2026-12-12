@@ -2553,6 +2553,36 @@ def place_half_bar(fit, y, sr):
     return fit
 
 
+def whole_grid_half_bar_drop(audio, sr, beats_ms, downbeats_ms):
+    """Fork: the half-bar case's drop for a whole-track grid (#2496's
+    timestamps), which the controller's fit (src/music/grid-fit.ts) cannot
+    measure without the audio. Fits the stored timestamps exactly as the
+    controller does (ms / 1000), and only in place_half_bar's case (4/4,
+    agreement under GRID_MIN_DOWNBEAT_AGREEMENT, half-bar at or over
+    GRID_MIN_HALFBAR, on the 3-place values) runs drop_beat over the main
+    segment's grid beats. Returns {"beatMs": the drop beat's time or None,
+    "jumpDb": the jump or None}, or None outside the case, so the controller
+    places the bar line with the same choose_phase rule."""
+    import numpy as np
+
+    fit = fit_grid([ms / 1000 for ms in beats_ms], [ms / 1000 for ms in downbeats_ms])
+    if fit is None:
+        return None
+    agreement, halfbar = fit.get("downbeat_agreement"), fit.get("downbeat_halfbar")
+    if (fit.get("beats_per_bar") != 4 or agreement is None or halfbar is None
+            or round(agreement, 3) >= GRID_MIN_DOWNBEAT_AGREEMENT or round(halfbar, 3) < GRID_MIN_HALFBAR):
+        return None
+    m = fit["segments"][fit["main_segment"]]
+    if m.get("downbeat_s") is None:
+        return None
+    beats = m["anchor_s"] + m["period_s"] * np.arange(int(m["last_k"]) + 1)
+    drop_k, jump = drop_beat(audio, sr, beats)
+    return {
+        "beatMs": None if drop_k is None else round(float(beats[drop_k]) * 1000),
+        "jumpDb": None if jump is None else round(float(jump), 2),
+    }
+
+
 def decode_mono(src, sr=22050, max_s=GRID_MAX_SECONDS, timeout_s=None):
     """The whole of `src` (URL or complete local path) as mono float32 at `sr`,
     capped at `max_s` seconds. Raises on an ffmpeg failure."""
@@ -6574,6 +6604,12 @@ def whole_beat_grid_facet(librosa, req, name):
         downbeats_ms = [round(float(t) * 1000) for t in downbeats if t <= duration_s]
         if not owned and source != source_fingerprint(path, True):
             return _failed("recording changed during measurement")
+        # Fork: the half-bar drop, measured here where the audio is.
+        try:
+            half_bar_drop = whole_grid_half_bar_drop(audio, BT_SR, beats_ms, downbeats_ms)
+        except Exception as ex:  # noqa: BLE001 — the grid still ships; its bars stay held
+            log(f"whole grid: drop detection failed ({ex}); the bar line stays the majority's")
+            half_bar_drop = None
         return _ok({"beat_grid_device": measured_device, "beat_grid_fallback_reason": fallback_reason,
                     **({"decode_error": decode_note} if decode_note else {}),
                     "beat_grid_timings": {"decodeMs": round((grid_started - decode_started) * 1000),
@@ -6584,6 +6620,7 @@ def whole_beat_grid_facet(librosa, req, name):
             "version": 1, "backend": "beat-this-onnx", "model": model, "modelSha256": tracker.model_sha256,
             "preprocessingVersion": PREPROCESSING_VERSION,
             "durationMs": duration_ms, "beatsMs": beats_ms, "downbeatsMs": downbeats_ms, "source": source,
+            **({"halfBarDrop": half_bar_drop} if half_bar_drop is not None else {}),
         }})
     except Exception as e:  # noqa: BLE001 — failed measurements remain retryable
         failed = _failed(e)

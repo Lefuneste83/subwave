@@ -117,6 +117,14 @@ export const wholeTrackBeatGridSchema = z.object({
   beatsMs: z.array(z.number().int().nonnegative()),
   downbeatsMs: z.array(z.number().int().nonnegative()),
   source: beatGridSourceSchema,
+  // Fork: the half-bar case's drop, measured by the analyzer on the audio
+  // (analyze_worker.py whole_grid_half_bar_drop) for music/grid-fit.ts to
+  // place the bar line with. Absent outside the case and on grids measured
+  // before it existed, whose bars then stay held.
+  halfBarDrop: z.object({
+    beatMs: z.number().int().nonnegative().nullable(),
+    jumpDb: z.number().finite().nullable(),
+  }).optional(),
 }).refine(grid => {
   const beats = new Set(grid.beatsMs);
   const ready = grid.beatsMs.length >= 4 && grid.downbeatsMs.length >= 2;

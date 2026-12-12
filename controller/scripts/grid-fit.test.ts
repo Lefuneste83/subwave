@@ -68,3 +68,59 @@ test('too few beats, or no pulse, is no grid', () => {
 test('rounding is Python\'s: half to even', () => {
   assert.deepEqual([0.5, 1.5, 2.5, -0.5, 2.4999, 2.5001].map(roundHalfEven), [0, 2, 2, 0, 2, 3]);
 });
+
+// Fork: the half-bar case's drop for a whole-track grid. The analyzer
+// measures it (analyze_worker.py whole_grid_half_bar_drop); placeHalfBar
+// applies choose_phase to it as place_half_bar does.
+test('a whole-track grid in the half-bar case takes the analyzer drop the way place_half_bar does', async () => {
+  const { placeHalfBar } = await import('../src/music/grid-fit.js');
+  // 120 BPM, 256 beats; downbeats on phase 0 in five bars of eight, phase 2 in the rest.
+  const beatsMs = Array.from({ length: 256 }, (_, i) => i * 500);
+  const downbeatsMs = Array.from({ length: 64 }, (_, j) => (j * 4 + (j % 8 < 5 ? 0 : 2)) * 500);
+  const base = { beatsMs, downbeatsMs, durationMs: 128_000 };
+  const phaseOf = (g: ReturnType<typeof fitWholeTrackGrid>) => {
+    const m = g!.segments[0];
+    return Math.round((m.downbeatMs! - m.anchorMs) / (m.periodUs / 1000)) % 4;
+  };
+  const plain = fitWholeTrackGrid(base)!;
+  assert.equal(phaseOf(plain), 0);
+  assert.equal(plain.downbeatPhase, null, 'no drop measured: bars stay held');
+  assert.equal(plain.downbeatDropDb, null);
+  // d = drop beat − majority, mod 4: 0 and 3 keep it, 1 and 2 move it two beats.
+  for (const [k, want] of [[128, 0], [129, 2], [130, 2], [127, 0]] as const) {
+    const g = fitWholeTrackGrid({ ...base, halfBarDrop: { beatMs: k * 500, jumpDb: 20.1 } })!;
+    assert.equal(phaseOf(g), want, `drop at beat ${k}`);
+    assert.equal(g.downbeatPhase, 'drop');
+    assert.equal(g.downbeatDropDb, 20.1);
+    assert.equal(g.bpm, plain.bpm, 'the tempo never moves');
+  }
+  // A weak drop, or none found: the majority, source 'majority'.
+  for (const drop of [{ beatMs: 129 * 500, jumpDb: 14.9 }, { beatMs: null, jumpDb: null }]) {
+    const g = fitWholeTrackGrid({ ...base, halfBarDrop: drop })!;
+    assert.equal(phaseOf(g), 0);
+    assert.equal(g.downbeatPhase, 'majority');
+    assert.equal(g.downbeatDropDb, drop.jumpDb);
+  }
+  // Outside the case (the downbeats agree), a drop changes nothing.
+  const agreeing = { beatsMs, downbeatsMs: Array.from({ length: 64 }, (_, j) => (j * 4 + 1) * 500), durationMs: 128_000 };
+  const a = fitWholeTrackGrid({ ...agreeing, halfBarDrop: { beatMs: 129 * 500, jumpDb: 20 } })!;
+  assert.deepEqual(a, fitWholeTrackGrid(agreeing));
+  assert.equal(placeHalfBar({ segments: [], beatsPerBar: 3, coverage: 1, residualS: 0, downbeatAgreement: 0.5, downbeatHalfbar: 1, mainSegment: 0 },
+    { beatMs: 0, jumpDb: 30 }), null, 'not 4/4');
+});
+
+test('the schema keeps the analyzer drop on a stored whole-track grid, and a grid without one still parses', async () => {
+  const { wholeTrackBeatGridSchema } = await import('../src/schemas/beat-grid.js');
+  const grid = {
+    status: 'ready', version: 1, backend: 'beat-this-onnx', model: 'final0',
+    modelSha256: '32530cda7a47f42876ee0b4f6adf33ce813be7584536f87ca069a9dff95279ed', preprocessingVersion: 1,
+    durationMs: 2000, beatsMs: [0, 500, 1000, 1500], downbeatsMs: [0, 1000],
+    source: { sha256: 'a'.repeat(64), bytes: 123, complete: true },
+  };
+  assert.equal(wholeTrackBeatGridSchema.parse(grid).halfBarDrop, undefined);
+  assert.deepEqual(wholeTrackBeatGridSchema.parse({ ...grid, halfBarDrop: { beatMs: 1000, jumpDb: 18.5 } }).halfBarDrop,
+    { beatMs: 1000, jumpDb: 18.5 });
+  assert.deepEqual(wholeTrackBeatGridSchema.parse({ ...grid, halfBarDrop: { beatMs: null, jumpDb: null } }).halfBarDrop,
+    { beatMs: null, jumpDb: null });
+  assert.equal(wholeTrackBeatGridSchema.safeParse({ ...grid, halfBarDrop: { beatMs: -1, jumpDb: 1 } }).success, false);
+});

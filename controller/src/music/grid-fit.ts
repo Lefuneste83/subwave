@@ -24,11 +24,13 @@
 // the same downbeat placement, and the same tie-breaks as numpy's (np.unique
 // sorts, argmax takes the first) and Python's (round() is half-to-even).
 //
-// Not ported: the half-bar case's drop (`place_half_bar`), which measures the
-// bass on the audio. A grid in that case keeps the model's majority phase
-// here with `downbeatPhase: null`, so grid-policy.ts holds its bars (the
-// cautious direction). The parity check compares against the Python fit
-// before that step.
+// The half-bar case's drop (`place_half_bar`) measures the bass on the audio,
+// so the analyzer measures it with the grid (`halfBarDrop`, analyze_worker.py
+// whole_grid_half_bar_drop) and `placeHalfBar` here applies the same
+// choose_phase rule to it. A grid in that case without one (measured before
+// it existed) keeps the model's majority phase with `downbeatPhase: null`, so
+// grid-policy.ts holds its bars (the cautious direction). The parity check
+// compares against the Python fit before that step.
 
 export const GRID_TOLERANCE_MS = 25;
 export const GRID_BREAK_AFTER = 4;
@@ -77,8 +79,8 @@ export interface FittedGrid {
   residualMs: number | null;
   downbeatAgreement: number | null;
   downbeatHalfbar: number | null;
-  downbeatDropDb: null;
-  downbeatPhase: null;
+  downbeatDropDb: number | null;
+  downbeatPhase: 'drop' | 'majority' | null;
   mainShare: number | null;
   beatsDetected: number;
   decodedMs: number;
@@ -342,8 +344,43 @@ export function gridAnswer(fit: GridFit, beatsDetected: number, decodedS: number
 
 // From an upstream whole-track grid's timestamps (ms) to the stored shape, or
 // null when the fit finds no pulse.
-export function fitWholeTrackGrid(g: { beatsMs: readonly number[]; downbeatsMs: readonly number[]; durationMs: number }):
-  FittedGrid | null {
+export function fitWholeTrackGrid(g: {
+  beatsMs: readonly number[]; downbeatsMs: readonly number[]; durationMs: number;
+  halfBarDrop?: HalfBarDrop | null;
+}): FittedGrid | null {
   const fit = fitGrid(g.beatsMs.map((ms) => ms / 1000), g.downbeatsMs.map((ms) => ms / 1000));
-  return fit ? gridAnswer(fit, g.beatsMs.length, g.durationMs / 1000) : null;
+  if (!fit) return null;
+  const placed = g.halfBarDrop ? placeHalfBar(fit, g.halfBarDrop) : null;
+  const ans = gridAnswer(fit, g.beatsMs.length, g.durationMs / 1000);
+  return placed ? { ...ans, downbeatDropDb: placed.dropDb, downbeatPhase: placed.phase } : ans;
+}
+
+// The analyzer's drop for a grid in the half-bar case (whole_grid_half_bar_drop).
+export interface HalfBarDrop { beatMs: number | null; jumpDb: number | null }
+
+// analyze_worker.py GRID_MIN_DOWNBEAT_AGREEMENT, GRID_MIN_HALFBAR, GRID_DROP_MIN_DB.
+const HALF_BAR_MAX_AGREEMENT = 0.75;
+const HALF_BAR_MIN_SHARE = 0.9;
+const HALF_BAR_MIN_DROP_DB = 15;
+
+// place_half_bar + choose_phase on the fit, in place: only in the half-bar
+// case (4/4, agreement under 0.75, half-bar at or over 0.9, on the 3-place
+// values), with the analyzer's drop. A clear drop (jump >= 15 dB) at beat d
+// after the majority bar line keeps it on d mod 4 = 0 or 3 and moves it two
+// beats on 1 or 2 ('drop'); no clear drop keeps the majority ('majority').
+// Null outside the case, and the fit untouched.
+export function placeHalfBar(fit: GridFit, drop: HalfBarDrop): { phase: 'drop' | 'majority'; dropDb: number | null } | null {
+  const agreement = fit.downbeatAgreement;
+  const halfbar = fit.downbeatHalfbar;
+  if (fit.beatsPerBar !== 4 || agreement == null || halfbar == null
+    || roundTo(agreement, 3) >= HALF_BAR_MAX_AGREEMENT || roundTo(halfbar, 3) < HALF_BAR_MIN_SHARE) return null;
+  const m = fit.segments[fit.mainSegment];
+  if (!m || m.downbeatS == null) return null;
+  const majority = ((roundHalfEven((m.downbeatS - m.anchorS) / m.periodS) % 4) + 4) % 4;
+  const dropDb = drop.jumpDb;
+  if (drop.beatMs == null || dropDb == null || dropDb < HALF_BAR_MIN_DROP_DB) return { phase: 'majority', dropDb };
+  const dropK = roundHalfEven((drop.beatMs / 1000 - m.anchorS) / m.periodS);
+  const d = (((dropK - majority) % 4) + 4) % 4;
+  if (d === 1 || d === 2) m.downbeatS = m.anchorS + ((majority + 2) % 4) * m.periodS;
+  return { phase: 'drop', dropDb };
 }
