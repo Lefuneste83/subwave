@@ -6469,26 +6469,44 @@ def track_whole_grid(cpu_tracker, audio, librosa, device):
     return beats, downbeats, "cpu", fallback_reason
 
 
-# A decode error this close to the header's end is a truncated last frame (the
-# common MP3 case: "Header missing" on the final partial frame): every sample
-# before it was decoded strictly, so the timestamps stay source-relative and
-# the grid is kept. Anywhere earlier the strict refusal stands, since frames
-# lost mid-file would shift every later timestamp. Measured on the fork's
-# library: 29 of 228 MP3s refused by -xerror, 27 of them on the last frame.
+# A decode error this close to the end of the audio is a truncated last frame
+# (the common MP3 case: "Header missing" on the final partial frame): every
+# sample before it was decoded strictly, so the timestamps stay
+# source-relative and the grid is kept. Anywhere earlier the strict refusal
+# stands, since frames lost mid-file would shift every later timestamp.
+# The end is the header's duration when ffprobe reads one, else a lenient
+# decode's length: an MP3 without a Xing/VBR header has only an estimated
+# duration, which probe_audio_format reports as unknown (fork backfill, 12 Dec:
+# 1,419 of 1,426 refusals were MP3s, most of them with no trusted header).
+# Measured on the fork's library: 27 of the first 29 MP3 refusals were on the
+# last frame.
 WHOLE_GRID_TAIL_ERROR_MS = 1000
+
+
+def _decoded_ms(pcm):
+    return len(pcm or b"") / 4 / BT_SR * 1000
 
 
 def whole_grid_pcm(path, header_ms):
     """The strict (-xerror) mono decode for a whole-track grid. A decode that
-    fails within WHOLE_GRID_TAIL_ERROR_MS of the header's duration keeps what it
+    fails within WHOLE_GRID_TAIL_ERROR_MS of the audio's end keeps what it
     decoded; any other failure raises as before."""
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", path, "-map", "0:a:0",
            "-ac", "1", "-ar", str(BT_SR), "-f", "f32le", "pipe:1"]
     try:
         return subprocess.run(cmd, capture_output=True, check=True, timeout=WHOLE_FILE_TIMEOUT_S).stdout
     except subprocess.CalledProcessError as e:
-        decoded_ms = len(e.stdout or b"") / 4 / BT_SR * 1000
-        if header_ms and decoded_ms > 0 and header_ms - decoded_ms <= WHOLE_GRID_TAIL_ERROR_MS:
+        decoded_ms = _decoded_ms(e.stdout)
+        if decoded_ms <= 0:
+            raise
+        end_ms = header_ms
+        if not end_ms:
+            lenient = [c for c in cmd if c != "-xerror"]
+            try:
+                end_ms = _decoded_ms(subprocess.run(lenient, capture_output=True, timeout=WHOLE_FILE_TIMEOUT_S).stdout)
+            except (OSError, subprocess.SubprocessError):
+                end_ms = None
+        if end_ms and end_ms - decoded_ms <= WHOLE_GRID_TAIL_ERROR_MS:
             return e.stdout
         raise
 
