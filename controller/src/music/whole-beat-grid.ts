@@ -13,9 +13,23 @@ import { getDb, getDbNonce, requireDb } from './library-db.js';
 import * as subsonic from './subsonic.js';
 
 type Preparation =
-  | { outcome: 'measured' | 'reused'; grid: WholeTrackBeatGrid; device?: 'cpu' | 'gpu'; fallbackReason?: string }
+  | { outcome: 'measured' | 'reused'; grid: WholeTrackBeatGrid; device?: 'cpu' | 'gpu'; fallbackReason?: string; decodeError?: DecodeError }
   | { outcome: 'conflict'; code: ConflictCode; reason: string }
-  | { outcome: 'missing' | 'unavailable' | 'failed'; reason: string };
+  | { outcome: 'missing' | 'unavailable' | 'failed'; reason: string; decodeError?: DecodeError };
+
+// Fork: where the whole-track decode met a decode error (analyze_worker.py
+// whole_grid_pcm): `tail`, within a second of the end, kept; `mid`, earlier,
+// refused. Logged with the backfill's and the background's events so the
+// operator can list the damaged files and replace them.
+export interface DecodeError { kind: 'tail' | 'mid'; atMs: number; endMs: number | null }
+
+export function decodeErrorOf(v: unknown): DecodeError | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const o = v as Record<string, unknown>;
+  if ((o.kind !== 'tail' && o.kind !== 'mid') || typeof o.atMs !== 'number' || !Number.isFinite(o.atMs)) return undefined;
+  const endMs = typeof o.endMs === 'number' && Number.isFinite(o.endMs) ? o.endMs : null;
+  return { kind: o.kind, atMs: o.atMs, endMs };
+}
 
 // Why a preparation could not run or could not be saved. Callers branch on the
 // code; `reason` is the operator-facing text and may change.
@@ -172,6 +186,7 @@ export async function prepareQueuedWholeBeatGrid(
       device: 'device' in result ? result.device : null,
       fallbackReason: 'fallbackReason' in result ? result.fallbackReason : null,
       reason: 'reason' in result ? result.reason : null,
+      decodeError: 'decodeError' in result ? result.decodeError ?? null : null,
     });
     if (result.outcome !== 'measured' && result.outcome !== 'reused') {
       if (result.outcome === 'conflict' && result.code === 'stems-busy') return;
@@ -211,7 +226,10 @@ export async function prepareWholeBeatGrid(trackId: string, device: BeatGridDevi
     if (answer?.status === 'unavailable') {
       return { outcome: 'unavailable', reason: answer.reason ?? 'Beat This is unavailable on the analyzer.' };
     }
-    if (answer?.status !== 'ok') return { outcome: 'failed', reason: 'The analyzer could not measure a whole-track beat grid.' };
+    const decodeError = decodeErrorOf((answer?.data as Record<string, unknown> | undefined)?.decode_error);
+    if (answer?.status !== 'ok') {
+      return { outcome: 'failed', reason: 'The analyzer could not measure a whole-track beat grid.', ...(decodeError ? { decodeError } : {}) };
+    }
     if (cached && sameSource(cached.source, beatGridSourceSchema.safeParse(answer.data?.beat_grid_source).data)) {
       return isCurrent() ? { outcome: 'reused', grid: cached } : sourceChanged;
     }
@@ -248,6 +266,7 @@ export async function prepareWholeBeatGrid(trackId: string, device: BeatGridDevi
       outcome: 'measured', grid,
       ...(measuredDevice === 'cpu' || measuredDevice === 'gpu' ? { device: measuredDevice } : {}),
       ...(typeof fallbackReason === 'string' && fallbackReason ? { fallbackReason } : {}),
+      ...(decodeError ? { decodeError } : {}),
     } : sourceChanged;
   } finally {
     preparing = false;

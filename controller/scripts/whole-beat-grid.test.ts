@@ -33,6 +33,8 @@ let changedDuringMeasurement = false;
 let malformed = false;
 let sparse = false;
 let missingModel = false;
+let decodeNote: object | null = null;
+let decodeRefused = false;
 let measured = 0;
 let facetRequests = 0;
 let lastGridDevice: string | undefined;
@@ -60,11 +62,12 @@ const sidecar = createServer(async (req, res) => {
     return answer({ beat_grid_source: current });
   }
   if (missingModel) return send({ ok: true, facets: { [facet]: { status: 'unavailable', reason: 'Beat This small0 model unavailable' } } });
+  if (decodeRefused) return send({ ok: true, facets: { [facet]: { status: 'failed', reason: 'ffmpeg failed', data: { decode_error: decodeNote } } } });
   measured++;
   if (measureFixture) return answer({ whole_beat_grid: await measureFixture() });
   const source = current;
   if (changedDuringMeasurement) current = fingerprint('c');
-  return answer({ whole_beat_grid: {
+  return answer({ ...(decodeNote ? { decode_error: decodeNote } : {}), whole_beat_grid: {
     status: sparse ? 'sparse' : 'ready', version: 1, backend: 'beat-this-onnx', model: 'small0',
     modelSha256: '5cff50fb031bc4a43b036f0af4835cf60bf8d43e6ccc8a7e676ed89db53f6eaf',
     preprocessingVersion: 1, durationMs: 2000, source,
@@ -538,6 +541,39 @@ test('shadow mode prepares whole-track grids and never hands one to the mixer', 
   assert.equal(ws.savedWholeBeatGrid('shadow-test')?.status, 'ready', 'the shadow read sees it');
   await settings.update({ audio: { wholeTrackGridShadow: false } });
   assert.equal(ws.wholeBeatGridPrepareEnabled(), false, 'rolling back is the switch alone');
+});
+
+// Fork: the analyzer's decode note (whole_grid_pcm) rides the result, so the
+// backfill's events list the damaged files.
+test('a decode error the analyzer reports rides the preparation, kept or refused', async () => {
+  const settings = await import('../src/settings.js');
+  const { decodeErrorOf } = await import('../src/music/whole-beat-grid.js');
+  await settings.update({ audio: { wholeTrackBeatGrids: true } });
+  try {
+    decodeNote = { kind: 'tail', atMs: 1950, endMs: 2000 };
+    db.upsertTrackMeta('decode-tail', file);
+    const kept = await prepareWholeBeatGrid('decode-tail', 'auto', true);
+    assert.equal(kept.outcome, 'measured');
+    assert.deepEqual('decodeError' in kept && kept.decodeError, { kind: 'tail', atMs: 1950, endMs: 2000 });
+    decodeRefused = true;
+    decodeNote = { kind: 'mid', atMs: 700, endMs: 2000 };
+    db.upsertTrackMeta('decode-mid', file);
+    const refused = await prepareWholeBeatGrid('decode-mid', 'auto', true);
+    assert.equal(refused.outcome, 'failed');
+    assert.deepEqual('decodeError' in refused && refused.decodeError, { kind: 'mid', atMs: 700, endMs: 2000 });
+    decodeRefused = false;
+    decodeNote = null;
+    db.upsertTrackMeta('decode-clean', file);
+    const clean = await prepareWholeBeatGrid('decode-clean', 'auto', true);
+    assert.equal('decodeError' in clean, false, 'a clean decode carries no note');
+    assert.equal(decodeErrorOf({ kind: 'other', atMs: 1 }), undefined);
+    assert.equal(decodeErrorOf({ kind: 'mid', atMs: 'x' }), undefined);
+    assert.deepEqual(decodeErrorOf({ kind: 'mid', atMs: 5 }), { kind: 'mid', atMs: 5, endMs: null });
+  } finally {
+    decodeRefused = false;
+    decodeNote = null;
+    await settings.update({ audio: { wholeTrackBeatGrids: false } });
+  }
 });
 
 test('an open removes orphan grid rows without claiming a migration number', async () => {

@@ -6488,19 +6488,24 @@ def _decoded_ms(pcm):
     return len(pcm or b"") / 4 / BT_SR * 1000
 
 
-def whole_grid_pcm(path, header_ms):
+def whole_grid_pcm(path, header_ms, note=None):
     """The strict (-xerror) mono decode for a whole-track grid. A decode that
     fails within WHOLE_GRID_TAIL_ERROR_MS of the audio's end keeps what it
-    decoded; any other failure raises as before."""
+    decoded; any other failure raises as before. A decode error fills `note`
+    (a dict) with where it was: {"kind": "tail" | "mid", "atMs", "endMs"},
+    which the facet reports so the operator can list the damaged files."""
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", path, "-map", "0:a:0",
            "-ac", "1", "-ar", str(BT_SR), "-f", "f32le", "pipe:1"]
+    note = {} if note is None else note
     try:
         return subprocess.run(cmd, capture_output=True, check=True, timeout=WHOLE_FILE_TIMEOUT_S).stdout
     except subprocess.CalledProcessError as e:
         decoded_ms = _decoded_ms(e.stdout)
         if decoded_ms <= 0:
+            note.update(kind="mid", atMs=0, endMs=header_ms)
             raise
         if header_ms and header_ms - decoded_ms <= WHOLE_GRID_TAIL_ERROR_MS:
+            note.update(kind="tail", atMs=round(decoded_ms), endMs=header_ms)
             return e.stdout
         # No header duration, or one the audio does not reach (a Xing frame
         # count a little off, or an encoder's padding): the audio ends where
@@ -6509,9 +6514,12 @@ def whole_grid_pcm(path, header_ms):
         try:
             end_ms = _decoded_ms(subprocess.run(lenient, capture_output=True, timeout=WHOLE_FILE_TIMEOUT_S).stdout)
         except (OSError, subprocess.SubprocessError):
+            note.update(kind="mid", atMs=round(decoded_ms), endMs=header_ms)
             raise e from None
         if end_ms and end_ms - decoded_ms <= WHOLE_GRID_TAIL_ERROR_MS:
+            note.update(kind="tail", atMs=round(decoded_ms), endMs=round(end_ms))
             return e.stdout
+        note.update(kind="mid", atMs=round(decoded_ms), endMs=round(end_ms) if end_ms else header_ms)
         raise
 
 
@@ -6526,6 +6534,7 @@ def whole_beat_grid_facet(librosa, req, name):
     owned = False
     path = None
     started = time.monotonic()
+    decode_note = {}
     try:
         if req.get("path") and req.get("complete") is True:
             path = req["path"]
@@ -6548,7 +6557,7 @@ def whole_beat_grid_facet(librosa, req, name):
 
         decode_started = time.monotonic()
         header_ms = probe_audio_format(path).duration_ms
-        pcm = whole_grid_pcm(path, header_ms)
+        pcm = whole_grid_pcm(path, header_ms, decode_note)
         audio = np.frombuffer(pcm, dtype="<f4")
         duration_s = len(audio) / BT_SR
         duration_ms = round(duration_s * 1000)
@@ -6566,6 +6575,7 @@ def whole_beat_grid_facet(librosa, req, name):
         if not owned and source != source_fingerprint(path, True):
             return _failed("recording changed during measurement")
         return _ok({"beat_grid_device": measured_device, "beat_grid_fallback_reason": fallback_reason,
+                    **({"decode_error": decode_note} if decode_note else {}),
                     "beat_grid_timings": {"decodeMs": round((grid_started - decode_started) * 1000),
                                           "gridMs": round((grid_finished - grid_started) * 1000),
                                           "totalMs": round((time.monotonic() - started) * 1000)},
@@ -6576,7 +6586,10 @@ def whole_beat_grid_facet(librosa, req, name):
             "durationMs": duration_ms, "beatsMs": beats_ms, "downbeatsMs": downbeats_ms, "source": source,
         }})
     except Exception as e:  # noqa: BLE001 — failed measurements remain retryable
-        return _failed(e)
+        failed = _failed(e)
+        if decode_note:
+            failed["data"] = {"decode_error": decode_note}
+        return failed
     finally:
         _remove_owned_download(owned, path)
 
