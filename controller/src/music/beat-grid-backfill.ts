@@ -118,6 +118,7 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
             device: 'device' in result ? result.device : null,
             fallbackReason: 'fallbackReason' in result ? result.fallbackReason : null,
             reason: 'reason' in result ? result.reason : null,
+            decodeError: 'decodeError' in result ? result.decodeError ?? null : null,
           });
           // Give the now-playing watcher a chance to claim the slot.
           if (run.status === 'running') await delay(1600);

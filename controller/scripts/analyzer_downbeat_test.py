@@ -589,6 +589,22 @@ def t_whole_grid_decode_keeps_a_last_frame_error():
         # decode's length is the end, and a last-frame error is kept.
         aw.subprocess.run = _with_run((b"\0" * 4 * int(sr * 9.5), 1), b"\0" * 4 * int(sr * 9.6))
         assert len(aw.whole_grid_pcm("x", None)) == 4 * int(sr * 9.5)
+        # The note says where the error was, kept or refused.
+        aw.subprocess.run = _with_run((b"\0" * 4 * int(sr * 9.5), 1))
+        note = {}
+        aw.whole_grid_pcm("x", 10_000, note)
+        assert note == {"kind": "tail", "atMs": 9500, "endMs": 10_000}, note
+        aw.subprocess.run = _with_run((b"\0" * 4 * sr * 4, 1), b"\0" * 4 * sr * 10)
+        note = {}
+        try:
+            aw.whole_grid_pcm("x", None, note)
+        except subprocess.CalledProcessError:
+            pass
+        assert note == {"kind": "mid", "atMs": 4000, "endMs": 10_000}, note
+        aw.subprocess.run = _with_run((b"\0" * 4 * sr * 10, 0))
+        note = {}
+        aw.whole_grid_pcm("x", 10_000, note)
+        assert note == {}, "a clean decode leaves no note"
         # Nothing decoded at all: refused.
         aw.subprocess.run = _with_run((b"", 1))
         try:
