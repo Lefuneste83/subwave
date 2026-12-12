@@ -65,6 +65,8 @@ export function useReportDirty(dirty: boolean | undefined) {
 interface AdvancedProps {
   /** What the closed row says the disclosure holds; section-specific. */
   note?: string;
+  /** The row's name; "Advanced" by default ("Documentation" on Beat grids). */
+  label?: string;
   children?: ReactNode;
 }
 
@@ -73,7 +75,7 @@ interface AdvancedProps {
  * search result can open the one it scrolls into. The count assumes sections put
  * one card per child.
  */
-export function Advanced({ note, children }: AdvancedProps) {
+export function Advanced({ note, label = 'Advanced', children }: AdvancedProps) {
   const { advOpen, setAdvOpen } = useSectionChrome();
   const count = Children.toArray(children).filter(Boolean).length;
   if (count === 0) return null;
@@ -91,7 +93,7 @@ export function Advanced({ note, children }: AdvancedProps) {
           aria-hidden
         />
         <span className="text-[11px] font-bold tracking-[0.25em] text-ink uppercase">
-          Advanced
+          {label}
         </span>
         <span className="hidden min-w-0 text-[12px] text-muted sm:inline">
           {advOpen ? 'the rest of this section' : note || 'thresholds, fallbacks and the settings you set once'}

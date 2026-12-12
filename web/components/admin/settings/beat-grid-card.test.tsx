@@ -1,6 +1,7 @@
-// Settings → Beat grids (BeatGridsSection): the documentation card, the
-// Scanning card and the Playback card (BeatGridCard) with the four audio.*
-// beat-grid switches, moved off Broadcast & mixer. Rendered to static markup,
+// Settings → Beat grids (BeatGridsSection): the Playback card (BeatGridCard)
+// with the four audio.* beat-grid switches, moved off Broadcast & mixer, the
+// Hot Mix readiness card, and the documentation and Scanning cards inside a
+// Documentation disclosure. Rendered to static markup,
 // because web has no DOM harness; the toggle is driven through the same
 // updater the Seg calls, then through each page's save payload.
 
@@ -18,8 +19,9 @@ import { settingsForm } from './form-state';
 import { beatGridsSavePayload, dangerSavePayload, stemsSavePayload } from './save-payload';
 import { dirtyPaths, ownsErrorPath } from './form-diff';
 import { rebaselineSavedPatch } from './form-reconciliation';
-import { BEAT_GRID_FORM_KEYS, SECTIONS, SETTINGS_INDEX, sectionById } from './registry';
+import { BEAT_GRID_FORM_KEYS, SECTIONS, SETTINGS_INDEX, isAdvancedCard, sectionById } from './registry';
 import { cardAnchor } from '../ui';
+import { SectionChromeProvider } from './section-chrome';
 import type { FormState } from './shared';
 
 const IDS = ['barsOnMainSegment', 'barsFromKicks', 'percussionPhaseStored', 'wholeTrackGridShadow'] as const;
@@ -82,10 +84,10 @@ test('the Playback card renders the four switches, each reflecting the saved val
   assert.equal((html.match(/Off by default/g) ?? []).length, 4);
 });
 
-test('the Beat grids page: Hot Mix readiness, then documentation, Scanning, Playback, each switch from the form', () => {
+test('the Beat grids page: Playback, Hot Mix readiness, then the Documentation disclosure, each switch from the form', () => {
   const form = settingsForm({ audio: { barsOnMainSegment: false, barsFromKicks: true, percussionPhaseStored: true } });
   const html = renderPage(form, { barsFromKicks: true, percussionPhaseStored: true });
-  const order = ['hot-mix-transitions', 'how-beat-grids-work', 'scanning', 'playback'].map(a => html.indexOf(`data-card="${a}"`));
+  const order = ['playback', 'hot-mix-transitions', 'how-beat-grids-work', 'scanning'].map(a => html.indexOf(`data-card="${a}"`));
   for (const i of order) assert.ok(i >= 0, 'every card renders');
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'cards in order');
   assert.equal(stateOf(html, 'barsOnMainSegment'), 'off');
@@ -95,20 +97,42 @@ test('the Beat grids page: Hot Mix readiness, then documentation, Scanning, Play
   assert.match(html, /2 of 4/);
   assert.match(renderPage(form, {}), /0 of 4/);
   // The documentation names what the operator needs, in plain words.
-  const doc = html.slice(order[1], order[2]);
+  const doc = html.slice(order[2], order[3]);
   for (const words of [
     'Bar line', 'Phrase-ready', 'Hot Mix · Phrase', 'Hot Mix · Beat', 'Hot Mix · Safe',
     'npm run grid-apply', 'npm run analyze -- --facets grid', 'npm run analyze -- --facets structure',
     'npm run perc-phase', '--dry-run', '--ids &lt;file&gt;', '--report &lt;csv&gt;',
-    'Hot Mix transitions (the card above)', 'Library → History', 'npm run grid-apply -- --revert', 'Pair-aware transitions',
+    'Hot Mix transitions (the card at the top)', 'Library → History', 'npm run grid-apply -- --revert', 'Pair-aware transitions',
   ]) assert.ok(doc.includes(words), `doc: ${words}`);
   // Scanning says there is no switch, and where the model comes from.
-  const scan = html.slice(order[2], order[3]);
+  const scan = html.slice(order[3]);
   for (const words of ['no station-wide switch', 'ANALYZE_GRID_MODEL', 'small0', 'final0', 'WITH_BEAT_GRID=1']) {
     assert.ok(scan.includes(words), `scanning: ${words}`);
   }
+  // The reading matter sits in a disclosure named Documentation, after the cards with controls.
+  const docRow = html.indexOf('>Documentation<');
+  assert.ok(docRow > order[1]! && docRow < order[2]!, 'Documentation row before the doc cards');
+  assert.equal(isAdvancedCard('beatgrids', 'how-beat-grids-work'), true, 'a search opens it');
+  assert.equal(isAdvancedCard('beatgrids', 'scanning'), true);
+  assert.equal(isAdvancedCard('beatgrids', 'playback'), false);
   // One control per switch on the whole page.
   for (const id of IDS) assert.equal(html.split(`id="beat-grid-${id}-label"`).length - 1, 1, id);
+});
+
+test('in the Settings panel the Documentation disclosure starts closed, the switches and counts showing', () => {
+  const form = settingsForm({});
+  const closed = renderToStaticMarkup(createElement(SectionChromeProvider, {
+    value: { saveSlot: null, reportDirty: () => {}, advOpen: false, setAdvOpen: () => {} },
+  }, createElement(BeatGridsSection, {
+    form, setForm: () => {}, busy: false, saveSettings: async () => true, fieldErrors: {},
+    readinessCard: createElement(TransitionsView, { readiness: null }),
+  })));
+  assert.match(closed, /data-card="playback"/);
+  assert.match(closed, /data-card="hot-mix-transitions"/);
+  assert.match(closed, />Documentation</);
+  assert.match(closed, /aria-expanded="false"/);
+  assert.doesNotMatch(closed, /data-card="how-beat-grids-work"/);
+  assert.doesNotMatch(closed, /data-card="scanning"/);
 });
 
 test('a toggle dirties Beat grids only, and its save posts exactly the four switches under audio', () => {
