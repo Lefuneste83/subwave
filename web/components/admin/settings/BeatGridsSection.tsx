@@ -1,14 +1,15 @@
 'use client';
 
 // Settings → Beat grids: the station-wide side of Hot Mix's beat grids, on one
-// page like Stems. Four cards, in order: how many tracks can take each Hot Mix
-// transition (readiness, the former Library Transitions tab, passed in as
-// `readinessCard` so this section still renders without a query client), what
-// a grid is and how to run the
-// passes (documentation, no controls), what measures them (Scanning, no
-// station-wide control: the passes follow the shows, and the model is the
-// analyzer's ANALYZE_GRID_MODEL), and the four audio.* switches (Playback,
-// BeatGridCard, moved here from Broadcast & mixer).
+// page like Stems. In order: the four audio.* switches (Playback,
+// BeatGridCard, moved here from Broadcast & mixer), how many tracks can take
+// each Hot Mix transition (readiness, the former Library Transitions tab,
+// passed in as `readinessCard` so this section still renders without a query
+// client), then a Documentation disclosure, closed by default (the section's
+// Advanced disclosure under another name; registry.ts ADVANCED_CARDS lets a
+// search open it), holding what a grid is and how to run the passes (no
+// controls) and what measures them (Scanning, no station-wide control: the
+// passes follow the shows, and the model is the analyzer's ANALYZE_GRID_MODEL).
 //
 // The page's save posts exactly those four switches (save-payload.ts
 // beatGridsSavePayload); Stems posts its own audio.* keys and Broadcast &
@@ -25,6 +26,7 @@ import { Card } from '../ui';
 import { BeatGridCard, BEAT_GRID_FIELDS } from './BeatGridCard';
 import { beatGridsSavePayload } from './save-payload';
 import { BEAT_GRID_FORM_KEYS } from './registry';
+import { Advanced } from './section-chrome';
 import { SectionHeader, SaveBar, type FormState, type FormUpdater, type SaveSettings, type SettingsFieldErrors } from './shared';
 
 function Terms({ items }: { items: readonly { term: ReactNode; text: ReactNode }[] }) {
@@ -190,7 +192,7 @@ export function BeatGridDocCard() {
                 text: <>The Beat grid and Track structure rows: how many tracks are measured and how many are due.</>,
               },
               {
-                term: 'Hot Mix transitions (the card above)',
+                term: 'Hot Mix transitions (the card at the top)',
                 text: (
                   <>
                     How many tracks can take a phrase mix, a beat mix or only the safe transition, for the
@@ -293,7 +295,7 @@ export interface BeatGridsSectionProps {
   fieldErrors: SettingsFieldErrors;
   /** The saved switches, for the header (never the unsaved form). */
   saved?: Partial<Record<(typeof BEAT_GRID_FIELDS)[number]['id'], boolean>>;
-  /** The Hot Mix readiness card (BeatGridReadinessCard), first on the page. */
+  /** The Hot Mix readiness card (BeatGridReadinessCard), after the switches. */
   readinessCard?: ReactNode;
 }
 
@@ -309,10 +311,14 @@ export function BeatGridsSection({ form, setForm, busy, saveSettings, fieldError
           { n: `${on} of ${BEAT_GRID_FIELDS.length}`, l: 'switches on', accent: on > 0 },
         ]}
       />
-      {readinessCard}
-      <BeatGridDocCard />
-      <BeatGridScanningCard />
+      {/* The switches first, then the readiness counts; the reading matter
+          folds away, closed by default (operator, 12 Dec). */}
       <BeatGridCard form={form} setForm={setForm} />
+      {readinessCard}
+      <Advanced label="Documentation" note="how beat grids work, and what scans them">
+        <BeatGridDocCard />
+        <BeatGridScanningCard />
+      </Advanced>
       <SaveBar
         note="The beat-grid switches apply live: switching one off at once, the bar switches on after the commands under them."
         busy={busy}

@@ -153,7 +153,7 @@ export const SECTIONS = [
     // off Broadcast & mixer. Like Stems it owns a leaf slice of `transitions`
     // (saved to `audio`); per-show Hot Mix stays in the show editor.
     id: 'beatgrids', group: 'operations', label: 'Beat grids',
-    hint: 'docs · scanning · playback', icon: Drum,
+    hint: 'playback · transitions · docs', icon: Drum,
     formKeys: BEAT_GRID_FORM_KEYS,
   },
   {
@@ -227,6 +227,8 @@ export const ADVANCED_CARDS: Partial<Record<SectionId, readonly string[]>> = {
   llm: ['fallback', 'reasoning', 'idle-behaviour', 'daily-token-budget'],
   tts: ['voice-levelling', 'fallback-voice'],
   library: ['whole-track-grids-beat-this', 'seed-phase', 'propagation', 'enrichment'],
+  // Beat grids' disclosure is named Documentation (BeatGridsSection.tsx).
+  beatgrids: ['how-beat-grids-work', 'scanning'],
   listeners: ['ai-dj-influence'],
   broadcast: [
     'crossfade', 'duck-depth', 'dj-transition-effects', 'max-track-length', 'dead-air-trim',
