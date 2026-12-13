@@ -40,7 +40,7 @@ import * as embeddings from './embeddings.js';
 import { selectSeeds } from './seed-selector.js';
 import { selectEnrichIds } from './enrich-scope.js';
 import { vote, fuseNeighbours } from './tag-propagator.js';
-import { activeModelLabel } from '../llm/provider.js';
+import { tagModelLabel } from './tag-library/tag-model-label.js';
 import { setCallLineMirror, setRawDebugStderrMirror } from '../llm/log.js';
 import { analysisStepDefs, runAnalysisPass } from './analyze.js';
 import { adoptAndPrune } from './id-rotation.js';
@@ -226,7 +226,9 @@ async function main() {
   }
 
   const promptHash = tagPromptStamp();
-  const modelLabel = activeModelLabel();
+  // The tagging row's model (context routing), else the primary's: the label
+  // every answer is stamped with, so the stale check and the stamps agree.
+  const modelLabel = tagModelLabel();
 
   // Single- vs dual-LLM tagging: probed once here, not per phase, so the banner
   // names the LLMs once.
@@ -239,7 +241,7 @@ async function main() {
   // thing to run (see below), and is reported once it ends.
   const overlap = plan.analyze && !plan.reEmbed && !plan.reDecide;
   const embedModel = modelName(embeddings.activeModelLabel());
-  const tagModel = modelName(activeModelLabel());
+  const tagModel = modelName(modelLabel);
   const on = enrichSwitches();
   const steps: runlog.StepDef[] = [
     { id: 'walk', title: F.STEP_TITLE.walk },

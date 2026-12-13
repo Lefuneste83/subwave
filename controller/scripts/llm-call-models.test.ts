@@ -189,6 +189,23 @@ test('aliases ride their row, and each leg\'s switch gates its own table', async
   assert.equal(primaryLeg('djAgentPick').label, 'locca:tool-model');
 });
 
+test('every tagging writer stamps with the tagging row\'s model, never the leg\'s', async () => {
+  // The bulk run once stamped its propagated rows, and judged staleness, with
+  // the leg's model while its answers carried the routed one: with routing on,
+  // a "Re-tag stale moods" run would have re-tagged every row the tagging
+  // model wrote. The embedding model's own activeModelLabel() is not this.
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const src = path.join(import.meta.dirname, '..', 'src');
+  const dir = path.join(src, 'music', 'tag-library');
+  const files = [path.join(src, 'music', 'tag-library.ts'), path.join(src, 'routes', 'library', 'maintenance.ts'),
+    ...readdirSync(dir).filter(f => f.endsWith('.ts') && f !== 'tag-model-label.ts').map(f => path.join(dir, f))];
+  for (const f of files) {
+    const legReads = readFileSync(f, 'utf8').split('\n')
+      .filter(l => /(?<![\w.])activeModelLabel\(\)|llmProvider\.activeModelLabel\(\)/.test(l) && !/^\s*(\/\/|\*)/.test(l));
+    assert.deepEqual(legReads, [], `${path.relative(src, f)} reads the leg's model; use tagModelLabel()`);
+  }
+});
+
 test('a table with its switch off, or absent, is today\'s leg', async () => {
   await configure({ ...base, callModels: { djAgentPick: 'tool-model' }, fallback: { ...fallback, callModels: { djAgentPick: 'x' } } });
   assert.equal((settings.get().llm as any).callRouting, false, 'off by default');
