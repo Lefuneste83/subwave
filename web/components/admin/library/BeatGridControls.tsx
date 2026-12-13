@@ -18,6 +18,9 @@ const queryKey = ['library', 'beat-grids'] as const;
 const number = new Intl.NumberFormat();
 type Status = {
   enabled: boolean;
+  // Fork (I45 step 3): audio.wholeTrackGridShadow. Grids are prepared and
+  // stored exactly as with `enabled`, but nothing airs from them.
+  shadow?: boolean;
   paused: boolean;
   pickTimeDevice: 'cpu' | 'gpu';
   counts: { total: number; whole: number; legacy: number } | null;
@@ -58,6 +61,14 @@ function useBeatGrids(adminFetch: AdminFetch, ready = true) {
   return { ...status, action, running: phase === 'running' || phase === 'cancelling' };
 }
 
+// Whether whole-track grids are prepared at all: on air (`enabled`) or in
+// shadow. The controller takes a backfill in either (wholeBeatGridPrepareEnabled),
+// so the job controls follow this, never `enabled` alone, which would leave a
+// shadow station no way to start one short of putting the grids on air.
+export function preparesWholeGrids(status: Pick<Status, 'enabled' | 'shadow'> | undefined): boolean {
+  return !!status && (status.enabled || status.shadow === true);
+}
+
 const help = 'Whole-track grids help transitions land on the beat, even when a track ends early. Legacy grids cover the beginning or end. When the mixer plays a track from the local MUSIC_LIBRARY_PATH mount, grid-based timing is skipped.';
 
 export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced: () => void; busy: boolean; analysisOff: boolean }) {
@@ -66,6 +77,7 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
   const counts = data?.counts;
   const paused = running ? data?.job?.paused : data?.paused;
   const coverage = counts?.total ? counts.whole / counts.total * 100 : 0;
+  const prepares = preparesWholeGrids(data);
   const fill = useRef<HTMLSpanElement>(null);
   useDynamicStyle(fill, { width: `${coverage}%` });
   return (
@@ -84,10 +96,10 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
       )}
       {data && !counts && <span className="text-[11px] text-muted">Counting coverage…</span>}
       <span className="ml-auto flex items-center gap-2">
-        <Btn sm tone="accent" onClick={openAdvanced} disabled={!data?.enabled || analysisOff || busy || running}>
+        <Btn sm tone="accent" onClick={openAdvanced} disabled={!prepares || analysisOff || busy || running}>
           <Play size={12} /> Backfill
         </Btn>
-        {data?.enabled && (
+        {data && prepares && (
           <Btn sm disabled={action.isPending || data.job?.status === 'cancelling'}
             onClick={() => action.mutate({ suffix: running ? '/backfill' : '', method: 'PATCH', body: { paused: !paused } })}>
             {paused ? 'Resume' : 'Pause'}
@@ -97,8 +109,8 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
       <div className="basis-full text-[11px] leading-relaxed text-muted">
         <p>{help}</p>
         <p>
-          {data && !data.enabled ? 'Using Legacy grids. ' : analysisOff ? 'Analyzer unavailable. ' : data?.paused ? 'Automatic preparation paused. ' : ''}
-          {data?.enabled && (running ? 'Pause lets the current backfill track finish. ' : 'Pause stops automatic preparation. Saved grids stay in use. ')}
+          {data && !data.enabled ? (prepares ? 'Using Legacy grids on air; whole-track grids are prepared in shadow. ' : 'Using Legacy grids. ') : analysisOff ? 'Analyzer unavailable. ' : data?.paused ? 'Automatic preparation paused. ' : ''}
+          {prepares && (running ? 'Pause lets the current backfill track finish. ' : 'Pause stops automatic preparation. Saved grids stay in use. ')}
           <a className="font-bold text-vermilion underline underline-offset-2" href={settingsHref('library', 'whole-track-grids-beat-this')}>
             Manage beat grids in Advanced settings →
           </a>
@@ -242,7 +254,7 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
         </div>
       )}
       {data && !data.enabled && <p>
-        Legacy grids are active. Choose Whole-track to opt in.
+        Legacy grids are active. {data.shadow ? 'Whole-track grids are prepared in shadow, so a job can run; nothing airs from them.' : 'Choose Whole-track to opt in.'}
         {!chooseMode && <> <a className="font-bold text-vermilion underline" href={settingsHref('library', 'whole-track-grids-beat-this')}>Open Advanced settings</a>.</>}
       </p>}
       {analysisOff && <p>
@@ -291,7 +303,7 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
       onCancel={() => action.mutate({ suffix: '/cancel' })} pending={action.isPending} />}
       <div className="flex justify-end gap-2 border-t border-dashed border-separator-strong pt-3">
         {onDone && <Btn onClick={onDone}>Close</Btn>}
-        <Btn tone="accent" disabled={!data?.enabled || analysisOff || busy || running || action.isPending}
+        <Btn tone="accent" disabled={!preparesWholeGrids(data) || analysisOff || busy || running || action.isPending}
           onClick={() => action.mutate({ suffix: '/backfill', body: { limit, refresh } }, { onSuccess: onDone })}>
           <Play size={12} /> {refresh ? 'Re-measure beat grids' : 'Prepare beat grids'}
         </Btn>
