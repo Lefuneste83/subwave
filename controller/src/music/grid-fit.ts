@@ -342,8 +342,18 @@ export function gridAnswer(fit: GridFit, beatsDetected: number, decodedS: number
   };
 }
 
+// grid_miss_reason: why fitGrid found no grid for these detections. Too few
+// to fit (`no-beat`, fitGrid's own GRID_MIN_BEATS test), else no constant
+// tempo held GRID_MIN_COVERAGE of them (`no-steady-grid`): mostly played music
+// whose tempo drifts a few BPM, its beats leaving a line held to the
+// tolerance, rarely music with no pulse.
+export type GridMissReason = 'no-beat' | 'no-steady-grid';
+export function gridMissReason(beats: readonly unknown[]): GridMissReason {
+  return beats.length < GRID_MIN_BEATS ? 'no-beat' : 'no-steady-grid';
+}
+
 // From an upstream whole-track grid's timestamps (ms) to the stored shape, or
-// null when the fit finds no pulse.
+// null when the fit finds no grid (gridMissReason says why).
 export function fitWholeTrackGrid(g: {
   beatsMs: readonly number[]; downbeatsMs: readonly number[]; durationMs: number;
   halfBarDrop?: HalfBarDrop | null;

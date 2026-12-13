@@ -17,7 +17,7 @@
 // the structure pass carries it, so a stored drop line the fit does not
 // reproduce shows up here as a moved bar line: the gap this mode measures.
 import { planHotMixSeam, type SeamInput, type SeamVerdict } from './hot-mix-seam.js';
-import { fitWholeTrackGrid } from './grid-fit.js';
+import { fitWholeTrackGrid, gridMissReason } from './grid-fit.js';
 import { gridDecision, shiftedSegments } from './grid-policy.js';
 import { gridPolicyOptions } from './grid-policy-options.js';
 import type { GridSegment, TrackGrid } from './library-db/grid.js';
@@ -49,7 +49,14 @@ export function sameBarLine(a: TrackGrid, b: TrackGrid): boolean {
 export function shadowSide(stored: TrackGrid, whole: WholeTrackBeatGrid | null): ShadowSide {
   if (!whole) return { ok: false, why: 'no whole-track grid' };
   const fit = fitWholeTrackGrid(whole);
-  if (!fit) return { ok: false, why: 'no steady pulse in the whole-track grid' };
+  if (!fit) {
+    return {
+      ok: false,
+      why: gridMissReason(whole.beatsMs) === 'no-beat'
+        ? 'too few beats in the whole-track grid'
+        : 'no steady tempo in the whole-track grid',
+    };
+  }
   const unshifted: TrackGrid = stored.barShift
     ? { ...stored, segments: shiftedSegments(stored.segments, -stored.barShift), barShift: 0 }
     : stored;

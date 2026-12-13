@@ -75,6 +75,17 @@ test('a side with no whole-track grid is named, and nothing compared', () => {
   assert.equal(rec.inCueDeltaMs, undefined);
 });
 
+test('a whole-track grid the fit refuses says why: too few beats, or no steady tempo', () => {
+  const few = { ...whole(124, 400, 480), beatsMs: [400, 884, 1368], downbeatsMs: [400] } as WholeTrackBeatGrid;
+  assert.deepEqual(shadowSide(A, few), { ok: false, why: 'too few beats in the whole-track grid' });
+  // Plenty of beats, 400 to 550 ms apart in irregular steps that share no
+  // common beat: no constant tempo holds half of them.
+  const beatsMs: number[] = [];
+  for (let i = 0, t = 0; i < 300; i++) beatsMs.push((t += 400 + ((i * 37) % 11) * 15));
+  const loose = { ...whole(124, 400, 480), beatsMs, downbeatsMs: [], durationMs: beatsMs[299] + 500 } as WholeTrackBeatGrid;
+  assert.deepEqual(shadowSide(A, loose), { ok: false, why: 'no steady tempo in the whole-track grid' });
+});
+
 test('refusals are reported, never compared', () => {
   const ok = planHotMixSeam(input(A, B));
   const no = { ok: false as const, reason: 'tempo gap too wide' };

@@ -20,7 +20,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { fitWholeTrackGrid, roundHalfEven } from '../src/music/grid-fit.js';
+import { GRID_MIN_BEATS, fitWholeTrackGrid, gridMissReason, roundHalfEven } from '../src/music/grid-fit.js';
 import { compareCase, type ParityCase } from './grid-fit-parity.js';
 
 const fixture = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures', 'grid-fit-parity.json'), 'utf8')) as { cases: ParityCase[] };
@@ -63,6 +63,41 @@ test('too few beats, or no pulse, is no grid', () => {
   assert.equal(fitWholeTrackGrid({ beatsMs: [0, 500, 1000], downbeatsMs: [0], durationMs: 2000 }), null);
   const scattered = Array.from({ length: 60 }, (_, i) => Math.round(1000 * Math.sqrt(i) * 7.3));
   assert.equal(fitWholeTrackGrid({ beatsMs: scattered, downbeatsMs: [], durationMs: 60_000 }), null);
+});
+
+// A seeded walk, so the take is the same on every run: mulberry32 + Box-Muller.
+function seededNormal(seed: number): () => number {
+  let s = seed >>> 0;
+  const u = () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return () => Math.sqrt(-2 * Math.log(1 - u())) * Math.cos(2 * Math.PI * u());
+}
+
+test('why no grid: too few beats is no-beat, a drifting tempo is no-steady-grid (grid_miss_reason)', () => {
+  const few = Array.from({ length: GRID_MIN_BEATS - 1 }, (_, i) => i * 500);
+  assert.equal(fitWholeTrackGrid({ beatsMs: few, downbeatsMs: [], durationMs: 10_000 }), null);
+  assert.equal(gridMissReason(few), 'no-beat');
+  // A live take like the ones the fit refuses (a real one: 1,086 beats over 8
+  // minutes, 29 % fitted), drawn looser than that one so the case sits well
+  // clear of GRID_MIN_COVERAGE on any seed: a tempo wandering +-3 BPM around
+  // 138, each beat played 25 ms either side.
+  const n = 1000;
+  const noise = seededNormal(7);
+  let t = 0;
+  const drift: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const bpm = 138 + 3 * Math.sin((10 * Math.PI * i) / (n - 1)) + 0.8 * noise();
+    t += 60 / bpm;
+    drift.push(Math.round((t + 0.025 * noise()) * 1000));
+  }
+  drift.sort((a, b) => a - b);
+  assert.equal(fitWholeTrackGrid({ beatsMs: drift, downbeatsMs: [], durationMs: Math.ceil(t * 1000) + 500 }), null);
+  assert.equal(gridMissReason(drift), 'no-steady-grid');
 });
 
 test('rounding is Python\'s: half to even', () => {
