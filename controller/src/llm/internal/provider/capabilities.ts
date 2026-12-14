@@ -8,7 +8,7 @@ import { OPENAI_COMPATIBLE_GATEWAYS, openaiCompatibleGateway, type GatewayReason
 import { llmBodyParamsBody } from '../../../settings/compat-params.js';
 import {
   MANUAL_THINKING_BUDGETS, MANUAL_THINKING_DEFAULT_BUDGET, claudeModelId, geminiModelId, gemmaModelId, manualThinkingClaudeModel, normalizeReasoningEffort,
-  geminiAlwaysThinksModelId, openaiModelId, openaiReasoningModelId, reasoningEffortOffered, type ReasoningEffort,
+  openaiModelId, openaiReasoningModelId, reasoningEffortOffered, type ReasoningEffort,
 } from '../../../schemas/reasoning.js';
 
 interface ThinkingArgs {
@@ -112,7 +112,10 @@ const NONE = (): ReasoningLevel | undefined => undefined;
 // "tool_choice: type "tool" and "any" are not supported for this model"). Fable
 // 5.0 still accepts tool_choice, but forced tools need thinking off, which it
 // cannot do — so one predicate covers both consequences: never send 'none',
-// never force a tool. Matched on the model id rather than the provider, because
+// never force a tool. One gateway is the exception to the first:
+// openaiModelsElseNone (Cheaper Inference) sends them 'none', because that
+// gateway answered it with a 200 on Sonnet and Opus 5.5 where 'minimal' was
+// never tried (#2564). Matched on the model id rather than the provider, because
 // these ids reach us through the native provider, OpenRouter/gateway
 // (`anthropic/claude-sonnet-5.5`) and OpenAI-compatible proxies alike.
 // Separators may be `-` or `.` (gateways spell versions with dots).
@@ -152,13 +155,18 @@ export const REASONING_RULES: Record<GatewayReasoningRule, ProviderCapabilities[
   // one-line review) otherwise thinks with the switch off; probed: DeepSeek,
   // Claude, GLM, Kimi, Qwen, Mistral, Grok, MiniMax, Llama and Gemini 2.x take
   // it. Gemini 3+ cannot stop thinking (400 on 'none') and Gemma 400s on any
-  // reasoning field (#1044), so both keep no field.
+  // reasoning field (#1044), so both keep no field. A Claude that cannot stop
+  // thinking (thinkingMandatoryModel) keeps 'none' too, not vendorRouted's
+  // 'minimal': that floor is for a proxy that turns 'none' into disabled
+  // thinking, which those models refuse, and Cheaper Inference answers 'none'
+  // on Sonnet 5.5 and Opus 5.5 with a 200 (probed, #2564), where 'minimal' was
+  // never tried.
   openaiModelsElseNone: (args) => {
     const { modelId, reasoning, forceNoThink, effort } = args;
     if (openaiModelId(modelId)) return REASONING_RULES.openaiModels(args);
     if (gemmaModelId(modelId)) return undefined;
     if (reasoning && !forceNoThink) return onLevel(effort, undefined);
-    return geminiAlwaysThinksModelId(modelId) ? undefined : 'none';
+    return cheaperInferenceGeminiRefusesNone(modelId) ? undefined : 'none';
   },
   // A gateway that serializes the level to whatever vendor the `provider/model`
   // id resolves to. Gemma downstreams are the exception, same 400 as the google
@@ -372,6 +380,17 @@ const THINKING_MANDATORY_GEMINI_RE = /gemini-(?:2[-.]5|3(?:[-.]\d+)?)-pro\b/i;
 
 export function thinkingMandatoryGeminiModel(modelId: string): boolean {
   return THINKING_MANDATORY_GEMINI_RE.test(String(modelId || ''));
+}
+
+// Cheaper Inference's own Gemini quirk, wider than the list above: it answers
+// 'none' with 400 "Gemini 3 thinking cannot be disabled" on every Gemini from
+// 3 on, Flash included, while 2.x takes it (probed, #2564). So
+// openaiModelsElseNone sends these ids no field with reasoning off. An id with
+// no generation number (gemini-exp-1206) counts too, which also sends nothing.
+const CHEAPER_INFERENCE_GEMINI_REFUSES_NONE_RE = /(?:^|\/)gemini-(?![12][.-])/i;
+
+export function cheaperInferenceGeminiRefusesNone(modelId: string): boolean {
+  return CHEAPER_INFERENCE_GEMINI_REFUSES_NONE_RE.test(String(modelId || ''));
 }
 
 // Body fields through which an operator already says how a hosted model

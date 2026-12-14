@@ -110,7 +110,11 @@ const db = await import('../src/music/library-db.js');
 const library = await import('../src/music/library.js');
 const settings = await import('../src/settings.js');
 const lastfm = await import('../src/music/lastfm.js');
-const { createLastfmPacer } = await import('../src/music/lastfm-pacer.js');
+const { createLastfmPacer, _setPacerDefaultsForTests } = await import('../src/music/lastfm-pacer.js');
+// A pass's own pacer waits 260 ms between requests and 5 s after a failure. The
+// fake answers at once, so only the test that pins the pace keeps them.
+const FAST_PACER = { minGapMs: 1, failureBackoffMs: 1, rateLimitBackoffMs: 1, maxBackoffMs: 4 };
+_setPacerDefaultsForTests(FAST_PACER);
 const runlog = await import('../src/music/run-log.js');
 const { compileRules, ruleMatches } = await import('../src/music/blocklist-rules.js');
 const { selectTrackTagIds } = await import('../src/music/enrich-scope.js');
@@ -496,7 +500,9 @@ test('a failed call is not memoised: one blip must not cost an artist\'s other r
   assert.equal(db.idsNeedingLastfmTrackTags().length, 1, 'only the row that hit the blip is still owed');
 });
 
-test('the pass stays at about 4 requests a second across its pool', async () => {
+test('the pass stays at about 4 requests a second across its pool', async (t) => {
+  _setPacerDefaultsForTests(null);
+  t.after(() => _setPacerDefaultsForTests(FAST_PACER));
   for (let i = 0; i < 9; i++) {
     seed(`t${i}`, `Artist ${i}`, `Song ${i}`);
   }
@@ -844,13 +850,13 @@ test('a row with no vector is never marked', async () => {
 test('a v33 database gains the column on its next open, with every row owed', async () => {
   seed('a', 'Act', 'Song', { tags: ['rock'] });
   const raw = db.requireDb();
-  assert.equal(raw.pragma('user_version', { simple: true }), 39);
+  assert.equal(raw.pragma('user_version', { simple: true }), 40);
   raw.exec('ALTER TABLE tracks DROP COLUMN lastfm_track_tags_at');
   raw.pragma('user_version = 36'); // fork: upstream's 33
   const dim = db.getEmbeddingDim()!;
   db.close();
   await db.open({ embeddingDim: dim, adoptStoredDim: true });
-  assert.equal(db.requireDb().pragma('user_version', { simple: true }), 39);
+  assert.equal(db.requireDb().pragma('user_version', { simple: true }), 40);
   assert.equal(row('a').lastfmTrackTagsAt, null);
   assert.deepEqual(row('a').lastfmTags, ['rock']);
   assert.deepEqual(db.idsNeedingLastfmTrackTags(), ['a']);

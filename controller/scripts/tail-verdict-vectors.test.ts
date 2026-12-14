@@ -72,9 +72,9 @@ beforeEach(() => {
 
 const version = () => db.requireDb().pragma('user_version', { simple: true });
 // Every migration after 32 runs on the same open, so a full open ends at the newest one.
-// Fork: upstream's steps 32-36 run here as 35-39 (library-db/schema.ts), so the
-// latest version is 39 and a wind-back stops at the fork's own step before it.
-const LATEST = 39;
+// Fork: upstream's steps 32-36 run here as 35-39 (library-db/schema.ts) and its 38 as 40, so the
+// latest version is 40 and a wind-back stops at the fork's own step before it.
+const LATEST = 40;
 const sung = (ms: number) => [{ startMs: 200_000, endMs: 200_000 + ms }];
 const outro = (vocalRanges?: unknown) => JSON.stringify({
   startMs: 180_000, ending: 'fade', ...(vocalRanges === undefined ? {} : { vocalRanges }),
@@ -197,6 +197,31 @@ test('it runs once, and a wound-back user_version only marks the same rows again
   await upgrade(27);
   assert.equal(version(), LATEST);
   assert.deepEqual(db.textVectorDirtyIds(), ['reported'], 'no wider than the first time');
+});
+
+// The earlier request branch also used version 32, for the language columns,
+// so a database that ran it never had develop's 32 marks. The columns tell it
+// apart from develop's own 32, which is left exactly as develop leaves it.
+test('a version-32 language-schema database still runs tail-vocal invalidation', async () => {
+  seed('legacy-language-v32', '[]', outro(sung(15_000)));
+
+  await upgrade(32);
+
+  assert.equal(version(), LATEST);
+  assert.deepEqual(db.textVectorDirtyIds(), ['legacy-language-v32']);
+});
+
+// Fork: upstream's 32 (the tail-vocal marks) is the fork's 35, and a fork
+// database at 32 is still owed them, so the database that must not be marked
+// a second time is one the fork's own step already moved to 35.
+test('a version-35 database from develop gets no second tail-vocal pass', async () => {
+  seed('develop-v32', '[]', outro(sung(15_000)));
+  db.requireDb().exec('ALTER TABLE tracks DROP COLUMN language_primary; ALTER TABLE tracks DROP COLUMN languages;');
+
+  await upgrade(35);
+
+  assert.equal(version(), LATEST);
+  assert.deepEqual(db.textVectorDirtyIds(), []);
 });
 
 test('a failure warns, the station still opens, and the later steps still run', async () => {

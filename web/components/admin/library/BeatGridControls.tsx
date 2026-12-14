@@ -69,6 +69,14 @@ export function preparesWholeGrids(status: Pick<Status, 'enabled' | 'shadow'> | 
   return !!status && (status.enabled || status.shadow === true);
 }
 
+/** The beat-grid figures the Library jobs board shows, off the same poll. */
+export function useBeatGridCoverage(): Pick<Status, 'enabled' | 'counts'> | null {
+  const { adminFetch, ready } = useLibrary();
+  const { data } = useBeatGrids(adminFetch, ready);
+  // Fork: a station preparing grids in shadow counts as preparing them.
+  return data ? { enabled: preparesWholeGrids(data), counts: data.counts } : null;
+}
+
 const help = 'Whole-track grids help transitions land on the beat, even when a track ends early. Legacy grids cover the beginning or end. When the mixer plays a track from the local MUSIC_LIBRARY_PATH mount, grid-based timing is skipped.';
 
 export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced: () => void; busy: boolean; analysisOff: boolean }) {

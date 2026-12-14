@@ -54,6 +54,7 @@ import { router as webhooksRoutes } from './routes/webhooks.js';
 import { router as scrobbleRoutes } from './routes/scrobble.js';
 import { router as likesRoutes } from './routes/likes.js';
 import { router as lyricsRoutes } from './routes/lyrics.js';
+import { router as nowPlayingPeaksRoutes } from './routes/now-playing-peaks.js';
 import { router as personasRoutes } from './routes/personas.js';
 import { router as stationLogoRoutes } from './routes/station-logo.js';
 import { router as showsRoutes } from './routes/shows.js';
@@ -151,6 +152,7 @@ app.use(webhooksRoutes);
 app.use(scrobbleRoutes);
 app.use(likesRoutes);
 app.use(lyricsRoutes);
+app.use(nowPlayingPeaksRoutes);
 app.use(personasRoutes);
 app.use(showsRoutes);
 app.use(steerRoutes);
@@ -231,6 +233,18 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
   // Layer persisted settings over the static config defaults
   try {
     await settings.load();
+    // Recommended defaults this upgrade turns on (settings/defaults-upgrade.ts),
+    // saved once before the mixer files are checked. A failed save leaves them
+    // on in memory and is tried again next boot; it never stops the boot.
+    try {
+      const upgraded = await settings.applyPendingDefaultsUpgrade();
+      if (upgraded) {
+        console.log(`[settings] ${upgraded}`);
+        queue.log('scheduler', upgraded);
+      }
+    } catch (err) {
+      console.warn(`[settings] could not save the recommended defaults: ${err instanceof Error ? err.message : String(err)}`);
+    }
     const s = settings.get();
     const { rewroteMountFiles, rewroteHotMix } = await settings.ensureLiquidsoapSettingsFile();
     // DJ Hot Mix's tempo stretch follows the saved shows; a mixer started
@@ -393,6 +407,15 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
     console.error('[tagger] restart recovery failed:', err.message);
   }
 
+  // The first analysis after setup, still owed when the controller stopped
+  // (setup/first-analysis.ts). After the orphan recovery above, so the slot it
+  // reads is this process's own; not awaited, since a try can probe the analyzer.
+  void import('./setup/first-analysis.js')
+    .then(({ resumeFirstAnalysisAtBoot }) => resumeFirstAnalysisAtBoot())
+    .catch((err: unknown) => {
+      console.error('[first-analysis] boot resume failed:', err instanceof Error ? err.message : err);
+    });
+
   // So a restart doesn't re-air the same "on this day" fact (#577).
   try {
     const n = loadCuriosityLedger();
@@ -406,6 +429,12 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
   // every restart (#1256). Bounded internally, so never a boot hang.
   await startListenerMonitor();
   queue.startWatcher();
+  // Open the library off the boot path, then stamp the seam read's BPM/key on
+  // rows that lack it: recovered ones, and a play the watcher saw before the
+  // library was open (#2584). Never fatal, never awaited.
+  void library.load()
+    .then(() => { queue.backfillLibraryMix(); })
+    .catch((err: any) => console.warn('[queue] library-mix backfill skipped:', err?.message));
   await startStreamIdleMonitor(async ({ showChanged }) => {
     if (!showChanged) return flushPendingAutoPlaylist();
     await resumeIntoAnotherShow({

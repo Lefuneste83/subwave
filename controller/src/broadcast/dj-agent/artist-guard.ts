@@ -208,6 +208,21 @@ export function drawRequestCandidate<T extends CandidateLike>(
   return { pick: first, withheld: null, skipped: 0, starved: true };
 }
 
+// The same draw over a pool that is already best-first, such as named
+// similarity: the best candidate that passes spacing wins, not a random one.
+export function drawRankedRequestCandidate<T extends CandidateLike>(
+  pool: readonly T[],
+  recentRoots: Set<string>,
+  isStandIn: (song: T) => boolean,
+): RequestDraw<T> {
+  const passes = (song: T) => !spacedOut(song, recentRoots, (s) => !isStandIn(s));
+  const first = pool[0] ?? null;
+  if (!first || passes(first)) return { pick: first, withheld: null, skipped: 0, starved: false };
+  const next = pool.findIndex(passes);
+  if (next < 0) return { pick: first, withheld: null, skipped: 0, starved: true };
+  return { pick: pool[next]!, withheld: first, skipped: next, starved: false };
+}
+
 // What the guard did, split by OUTCOME not cause: the call site only needs
 // "did the pick change, and does the slot still need filling". Every relaxation
 // reason is logged here.
@@ -317,8 +332,8 @@ export async function runArtistGuard<T extends CandidateLike>(
     // something it was offered even if the schema ever loosens.
     const altSong = repicked?.id ? alt.get(repicked.id) : null;
     if (altSong && repicked && alternativeArtist(altSong, pickRoot, avoidAnchorRoot)) {
-      logEvent('pick.artistGuard', { ...telemetry, relaxed: false, from: song.artist, to: altSong.artist, candidates: alt.size, recencySkipped: dropped, recencyStarved: starved, window });
-      log(`${label} "${song.artist}" avoided — re-picked "${altSong.title}" by ${altSong.artist} from ${alt.size} other-artist candidate(s)${dropped ? `, ${dropped} more skipped as recently-played artists` : ''}${starved ? ' (every alternative was recently played — recency window waived)' : ''}`);
+      logEvent('pick.artistGuard', { ...telemetry, relaxed: false, from: song.artist, to: altSong.artist, candidates: alt.size, recencySkipped: dropped, recencyStarved: starved, window, ...(repicked.soleCandidate ? { modelCall: false } : {}) });
+      log(`${label} "${song.artist}" avoided — re-picked "${altSong.title}" by ${altSong.artist} from ${alt.size} other-artist candidate(s)${repicked.soleCandidate ? ' (the only one, taken without a model call)' : ''}${dropped ? `, ${dropped} more skipped as recently-played artists` : ''}${starved ? ' (every alternative was recently played — recency window waived)' : ''}`);
       return { kind: 'repicked', object: repicked, song: altSong };
     }
   }

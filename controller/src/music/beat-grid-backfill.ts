@@ -15,6 +15,19 @@ import { RunLog, type RunLogPage } from '../broadcast/tagger-run-log.js';
 import type { TaggerEventKind } from './tagger-progress.js';
 import { backfillLine, waitLine, type BackfillLineResult } from './beat-grid-backfill-log.js';
 
+// The run's pacing: how long it sleeps while it waits (paused, not quiet, a
+// maintenance run, a busy grid or stems), and the pause after each track that
+// gives the now-playing watcher a chance to claim the slot. Tests shorten both.
+const WAIT_MS = 1500;
+const YIELD_MS = 1600;
+let waitMs = WAIT_MS;
+let yieldMs = YIELD_MS;
+
+export function _setBackfillPacingForTests(ms: { waitMs: number; yieldMs: number } | null): void {
+  waitMs = ms?.waitMs ?? WAIT_MS;
+  yieldMs = ms?.yieldMs ?? YIELD_MS;
+}
+
 const currentGrid = CURRENT_GRID_SQL;
 const libraryRows = GRID_LIBRARY_ROWS_SQL;
 
@@ -157,7 +170,7 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
           .catch(() => ({ outcome: 'failed' as const, reason: 'Analysis request failed.' }));
         if (result.outcome === 'conflict' && (result.code === 'grid-busy' || result.code === 'stems-busy')) {
           if (result.code === 'stems-busy') run.waiting = true;
-          await delay(1500);
+          await delay(waitMs);
           return 'again';
         }
         if (result.outcome === 'unavailable') throw new Error(result.reason);
@@ -187,11 +200,11 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
         const lane = async () => {
           try {
             while (going()) {
-              if (!(await gate(true))) { await delay(1500); continue; }
+              if (!(await gate(true))) { await delay(waitMs); continue; }
               if (!going() || next >= ids.length) return;
               const id = ids[next++];
               while (going() && (await measure(id, true)) === 'again') {
-                while (going() && !(await gate(true))) await delay(1500);
+                while (going() && !(await gate(true))) await delay(waitMs);
               }
             }
           } catch (error) {
@@ -214,18 +227,18 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
             const busy = maintenanceRunning();
             run.waiting = run.paused || !decision.proceed || busy;
             sayWait(run.paused ? 'paused' : !decision.proceed ? 'quiet' : busy ? 'maintenance' : null);
-            if (run.waiting) { await delay(1500); continue; }
+            if (run.waiting) { await delay(waitMs); continue; }
             if (run.status !== 'running') break;
             if (isHeld(id)) { run.skipped++; say('info', `Skipped · ${label(id)} · held back by a library walk`); break; }
             const started = performance.now();
             const result = await prepareWholeBeatGrid(id, 'gpu', refresh).catch(() => ({ outcome: 'failed' as const, reason: 'Analysis request failed.' }));
             if (result.outcome === 'conflict' && result.code === 'grid-busy') {
-              await delay(1500);
+              await delay(waitMs);
               continue;
             }
             if (result.outcome === 'conflict' && result.code === 'stems-busy') {
               run.waiting = true;
-              await delay(1500);
+              await delay(waitMs);
               continue;
             }
             if (result.outcome === 'unavailable') throw new Error(result.reason);
@@ -245,7 +258,7 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
             });
             report(id, result, performance.now() - started);
             // Give the now-playing watcher a chance to claim the slot.
-            if (run.status === 'running') await delay(1600);
+            if (run.status === 'running') await delay(yieldMs);
             break;
           }
           if (run.status !== 'running') break;

@@ -109,6 +109,7 @@ interface DjAgentOptions {
   // historical step. Opt-in per agent, OFF by default: a caller's step cap can
   // be load-bearing, so only pick/request ask for it.
   providerDiscoveryBudget?: boolean;
+  abortSignal?: AbortSignal;
 }
 
 // Operator-overridable via settings.llm.maxOutputTokens (#712); 0 keeps this
@@ -208,9 +209,14 @@ function deadlineError(message: string): Error {
   return err;
 }
 
-function runDeadlinedCall<T>(deadlineAt: number | undefined, kind: string, label: string, fn: (signal?: AbortSignal) => Promise<T>, firstAnswer?: FirstAnswerBudget): Promise<T> {
+function runDeadlinedCall<T>(deadlineAt: number | undefined, kind: string, label: string, fn: (signal?: AbortSignal) => Promise<T>, firstAnswer?: FirstAnswerBudget, parentSignal?: AbortSignal): Promise<T> {
+  const combine = (signal?: AbortSignal) => {
+    if (!parentSignal) return signal;
+    if (!signal) return parentSignal;
+    return AbortSignal.any([parentSignal, signal]);
+  };
   if (deadlineAt == null) {
-    return withTransientRetry(kind, () => fn());
+    return withTransientRetry(kind, () => fn(combine()), parentSignal);
   }
   const now = Date.now();
   const remaining = deadlineAt - now;
@@ -222,7 +228,7 @@ function runDeadlinedCall<T>(deadlineAt: number | undefined, kind: string, label
     return Promise.reject(deadlineError(`${kind} ${label} — no answer from this leg within its first-answer budget`));
   }
   return withDeadline(remaining, `${kind} ${label}`, (signal) =>
-    withTransientRetry(kind, () => fn(signal), signal),
+    withTransientRetry(kind, () => fn(combine(signal)), combine(signal)),
   watch ? { ms: watch.at - now, answered: watch.answered } : undefined);
 }
 
@@ -274,12 +280,12 @@ export function remainingDiscoverySteps(budget: number, carriedSteps: StepLike[]
 // finished carried into it.
 export const NATIVE_DEADLINE_SHARE = 0.5;
 
-async function runDeadlined(deadlineAt: number | undefined, kind: string, label: string, agent: AgentLike, messages: ModelMessage[], attempt?: ReturnType<typeof createAgentAttempt>, firstAnswer?: FirstAnswerBudget): Promise<AgentGenerateResult> {
+async function runDeadlined(deadlineAt: number | undefined, kind: string, label: string, agent: AgentLike, messages: ModelMessage[], attempt?: ReturnType<typeof createAgentAttempt>, firstAnswer?: FirstAnswerBudget, parentSignal?: AbortSignal): Promise<AgentGenerateResult> {
   try {
     return await runDeadlinedCall(deadlineAt, kind, label, (signal) => agent.generate({
       messages,
       ...(signal ? { abortSignal: signal } : {}),
-    }), firstAnswer);
+    }), firstAnswer, parentSignal);
   } catch (err) {
     if (attempt && ToolChoiceViolationError.isInstance(err)) return attempt.declined(err);
     throw err;
@@ -298,6 +304,7 @@ export async function djAgent({
   kind = 'sdk.djAgent',
   timeoutMs,
   providerDiscoveryBudget = false,
+  abortSignal = undefined,
   telemetry = {},
   // Caller acceptance check on the NATIVE path's object only — that branch
   // validates schema shape, not content, so a fabricated-but-well-formed answer
@@ -354,7 +361,7 @@ export async function djAgent({
         if (plan === 'object-via-tool') {
           lastVia = 'ai-sdk:tool';
           const { object, perf, warnings } = await runDeadlinedCall(deadlineAt, kind, 'agent object',
-            (signal) => objectViaToolCall(leg, { system, prompt: undefined, messages, schema, temperature, maxOutputTokens, signal, meter }), firstAnswer);
+            (signal) => objectViaToolCall(leg, { system, prompt: undefined, messages, schema, temperature, maxOutputTokens, signal, meter }), firstAnswer, abortSignal);
           return {
             value: { object, steps: 0, toolCalls: [], extras },
             via: lastVia,
@@ -413,7 +420,7 @@ export async function djAgent({
               // throw after every step was billed; nativeAttempt's callbacks
               // count each call as it ends and keep its trail.
             } as any);
-            const nr = await runDeadlined(nativeDeadlineAt, kind, 'native run', nativeAgent, messages, undefined, firstAnswer);
+            const nr = await runDeadlined(nativeDeadlineAt, kind, 'native run', nativeAgent, messages, undefined, firstAnswer, abortSignal);
             const nObj = nr.output;
             const nSteps = nr.steps?.length ?? 0;
             // Require a real discovery call: the cross-provider failure
@@ -536,7 +543,7 @@ export async function djAgent({
           // On the done-tool path the schema lives on `done`, so no agent output.
           ...(schema && !useDoneTool ? { output: Output.object({ schema }) } : {}),
         } as any);
-        let result = await runDeadlined(deadlineAt, kind, 'agent run', agent, baseMessages, mainAttempt, firstAnswer);
+        let result = await runDeadlined(deadlineAt, kind, 'agent run', agent, baseMessages, mainAttempt, firstAnswer, abortSignal);
         let steps = result.steps?.length ?? 0;
         // Only an accepted `done` is an answer. In ai@7 `staticToolCalls`
         // collects the calls of EVERY step, so on a stable-list run each early
@@ -596,7 +603,7 @@ export async function djAgent({
           const recoveryMessages = endOnUserTurn(priorMessages.length ? [...baseMessages, ...priorMessages] : baseMessages);
           const recoveryAttempt = createAgentAttempt(meter);
           result = await runDeadlined(deadlineAt, kind, 'agent recovery',
-            buildRecoveryAgent(leg, system, allTools, temperature, maxOutputTokens, forcedChoice, recoveryAttempt), recoveryMessages, recoveryAttempt, firstAnswer);
+            buildRecoveryAgent(leg, system, allTools, temperature, maxOutputTokens, forcedChoice, recoveryAttempt), recoveryMessages, recoveryAttempt, firstAnswer, abortSignal);
           steps = result.steps?.length ?? 0;
           captureTrail(result);
           noteIfDeclined('recovery', result);
@@ -616,7 +623,7 @@ export async function djAgent({
               const t = await runDeadlinedCall(deadlineAt, kind, 'agent terminal collapse',
                 (signal) => objectViaToolCall(leg, {
                   system, prompt, schema, temperature, maxOutputTokens, signal, meter,
-                }), firstAnswer);
+                }), firstAnswer, abortSignal);
               terminalObject = t.object;
               terminalPrompt = prompt;
               // A real model call the record should count.
