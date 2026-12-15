@@ -245,7 +245,10 @@ export async function prepareWholeBeatGrid(
     }
     const decodeError = decodeErrorOf((answer?.data as Record<string, unknown> | undefined)?.decode_error);
     if (answer?.status !== 'ok') {
-      return { outcome: 'failed', reason: 'The analyzer could not measure a whole-track beat grid.', ...(decodeError ? { decodeError } : {}) };
+      // The worker's own reason says why (a decode error, a rejected output);
+      // without it every failure read alike in the run log and the CSVs.
+      const why = typeof answer?.reason === 'string' && answer.reason.trim() ? ` (${answer.reason.trim()})` : '';
+      return { outcome: 'failed', reason: `The analyzer could not measure a whole-track beat grid${why}.`, ...(decodeError ? { decodeError } : {}) };
     }
     if (cached && sameSource(cached.source, beatGridSourceSchema.safeParse(answer.data?.beat_grid_source).data)) {
       return isCurrent() ? { outcome: 'reused', grid: cached } : sourceChanged;
