@@ -28,11 +28,12 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { listen as listenHttp } from './test-utils/http.js';
-import { createTempDir } from './test-utils/temp-dir.js';
+import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 
 const root = createTempDir(path.join(tmpdir(), 'subwave-backup-stream-'));
+after(() => removeTempDir(root));
 const stateRoot = path.join(root, 'state');
 mkdirSync(stateRoot);
 process.env.STATE_DIR = stateRoot;
