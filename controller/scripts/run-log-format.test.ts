@@ -167,6 +167,11 @@ test('replaced files: one plain line, the counts behind it only in debug', () =>
     f.replacedFilesLine({ changeTimes: { complete: true, futureDated: 0 }, replaced: 0, accepted: { count: 3, resent: 1 } }),
     'Replaced files: 3 accepted as they are — their analysis is kept, 1 with a new size gets its stems separated again',
   );
+  // Each signal is answered on its own, so one walk can clear and accept.
+  assert.equal(
+    f.replacedFilesLine({ changeTimes: { complete: true, futureDated: 0 }, replaced: 2, stems: { removed: 1, failed: 0 }, accepted: { count: 5, resent: 0 } }),
+    'Replaced files: 2 (same path, new audio) — their analysis is due again, 1 stem set dropped; 5 accepted as they are — their analysis is kept',
+  );
   assert.equal(
     f.replacedFilesLine({ changeTimes: { complete: true, futureDated: 0 }, replaced: 0, held: 1201 }),
     'Replaced files: 1,201 found — on hold until you answer (see the warning)',

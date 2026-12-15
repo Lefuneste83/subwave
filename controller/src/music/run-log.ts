@@ -18,8 +18,12 @@
 // One reporter per process: each CLI run is its own process. In-process
 // tests call `resetRunLog()`.
 
-import { eventsAreRelayed, reportEvent, type TaggerEventKind } from './tagger-progress.js';
+import { eventsAreRelayed, reportEvent, type TaggerEvent, type TaggerEventKind } from './tagger-progress.js';
 import * as F from './run-log-format.js';
+
+// What a line may carry beside its text: a hold, and a replaced-file hold's
+// candidates by signal (tagger-progress.ts TaggerEvent).
+type EventOpts = Pick<TaggerEvent, 'hold' | 'replaced'>;
 
 export interface StepDef {
   id: string;
@@ -34,7 +38,7 @@ export interface StepStart {
   at?: number;
 }
 
-type Sink = (kind: TaggerEventKind, text: string, opts: { hold?: boolean }) => void;
+type Sink = (kind: TaggerEventKind, text: string, opts: EventOpts) => void;
 
 const consoleSink: Sink = (kind, text, opts) => {
   if (eventsAreRelayed()) reportEvent({ kind, text, ...opts });
@@ -116,7 +120,7 @@ export class Step {
     if (this.r.progressDue(this.st, done, known)) this.r.emit('info', F.progressCountLine(done, what));
   }
 
-  problem(kind: F.ProblemKind, text: string, opts: { hold?: boolean } = {}): void {
+  problem(kind: F.ProblemKind, text: string, opts: EventOpts = {}): void {
     this.r.problem(kind, text, opts);
   }
 
@@ -186,7 +190,7 @@ export class RunLog {
     return r;
   }
 
-  emit(kind: TaggerEventKind, text: string, opts: { hold?: boolean } = {}): void {
+  emit(kind: TaggerEventKind, text: string, opts: EventOpts = {}): void {
     sink(kind, text, opts);
   }
 
@@ -227,7 +231,7 @@ export class RunLog {
     }
   }
 
-  problem(kind: F.ProblemKind, text: string, opts: { hold?: boolean } = {}): void {
+  problem(kind: F.ProblemKind, text: string, opts: EventOpts = {}): void {
     const line = F.problemLine(kind, text);
     this.warnings.push(line);
     this.emit(kind, line, opts);
@@ -275,7 +279,7 @@ export function step(id: string, title?: string): Step {
   return runLog.step(id, title);
 }
 
-export function problem(kind: F.ProblemKind, text: string, opts: { hold?: boolean } = {}): void {
+export function problem(kind: F.ProblemKind, text: string, opts: EventOpts = {}): void {
   runLog.problem(kind, text, opts);
 }
 

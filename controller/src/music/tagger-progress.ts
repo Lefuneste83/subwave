@@ -55,6 +55,9 @@ export interface TaggerEvent {
   // replaced-file clear). Kept once the run ends (broadcast/tagger.ts `holds`),
   // because such a run still exits 0 and nothing else would say so.
   hold?: boolean;
+  // A replaced-file hold's candidates by signal (#2549), so a client can
+  // recommend an answer without parsing `text` (broadcast/tagger.ts `replacedHold`).
+  replaced?: { bySize: number; byChangeTime: number };
 }
 
 export function reportEvent(e: Omit<TaggerEvent, 'at'>): void {

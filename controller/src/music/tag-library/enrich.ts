@@ -10,7 +10,7 @@ import * as db from '../library-db.js';
 import * as settings from '../../settings.js';
 import { createLastfmPacer, type LastfmPacer } from '../lastfm-pacer.js';
 import { enrichOwed, selectTrackTagIds } from '../enrich-scope.js';
-import { lastfmKeyRefusedLine, listAfterArtistLookup } from '../lastfm-tag-policy.js';
+import { lastfmKeySkippedLine, listAfterArtistLookup } from '../lastfm-tag-policy.js';
 import { reportProgress } from '../tagger-progress.js';
 import { mapPool, memoizeByKey } from '../../util/async-pool.js';
 import * as runlog from '../run-log.js';
@@ -176,16 +176,22 @@ export async function phaseEnrich(
       yearLookups: years, lastfmRefused: gate.refusal != null,
       ...(discogs ? { discogs: true, discogsLookups: discogs } : {}),
     }),
-    // A refused Last.fm key, or a Discogs pass that ended early (a refused
-    // token, a run of failures), left work owed: the step says so rather than
-    // reading as done.
-    outcome: gate.refusal || (discogs && (discogs.refused || discogs.gaveUp)) ? 'partial' : 'ok',
+    // A Last.fm key refused this run, or a Discogs pass that ended early (a
+    // refused token, a run of failures), left work owed: the step says so rather
+    // than reading as done. A key refused by an earlier run (lastfm.ts
+    // rememberedLastfmRefusal) is no news: its line already said why, as a note.
+    outcome: (gate.refusal && !gate.remembered) || (discogs && (discogs.refused || discogs.gaveUp)) ? 'partial' : 'ok',
   });
 }
 
-// The step's gate: its one line when Last.fm refuses the key (lastfm.ts).
+// The step's gate: its one line when Last.fm refuses the key (lastfm.ts). A
+// key refused by an earlier run is not asked again, and that is no news, so its
+// line is a note, not a warning on every run.
 function createStepKeyGate(): lastfm.LastfmKeyGate {
-  return lastfm.createLastfmKeyGate((refusal) => runlog.problem('warning', lastfmKeyRefusedLine(refusal)));
+  return lastfm.createLastfmKeyGate((refusal, remembered) => {
+    if (remembered) runlog.note(lastfmKeySkippedLine(refusal, true));
+    else runlog.problem('warning', lastfmKeySkippedLine(refusal, false));
+  });
 }
 
 // Track-level Last.fm tags, opt-in (embedding.enrichment.lastfmTrackTags). One

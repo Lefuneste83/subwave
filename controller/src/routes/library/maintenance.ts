@@ -9,7 +9,7 @@ import { exportAttentionCsv } from '../../music/library-overview.js';
 import { getTransitionReadiness } from '../../music/transition-readiness.js';
 import * as subsonic from '../../music/subsonic.js';
 import * as lastfm from '../../music/lastfm.js';
-import { lastfmKeyRefusedLine, listAfterArtistLookup } from '../../music/lastfm-tag-policy.js';
+import { lastfmKeySkippedLine, listAfterArtistLookup } from '../../music/lastfm-tag-policy.js';
 import { discogsTagsEnabled } from '../../music/discogs-tags.js';
 import { albumSearchFor, discogsAlbumKey } from '../../music/discogs-tags-policy.js';
 import { answerDiscogsAlbum, discogsAlbumJob } from '../../music/tag-library/discogs-tags-pass.js';
@@ -26,6 +26,7 @@ import {
   tagger, taggerView, startAnalyzer, startReconcile, taggerLogSince, taggerLogFiles, taggerLogFile,
 } from '../../broadcast/tagger.js';
 import { validateBody, validateBodyAsync } from '../../middleware/validate.js';
+import { parseReplacedAnswer } from '../../schemas/replaced-answer.js';
 import {
   beatGridBackfillBodySchema, beatGridBackfillPauseBodySchema, beatGridSettingsBodySchema,
   type BeatGridBackfillBody, type BeatGridSettingsBody,
@@ -331,8 +332,8 @@ router.post('/library/analyze', requireAdmin, (req, res) => {
 router.post('/library/reconcile', requireAdmin, (req, res) => {
   if (tagger.running) return res.status(409).json({ error: 'a tagger/analyzer run is already active', tagger });
   startReconcile({
-    confirmReplaced: req.body?.confirmReplaced === true,
-    acceptReplaced: req.body?.acceptReplaced === true,
+    confirmReplaced: parseReplacedAnswer(req.body?.confirmReplaced),
+    acceptReplaced: parseReplacedAnswer(req.body?.acceptReplaced),
     // Remove the rows a walk held back (a mass removal, music/prune-policy.ts).
     confirmPrune: req.body?.confirmPrune === true,
   });
@@ -402,9 +403,11 @@ router.post('/library/retag', requireAdmin, async (req, res) => {
         // else Navidrome's getArtistInfo2 (#532). With track tags on, the same
         // merge and the same write as its track pass: the upsert below then sees
         // an unchanged list and leaves the stamp alone. A key Last.fm refuses is
-        // said once, in the bulk run's words, and the second lookup isn't sent.
-        const gate = lastfm.createLastfmKeyGate((refusal) =>
-          queue.log('warn', `/library/retag ${id}: ${lastfmKeyRefusedLine(refusal)}`));
+        // said once, in the bulk run's words, and the second lookup isn't sent. A
+        // key refused earlier in the process sends nothing, and the click still
+        // says why.
+        const gate = lastfm.createLastfmKeyGate((refusal, remembered) =>
+          queue.log('warn', `/library/retag ${id}: ${lastfmKeySkippedLine(refusal, remembered)}`));
         if (trackTagsOn) {
           lastfmTags = db.recordLastfmTrackTags(id, await lastfm.getMergedTags(song.artist, song.title, { count: 10, gate }));
         } else {

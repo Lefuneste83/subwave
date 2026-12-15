@@ -241,14 +241,17 @@ export function replacedFilesLine(c: ReplacedCheck): string {
   if (c.walkedNothing) return 'Replaced files: not checked (the walk read nothing)';
   let what: string;
   if (c.held) what = `${fmtCount(c.held)} found — on hold until you answer (see the warning)`;
-  else if (c.accepted?.count) {
-    what = `${fmtCount(c.accepted.count)} accepted as they are — their analysis is kept` +
-      (c.accepted.resent ? `, ${fmtCount(c.accepted.resent)} with a new size ${c.accepted.resent === 1 ? 'gets its' : 'get their'} stems separated again` : '');
-  } else if (c.replaced) {
-    what = `${fmtCount(c.replaced)} (same path, new audio) — their analysis is due again` +
-      (c.stems?.removed ? `, ${fmtCount(c.stems.removed)} stem set${c.stems.removed === 1 ? '' : 's'} dropped` : '') +
-      (c.stems?.failed ? `, ${fmtCount(c.stems.failed)} stem folder${c.stems.failed === 1 ? '' : 's'} could not be removed` : '') +
-      (c.stems?.offline ? ` (the stems share is offline: ${shorten(c.stems.offline, 80)})` : '');
+  else if (c.accepted?.count || c.replaced) {
+    // Each signal is answered on its own (replaced-file-policy.ts), so one walk
+    // can clear the files whose size changed and accept the others.
+    what = [
+      c.replaced ? `${fmtCount(c.replaced)} (same path, new audio) — their analysis is due again` +
+        (c.stems?.removed ? `, ${fmtCount(c.stems.removed)} stem set${c.stems.removed === 1 ? '' : 's'} dropped` : '') +
+        (c.stems?.failed ? `, ${fmtCount(c.stems.failed)} stem folder${c.stems.failed === 1 ? '' : 's'} could not be removed` : '') +
+        (c.stems?.offline ? ` (the stems share is offline: ${shorten(c.stems.offline, 80)})` : '') : '',
+      c.accepted?.count ? `${fmtCount(c.accepted.count)} accepted as they are — their analysis is kept` +
+        (c.accepted.resent ? `, ${fmtCount(c.accepted.resent)} with a new size ${c.accepted.resent === 1 ? 'gets its' : 'get their'} stems separated again` : '') : '',
+    ].filter(Boolean).join('; ');
   } else what = c.changeTimes ? 'none since the last run' : 'none found';
   const notes = [
     c.changeTimes ? '' : 'checked by file size only — Navidrome\'s change times could not be read (the server is not Navidrome or did ' +

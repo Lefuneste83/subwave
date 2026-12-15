@@ -3515,6 +3515,33 @@ export function reasoningEffortOffered(leg: ReasoningEffortLeg | null | undefine
   }
 }
 
+// ─── from controller/src/schemas/replaced-answer.ts ──────────────────────
+
+// The operator's answer to a replaced-file hold (music/replaced-file-policy.ts),
+// as POST /library/reconcile and POST /tag-library take it in `confirmReplaced`
+// and `acceptReplaced` (#2549): `true` answers every candidate, and 'size' or
+// 'time' names the signal that found them. A named answer is about both signals:
+// `confirmReplaced: 'size'` clears the size candidates and accepts the
+// change-time ones, which is the same answer as `acceptReplaced: 'time'`. The
+// policy turns it into one verdict per signal (replacedSignalVerdicts).
+//
+// Lenient on purpose, like the `=== true` it replaces: a value that is not one of
+// these is no answer, never a 400, so a typo leaves the walk held (the safe
+// side: nothing is cleared or accepted that the operator did not name).
+
+/** The two signals that find a file replaced at the same path: its size, and Navidrome's change time. */
+export const REPLACED_SIGNALS = ['size', 'time'] as const;
+export type ReplacedSignal = (typeof REPLACED_SIGNALS)[number];
+
+export const replacedAnswerSchema = z.union([z.literal(true), z.enum(REPLACED_SIGNALS)]);
+export type ReplacedAnswerValue = z.infer<typeof replacedAnswerSchema>;
+
+/** A request body's value, or undefined for anything that is not an answer. */
+export function parseReplacedAnswer(raw: unknown): ReplacedAnswerValue | undefined {
+  const parsed = replacedAnswerSchema.safeParse(raw);
+  return parsed.success ? parsed.data : undefined;
+}
+
 // ─── from controller/src/schemas/request.ts ──────────────────────────────
 
 // Shared listener-request schema — POST /request's `{ text, name }`. Run at the
@@ -8157,6 +8184,7 @@ export const WEBHOOK_EVENTS = [
   'dj.say',              // station ID / weather / hourly — heavy-ducked voice
   'dj.link',              // between-track auto-DJ link — light-ducked voice
   'request.received',    // a listener submitted a request
+  'track.like',          // a song was liked: a listener's heart or the operator's, once per new like
   // The same speech as dj.say/dj.link, but as a WINDOW rather than a ping:
   // start carries the measured duration, end fires when the words finish (#1382).
   // Subscribe to these instead of dj.* when you need the segment's real extent.

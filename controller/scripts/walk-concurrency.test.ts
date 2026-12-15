@@ -159,11 +159,11 @@ test('walkNavidrome stores the same rows at concurrency 4 as at 1, and a failed 
   failAlbum = null;
   latencyMs = 2;
   process.env.NAVIDROME_WALK_CONCURRENCY = '1';
-  const serial = await quiet(() => walkNavidrome({ confirmReplaced: false, acceptReplaced: false }));
+  const serial = await quiet(() => walkNavidrome({ replacedAnswer: {} }));
   const serialRows = dump();
   db.getDb()!.exec('DELETE FROM tracks');
   process.env.NAVIDROME_WALK_CONCURRENCY = '4';
-  const ahead = await quiet(() => walkNavidrome({ confirmReplaced: false, acceptReplaced: false }));
+  const ahead = await quiet(() => walkNavidrome({ replacedAnswer: {} }));
   assert.equal(ahead.walked, expected.length);
   assert.equal(serial.walked, expected.length);
   assert.deepEqual([...ahead.liveIds], [...serial.liveIds]);
@@ -171,7 +171,7 @@ test('walkNavidrome stores the same rows at concurrency 4 as at 1, and a failed 
   assert.equal(serialRows.length, expected.length);
 
   failAlbum = 'al15';
-  await assert.rejects(quiet(() => walkNavidrome({ confirmReplaced: false, acceptReplaced: false })), /Incomplete Navidrome walk: album al15/);
+  await assert.rejects(quiet(() => walkNavidrome({ replacedAnswer: {} })), /Incomplete Navidrome walk: album al15/);
   failAlbum = null;
   delete process.env.NAVIDROME_WALK_CONCURRENCY;
   latencyMs = 15;
