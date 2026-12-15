@@ -569,6 +569,8 @@ test('a decode error the analyzer reports rides the preparation, kept or refused
     const refused = await prepareWholeBeatGrid('decode-mid', 'auto', true);
     assert.equal(refused.outcome, 'failed');
     assert.deepEqual('decodeError' in refused && refused.decodeError, { kind: 'mid', atMs: 700, endMs: 2000 });
+    assert.equal('reason' in refused && refused.reason,
+      'The analyzer could not measure a whole-track beat grid (ffmpeg failed).', 'the worker\'s own reason says why');
     decodeRefused = false;
     decodeNote = null;
     db.upsertTrackMeta('decode-clean', file);
