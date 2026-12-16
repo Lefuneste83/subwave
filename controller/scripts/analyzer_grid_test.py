@@ -415,6 +415,23 @@ s3 = {"anchor_s": s0, "period_s": p1, "first_k": 0, "last_k": 799, "hits": 800,
 m = aw._merge_resumed_grids([g, s3], aw.GRID_TOLERANCE_S)
 check("merge: a join whose line misses its beats is refused", len(m) == 2, len(m))
 check("merge: the output segments carry no beat lists", all("ks" not in sg and "ts" not in sg for sg in aw.fit_grid(real, None)["segments"]))
+# A short later part back on an early line never drops a longer body between
+# (a real club track's shape: 53-beat intro, 459-beat body 97 ms off it, 36
+# back on the intro's line, 246 more 40 ms off, an 18-beat tail): the old
+# merge kept 115 of 812 beats, no grid.
+pj, jumping, kk = 60 / 125, [], 0
+for n, off in ((53, 0.0), (459, 0.097), (36, 0.0), (246, 0.04), (18, 0.0)):
+    for _ in range(n):
+        jumping.append(0.2 + kk * pj + off)
+        kk += 1
+f = aw.fit_grid(np.asarray(jumping), None)
+check("merge: a short return keeps the body between", f is not None and [sg["hits"] for sg in f["segments"]] == [53, 459, 36, 246, 18],
+      None if f is None else [sg["hits"] for sg in f["segments"]])
+# A breakdown shorter than the part the beat comes back with is still dropped.
+bd = np.asarray([0.2 + k * pj + (pj / 2 if 200 <= k < 213 else 0) for k in range(513)])
+f = aw.fit_grid(bd, None)
+check("merge: a short breakdown is still the lost beat", f is not None and [sg["hits"] for sg in f["segments"]] == [500],
+      None if f is None else [sg["hits"] for sg in f["segments"]])
 
 print("grid_answer")
 b = grid(124.0, 0.48, 400, jitter_ms=6)
@@ -448,12 +465,22 @@ check("miss: under GRID_MIN_BEATS detections is no-beat", aw.fit_grid(few, None)
       and aw.grid_miss_reason(few) == "no-beat", aw.grid_miss_reason(few))
 # A live take, modelled on a real one the fit refused (Beat This! found 1,086
 # beats over 8 minutes, 5-95 % of the spacings within 0.42-0.46 s, 29 % fitted):
-# a tempo wandering +-2 BPM around 138, each beat played 10 ms either side.
+# a tempo wandering +-2 BPM around 138, each beat played 10 ms either side. No
+# one line holds it: whatever the fit finds is short pieces, never a main
+# segment spanning much of the take (which the controller's grid policy would
+# trust with bars). Before the merge guard the old merge's over-dropping left
+# no grid at all; that was an accident of the merge, not the rule.
 rng = np.random.default_rng(7)
 bpm = 138.0 + 2.0 * np.sin(np.linspace(0, 10 * np.pi, 1000)) + rng.normal(0, 0.8, 1000)
 drift = np.sort(np.cumsum(60.0 / bpm) + rng.normal(0, 0.010, 1000))
-check("miss: a drifting tempo fits no grid", aw.fit_grid(drift, None) is None, aw.fit_grid(drift, None))
+f = aw.fit_grid(drift, None)
+main_share = 0.0 if f is None else (f["segments"][f["main_segment"]]["last_k"]
+                                    * f["segments"][f["main_segment"]]["period_s"] / float(drift[-1]))
+check("miss: a drifting tempo has no long steady line", main_share < 0.2, main_share)
 check("miss: ... and says no-steady-grid", aw.grid_miss_reason(drift) == "no-steady-grid", aw.grid_miss_reason(drift))
+# No pulse at all: plenty of beats, no grid.
+scattered = np.sort(rng.uniform(0, 300, 1000))
+check("miss: beats with no pulse fit no grid", aw.fit_grid(scattered, None) is None, aw.fit_grid(scattered, None))
 
 _real_gridder, _real_decode = aw.get_gridder, aw.decode_mono
 
@@ -479,8 +506,8 @@ def _facet_with(beats, seconds=300.0):
 
 check("facet: few beats answers no-beat", _facet_with(few) == {"status": "unmeasurable", "reason": "no-beat"},
       _facet_with(few))
-check("facet: a drifting tempo answers no-steady-grid",
-      _facet_with(drift) == {"status": "unmeasurable", "reason": "no-steady-grid"}, _facet_with(drift))
+check("facet: beats with no pulse answer no-steady-grid",
+      _facet_with(scattered) == {"status": "unmeasurable", "reason": "no-steady-grid"}, _facet_with(scattered))
 check("facet: a steady track still answers ok", _facet_with(grid(124.0, 0.5, 400))["status"] == "ok",
       _facet_with(grid(124.0, 0.5, 400)).get("status"))
 

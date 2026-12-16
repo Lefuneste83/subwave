@@ -171,8 +171,14 @@ function mergeResumedGrids(segs: FitSegment[], tol: number): FitSegment[] {
   let out: FitSegment[] = [];
   for (const s of segs) {
     let joined = false;
+    // A join drops fewer beats, at any tempo, than the two parts it joins
+    // hold: more is the music itself with its line moved, not a breakdown
+    // (analyze_worker.py _merge_resumed_grids).
+    let between = 0;
     for (let gi = out.length - 1; gi >= 0; gi--) {
       const g = out[gi];
+      if (gi < out.length - 1) between += out[gi + 1].hits;
+      if (between >= g.hits + s.hits) continue;
       if (Math.abs(s.period / g.period - 1) > GRID_SAME_TEMPO) continue;
       const k = (s.anchor - g.anchor) / g.period;
       const kr = roundHalfEven(k);
