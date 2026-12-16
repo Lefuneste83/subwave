@@ -1122,6 +1122,19 @@ tempo from it (`mixTempoOf` wants a whole grid). `npm run grid-apply` applies a
 flip either way (off writes the head's tempo back). Measured on the station's
 12,757 held grids on 16 Dec: 2,295 within 2 % of the head, 1,995 at 2–10 %,
 2,432 at half.
+**Unknown tempo for untrusted tracks (fork, `audio.unknownTempoTiming`, off by
+default).** Two kinds of track keep a head tempo nothing vouches for: an
+unmeasurable grid (Beat This found no steady pulse; its raw beats on these
+keep regular gaps on only ~95 of 5,492), and a held grid whose tempo, folded by
+octaves, is neither the head's, 4:3 nor 3:2 of it (one of the two is wrong and
+nothing says which). With the switch on, `music/timing-tempo-policy.ts` makes
+that tempo unknown to on-air timing only: `queue.mixAnalysisFor` hands out
+`bpm: null` with `tempoUnknown`, the tail tempo follows, and stem-blend stands
+down, so every reader takes its existing no-tempo fallback (time-based
+crossfade, fixed effect periods, no loop). `mixCompat` judges such a seam on
+the key alone, never as a tempo clash; a track with no tempo that is not
+marked scores as before. Read at air time, so a flip applies at once. Display,
+search, picks and prompts keep the stored tempo.
 **The half-bar case.** Beat This! often cannot tell beat 1 from beat 3 in the
 body of a 4/4 track: its downbeats land on phase p and p+2 alternately, the
 single-phase agreement falls under 0.75, and the track had no bars (no

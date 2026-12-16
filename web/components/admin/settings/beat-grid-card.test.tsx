@@ -1,5 +1,5 @@
 // Settings → Beat grids (BeatGridsSection): the Playback card (BeatGridCard)
-// with the five audio.* beat-grid switches, moved off Broadcast & mixer, the
+// with the six audio.* beat-grid switches, moved off Broadcast & mixer, the
 // Hot Mix readiness card, and the documentation and Scanning cards inside a
 // Documentation disclosure. Rendered to static markup,
 // because web has no DOM harness; the toggle is driven through the same
@@ -24,7 +24,7 @@ import { cardAnchor } from '../ui';
 import { SectionChromeProvider } from './section-chrome';
 import type { FormState } from './shared';
 
-const IDS = ['barsOnMainSegment', 'barsFromKicks', 'beatThisTempo', 'percussionPhaseStored', 'wholeTrackGridShadow'] as const;
+const IDS = ['barsOnMainSegment', 'barsFromKicks', 'beatThisTempo', 'unknownTempoTiming', 'percussionPhaseStored', 'wholeTrackGridShadow'] as const;
 
 function render(form: FormState): string {
   return renderToStaticMarkup(createElement(BeatGridCard, { form, setForm: () => {} }));
@@ -60,7 +60,7 @@ test('hydration: only a stored true is on, absent and malformed are off', () => 
   assert.equal(prod.transitions.percussionPhaseStored, false);
 });
 
-test('the Playback card renders the five switches, each reflecting the saved value, with its help', () => {
+test('the Playback card renders the six switches, each reflecting the saved value, with its help', () => {
   const html = render(settingsForm({ audio: { barsOnMainSegment: true, barsFromKicks: true, percussionPhaseStored: false } }));
   assert.match(html, /data-card="playback"/);
   assert.deepEqual(BEAT_GRID_FIELDS.map(f => f.id), [...IDS]);
@@ -81,7 +81,7 @@ test('the Playback card renders the five switches, each reflecting the saved val
   assert.match(html, /npm run analyze -- --facets structure/);
   assert.match(html, /npm run perc-phase/);
   assert.match(html, /On Hot Mix shows/);
-  assert.equal((html.match(/Off by default/g) ?? []).length, 5);
+  assert.equal((html.match(/Off by default/g) ?? []).length, 6);
 });
 
 test('the Beat grids page: Playback, Hot Mix readiness, then the Documentation disclosure, each switch from the form', () => {
@@ -94,8 +94,8 @@ test('the Beat grids page: Playback, Hot Mix readiness, then the Documentation d
   assert.equal(stateOf(html, 'barsFromKicks'), 'on');
   assert.equal(stateOf(html, 'percussionPhaseStored'), 'on');
   // The header counts the SAVED switches.
-  assert.match(html, /2 of 5/);
-  assert.match(renderPage(form, {}), /0 of 5/);
+  assert.match(html, /2 of 6/);
+  assert.match(renderPage(form, {}), /0 of 6/);
   // The documentation names what the operator needs, in plain words.
   const doc = html.slice(order[2], order[3]);
   for (const words of [
@@ -135,7 +135,7 @@ test('in the Settings panel the Documentation disclosure starts closed, the swit
   assert.doesNotMatch(closed, /data-card="scanning"/);
 });
 
-test('a toggle dirties Beat grids only, and its save posts exactly the five switches under audio', () => {
+test('a toggle dirties Beat grids only, and its save posts exactly the six switches under audio', () => {
   const baseline = settingsForm({ audio: { barsOnMainSegment: true, barsFromKicks: true, stemCache: true, stemCacheGb: 20 } });
   const grids = sectionById('beatgrids')!.formKeys;
   const broadcast = sectionById('broadcast')!.formKeys;
@@ -145,7 +145,7 @@ test('a toggle dirties Beat grids only, and its save posts exactly the five swit
   assert.deepEqual(dirtyPaths(form, baseline, broadcast), []);
   assert.deepEqual(dirtyPaths(form, baseline, stems), []);
   const { patch, fieldErrors } = beatGridsSavePayload(form);
-  assert.deepEqual(patch, { audio: { barsOnMainSegment: true, barsFromKicks: true, beatThisTempo: false, percussionPhaseStored: true, wholeTrackGridShadow: false } });
+  assert.deepEqual(patch, { audio: { barsOnMainSegment: true, barsFromKicks: true, beatThisTempo: false, unknownTempoTiming: false, percussionPhaseStored: true, wholeTrackGridShadow: false } });
   assert.deepEqual(fieldErrors, {});
   // Switching one off posts false (the controller's patch registry takes a boolean).
   assert.equal(beatGridsSavePayload(withBeatGridSwitch(baseline, 'barsFromKicks', false)).patch.audio.barsFromKicks, false);

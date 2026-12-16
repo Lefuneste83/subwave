@@ -83,7 +83,9 @@ export async function maybeRenderBlend(
   // A blend always starts at or after the outro wind-down, so a trimmed end
   // at/before it can only cut the clip's source region. Exact test post-render.
   if (opts.outTrimEndSec != null && opts.outTrimEndSec <= (out.outro.startMs ?? 0) / 1000) return null;
-  // Tempo gate: near-locked or clean half/double only.
+  // Tempo gate: near-locked or clean half/double only, and never across a
+  // tempo nothing vouches for (music/timing-tempo-policy.ts).
+  if (library.timingTempoUnknownFor(outTrack) || library.timingTempoUnknownFor(inTrack)) return null;
   if (mix.bpmCompat(out.outro.bpm ?? out.bpm, inn.bpm) < BPM_COMPAT_MIN) return null;
   // Cache-hit-only: both windows must already be separated.
   const [haveTail, haveHead] = await Promise.all([

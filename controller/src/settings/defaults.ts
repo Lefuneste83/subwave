@@ -814,6 +814,10 @@ export const DEFAULTS = {
     // the tempo alone, beats, bars and Hot Mix untouched. Off: the head's
     // tempo, as before; `npm run grid-apply` applies a flip either way.
     beatThisTempo: false,
+    // On-air timing treats a tempo nothing vouches for as unknown: an
+    // unmeasurable grid, or a held one unrelated to the head's tempo
+    // (music/timing-tempo-policy.ts). Off: the stored tempo, as before.
+    unknownTempoTiming: false,
     // A Hot Mix seam the live beat-phase check refuses may be aligned on each
     // track's stored percussion phase (`npm run perc-phase`):
     // music/percussion-phase-policy.ts. Off: the live check alone, as before.

@@ -1269,6 +1269,9 @@ export const audioPatchSchema = settingsBlockOf({
   // Beat This's tempo for held grids (controller music/beat-this-tempo-policy.ts):
   // off by default.
   beatThisTempo: settingsBoolLike(),
+  // Unknown tempo for on-air timing where nothing vouches for it (controller
+  // music/timing-tempo-policy.ts): off by default.
+  unknownTempoTiming: settingsBoolLike(),
   // The Hot Mix seam's stored percussion phase (controller
   // music/percussion-phase-policy.ts): off by default.
   percussionPhaseStored: settingsBoolLike(),

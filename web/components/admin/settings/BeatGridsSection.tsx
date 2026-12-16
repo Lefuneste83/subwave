@@ -11,7 +11,7 @@
 // controls) and what measures them (Scanning, no station-wide control: the
 // passes follow the shows, and the model is the analyzer's ANALYZE_GRID_MODEL).
 //
-// The page's save posts exactly those five switches (save-payload.ts
+// The page's save posts exactly those six switches (save-payload.ts
 // beatGridsSavePayload); Stems posts its own audio.* keys and Broadcast &
 // mixer none, so no save commits or marks clean another page's edit. Per-show
 // Hot Mix fields (hotMix.phraseMix, preferPhraseReady, phraseBars) stay in the
@@ -227,7 +227,7 @@ export function BeatGridDocCard() {
         <div className="grid gap-2">
           <Heading>Rolling back</Heading>
           <div className="field-hint">
-            Switching any of the five switches off applies at once. After a bar or tempo switch goes off,{' '}
+            Switching any of the six switches off applies at once. After a bar or tempo switch goes off,{' '}
             <code>npm run grid-apply</code> writes the earlier bars or tempo back; what was measured under it is
             kept, unused, and read again if the switch comes back on. The drum timing needs nothing more.{' '}
             <code>npm run grid-apply -- --revert</code> puts the basic analysis&rsquo;s own tempo and bars

@@ -1562,9 +1562,12 @@ class Queue {
     // record. Feeds the ending-aware exit canvas + the chop-over-fade veto.
     const outro = track.outro ?? rec?.outro ?? null;
     const ending = outro?.ending === 'fade' || outro?.ending === 'cold' ? outro.ending : null;
-    const base = (track.bpm != null || track.musicalKey != null)
+    const own = (track.bpm != null || track.musicalKey != null)
       ? { bpm: track.bpm ?? null, key: track.musicalKey ?? null }
       : { bpm: rec?.bpm ?? null, key: rec?.musicalKey ?? null };
+    // A tempo nothing vouches for is unknown to timing (music/timing-tempo-policy.ts).
+    const tempoUnknown = library.timingTempoUnknownFor(track);
+    const base = tempoUnknown ? { ...own, bpm: null } : own;
     // Boundary keys (feature: key ranges) — what mixCompat actually compares
     // across a seam: this track's opening key when it's the incoming side, its
     // ending key when it's the outgoing one. Fall back to the dominant key.
@@ -1576,6 +1579,7 @@ class Queue {
       keyStart: mix.openingKeyFrom(keyRanges, base.key),
       keyEnd: mix.endingKeyFrom(keyRanges, durMs, base.key),
       ending,
+      ...(tempoUnknown ? { tempoUnknown: true as const } : {}),
       // Sung ending (tail vocal ranges vs the wind-down) — feeds the
       // vocal-tail exit shaping + the chop-over-voice veto.
       vocalTail: mix.vocalTailFor(outro?.vocalRanges, outro?.startMs),
@@ -2057,7 +2061,8 @@ class Queue {
         if (bodyLufs == null && item.track.id) bodyLufs = library.get(item.track.id)?.loudnessLufs ?? null;
         // Bar-snap to the TAIL tempo when measured — outros drift/ritard.
         const exitSecs = mix.endingCrossSecondsFor(
-          { bpm: outro.bpm ?? next.bpm, key: next.key, ending: outro.ending },
+          // An unknown tempo (next.tempoUnknown) is unknown at the tail too.
+          { bpm: next.tempoUnknown ? null : outro.bpm ?? next.bpm, key: next.key, ending: outro.ending },
           windDownSec,
           { maxSec, tailLufs: outro.lufs ?? null, bodyLufs, vocalTail: next.vocalTail, audibleEnd },
         );
