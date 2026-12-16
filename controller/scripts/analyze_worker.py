@@ -2235,14 +2235,31 @@ def _merge_resumed_grids(segs, tol_s):
     joined to 826 beats at 125.00 put the line at 124.83, beats up to 120 ms
     off it (median residual 115 ms), and Hot Mix seams drifted ~40 ms across
     a blend. A merged line whose median residual is over `tol_s` is refused,
-    so a join never makes the fit worse than its parts."""
+    so a join never makes the fit worse than its parts.
+
+    A join drops fewer beats than the two parts it joins hold. What lay
+    between was meant to be a breakdown, short next to the music around it;
+    a join that drops more is throwing away the music itself (the beat with
+    its line moved), not the lost beat. Without that, a short later part
+    landing on an early line threw away the body of the track: on a 125 BPM
+    club track, a 36-beat segment joined back to the 53-beat intro dropped
+    the 459 beats between, an 18-beat tail then dropped 246 more, and 820 of
+    838 beats on a grid became 115 (14 %, no grid). Every tempo counts: a
+    1,021-beat body 0.3 % off an 8-beat return was dropped the same way. A
+    refused join keeps looking further back, and a further one drops more,
+    so the count runs over everything between."""
     import numpy as np
 
     out = []
     for s in segs:
         joined = False
+        between = 0
         for gi in range(len(out) - 1, -1, -1):
             g = out[gi]
+            if gi < len(out) - 1:
+                between += out[gi + 1]["hits"]
+            if between >= g["hits"] + s["hits"]:
+                continue
             if abs(s["period_s"] / g["period_s"] - 1) > GRID_SAME_TEMPO:
                 continue
             k = (s["anchor_s"] - g["anchor_s"]) / g["period_s"]

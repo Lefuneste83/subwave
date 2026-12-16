@@ -20,7 +20,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { GRID_MIN_BEATS, fitWholeTrackGrid, gridMissReason, roundHalfEven } from '../src/music/grid-fit.js';
+import { GRID_MIN_BEATS, fitGrid, fitWholeTrackGrid, gridMissReason, roundHalfEven } from '../src/music/grid-fit.js';
+import { gridDecision } from '../src/music/grid-policy.js';
+import type { TrackGrid } from '../src/music/library-db/grid.js';
 import { compareCase, type ParityCase } from './grid-fit-parity.js';
 
 const fixture = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures', 'grid-fit-parity.json'), 'utf8')) as { cases: ParityCase[] };
@@ -83,9 +85,11 @@ test('why no grid: too few beats is no-beat, a drifting tempo is no-steady-grid 
   assert.equal(fitWholeTrackGrid({ beatsMs: few, downbeatsMs: [], durationMs: 10_000 }), null);
   assert.equal(gridMissReason(few), 'no-beat');
   // A live take like the ones the fit refuses (a real one: 1,086 beats over 8
-  // minutes, 29 % fitted), drawn looser than that one so the case sits well
-  // clear of GRID_MIN_COVERAGE on any seed: a tempo wandering +-3 BPM around
-  // 138, each beat played 25 ms either side.
+  // minutes, 29 % fitted), drawn looser than that one: a tempo wandering +-3
+  // BPM around 138, each beat played 25 ms either side. No one line holds it:
+  // whatever the fit finds is short pieces, and the grid policy trusts it with
+  // no bars (before the merge guard, the old merge's over-dropping left no
+  // grid at all: an accident of the merge, not the rule).
   const n = 1000;
   const noise = seededNormal(7);
   let t = 0;
@@ -96,8 +100,44 @@ test('why no grid: too few beats is no-beat, a drifting tempo is no-steady-grid 
     drift.push(Math.round((t + 0.025 * noise()) * 1000));
   }
   drift.sort((a, b) => a - b);
-  assert.equal(fitWholeTrackGrid({ beatsMs: drift, downbeatsMs: [], durationMs: Math.ceil(t * 1000) + 500 }), null);
+  const fit = fitWholeTrackGrid({ beatsMs: drift, downbeatsMs: [], durationMs: Math.ceil(t * 1000) + 500 });
+  assert.ok(fit == null || (fit.mainShare ?? 0) < 0.2, `main share ${fit?.mainShare}`);
+  if (fit) assert.equal(gridDecision({ ...fit, status: 'ok', applied: 0 } as unknown as TrackGrid, 138).bars, false);
   assert.equal(gridMissReason(drift), 'no-steady-grid');
+});
+
+// The shape of a real 125 BPM club track whose beat line jumps a few times
+// (Tanzmann & Voight, Lady Colt): a 53-beat intro, the 459-beat body 97 ms
+// off it, 36 beats back on the intro's line, 246 more 40 ms off, an 18-beat
+// tail on the intro's line again. The merge joined the 36 back to the intro
+// and dropped the body between as "the lost beat", the tail then dropped the
+// 246: 115 beats of 812 on a grid, no grid at all.
+const jumpingLine = (): number[] => {
+  const p = 60 / 125;
+  const beats: number[] = [];
+  let k = 0;
+  for (const [n, off] of [[53, 0], [459, 0.097], [36, 0], [246, 0.04], [18, 0]]) {
+    for (let i = 0; i < n; i++, k++) beats.push(0.2 + k * p + off);
+  }
+  return beats;
+};
+
+test('a short part landing back on an early line never drops the longer body between', () => {
+  const fit = fitGrid(jumpingLine(), null);
+  assert.ok(fit, 'a grid');
+  assert.equal(fit.coverage, 1);
+  assert.deepEqual(fit.segments.map((s) => s.hits), [53, 459, 36, 246, 18]);
+});
+
+test('a breakdown shorter than the part the beat comes back with is still the lost beat', () => {
+  // 200 beats, 13 of a breakdown half a beat off, then 300 back on the line.
+  const p = 60 / 125;
+  const beats: number[] = [];
+  for (let k = 0; k < 513; k++) beats.push(0.2 + k * p + (k >= 200 && k < 213 ? p / 2 : 0));
+  const fit = fitGrid(beats, null);
+  assert.ok(fit);
+  assert.deepEqual(fit.segments.map((s) => s.hits), [500]);
+  assert.equal(fit.segments[0].lastK, 512);
 });
 
 test('rounding is Python\'s: half to even', () => {
