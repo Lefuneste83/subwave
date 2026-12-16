@@ -1382,6 +1382,8 @@ export async function load() {
       barsFromKicks: stored.audio?.barsFromKicks === true,
       // Likewise (music/beat-this-tempo-policy.ts).
       beatThisTempo: stored.audio?.beatThisTempo === true,
+      // Likewise (music/timing-tempo-policy.ts).
+      unknownTempoTiming: stored.audio?.unknownTempoTiming === true,
       // Likewise: absent or malformed is off, every seam's beat phase the
       // live check's alone (music/percussion-phase-policy.ts).
       percussionPhaseStored: stored.audio?.percussionPhaseStored === true,
@@ -2698,6 +2700,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       'barsOnMainSegment',
       'barsFromKicks',
       'beatThisTempo',
+      'unknownTempoTiming',
       'percussionPhaseStored',
     ] as const) {
       if (au[k] !== undefined) (next.audio as Record<string, unknown>)[k] = au[k];

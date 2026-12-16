@@ -27,6 +27,7 @@
 // measurements (tracks.clearTrackAudio), an ID rotation moves it (the new id's
 // own row wins, id-adoption.ts), and a pruned track takes it along.
 
+import type { TimingTempoFacts } from '../timing-tempo-policy.js';
 import type Database from 'better-sqlite3';
 import { requireDb } from './handle.js';
 import { gridDecision, shiftedSegments } from '../grid-policy.js';
@@ -336,6 +337,15 @@ export function mixTempoFacts(id: string): MixTempoRow | null {
   ).get(id) as { bpm: number | null; g_status: GridStatus | null; g_applied: number | null } | undefined;
   if (!r) return null;
   return { bpm: r.bpm, grid: r.g_status == null ? null : { status: r.g_status, applied: appliedOf(r.g_applied) } };
+}
+
+// The grid facts music/timing-tempo-policy.ts judges a stored tempo by.
+export function timingTempoFacts(id: string): TimingTempoFacts | null {
+  const r = requireDb().prepare(
+    `SELECT t.bpm AS storedBpm, g.status AS status, g.applied AS applied, g.bpm AS gridBpm
+     FROM tracks t LEFT JOIN track_grid g ON g.track_id = t.id WHERE t.id = ?`,
+  ).get(id) as TimingTempoFacts | undefined;
+  return r ?? null;
 }
 
 // Every applied grid's MixTempoRow, for the show editor's Hot Mix count: one

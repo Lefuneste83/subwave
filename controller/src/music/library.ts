@@ -20,6 +20,8 @@ import { curveOutro, tailFromCurveOn } from './tail-levels.js';
 import type { TrackOutro } from './library-db/types.js';
 import { clearWalk } from './library-walk.js';
 import { mixTempoOf } from './hot-mix-policy.js';
+import { timingTempoUnknown } from './timing-tempo-policy.js';
+import * as settings from '../settings.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 
 let loaded = false;
@@ -217,6 +219,17 @@ export function bpmKeyFor(track: any): { bpm: number | null; key: string | null;
 export function mixTempoFor(track: any): number | null {
   if (!loaded || !track?.id) return null;
   return mixTempoOf(db.mixTempoFacts(track.id));
+}
+
+// Whether on-air timing must treat this track's stored tempo as unknown
+// (music/timing-tempo-policy.ts), under `audio.unknownTempoTiming`. False for a
+// track with no library row or no id: the stored tempo, as before.
+export function timingTempoUnknownFor(track: any): boolean {
+  if (!loaded || !track?.id) return false;
+  const on = settings.get()?.audio?.unknownTempoTiming === true;
+  // Off skips the read: this runs several times per seam.
+  if (!on) return false;
+  return timingTempoUnknown(db.timingTempoFacts(track.id), on);
 }
 
 // What a History row of a DJ Hot Mix seam shows beside its tier: the track's

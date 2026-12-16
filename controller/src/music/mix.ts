@@ -13,6 +13,10 @@ export interface Analysis {
   ending?: 'fade' | 'cold' | null;
   // Whether the ENDING is sung. absent/null = unknown.
   vocalTail?: boolean | null;
+  // The tempo is deliberately unknown (music/timing-tempo-policy.ts): `bpm`
+  // is null, and mixCompat judges the seam on the key alone rather than as a
+  // tempo clash. Absent everywhere else, so a track with no tempo scores as before.
+  tempoUnknown?: true;
 }
 
 // Duck-typed mirror of library-db's TrackKeyRange (no imports here).
@@ -242,6 +246,7 @@ export function stepsCompat(steps: number | null): number {
 // the whole-window dominant keys.
 export function mixCompat(cur: Analysis, next: Analysis): number {
   const keys = seamKeys(cur, next);
+  if (cur.tempoUnknown || next.tempoUnknown) return keyCompat(keys.from, keys.to);
   return weighCompat(bpmCompat(cur.bpm, next.bpm), keyCompat(keys.from, keys.to));
 }
 
