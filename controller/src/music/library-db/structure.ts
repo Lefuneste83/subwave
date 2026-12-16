@@ -184,6 +184,7 @@ const STRUCTURE_GRID_JSON = `(SELECT json_object('status', g.status, 'bpm', g.bp
       'downbeatHalfbar', g.downbeat_halfbar, 'downbeatDropDb', g.downbeat_drop_db, 'downbeatPhase', g.downbeat_phase,
       'mainShare', g.main_share, 'residualMs', g.residual_ms,
       'kickShift', g.kick_shift, 'kickVerdict', g.kick_verdict, 'kickAt', g.kick_at,
+      'tempoRefBpm', g.tempo_ref_bpm, 'tempoRefAt', g.tempo_ref_at,
       'headBpm', CASE WHEN g.applied = 1 THEN g.head_bpm ELSE tracks.bpm END,
       'decodedMs', g.decoded_ms, 'measuredAt', g.measured_at)
       FROM track_grid g WHERE g.track_id = tracks.id)`;
@@ -254,6 +255,7 @@ function gridShapeOfJson(json: string): { grid: GridShape; headBpm: number | nul
         mainShare: num(v.mainShare), residualMs: num(v.residualMs),
         kickShift: num(v.kickShift), kickVerdict: typeof v.kickVerdict === 'string' ? v.kickVerdict : null,
         kickAt: typeof v.kickAt === 'string' ? v.kickAt : null,
+        tempoRefBpm: num(v.tempoRefBpm), tempoRefAt: typeof v.tempoRefAt === 'string' ? v.tempoRefAt : null,
         measuredAt: typeof v.measuredAt === 'string' ? v.measuredAt : undefined,
       },
       headBpm: num(v.headBpm),

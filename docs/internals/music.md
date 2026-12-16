@@ -1086,6 +1086,28 @@ tempo decides on the coverage alone. `gridDecision(g, headBpm)` takes it;
 `applyGridToTrack` and the grid report pass it. The 23 Nov production count:
 5,104 grids held by coverage alone, of which 2,799 within 4 % and 80 at 4–10 %
 of the head, the rest metrical disagreements left held.
+**Another version of the song (fork).** A covered grid about twice the head
+(×1.85–2.15) still replaces it, since the head is the one an octave off more
+often, except when another version of the same song sides with the head
+(`music/tempo-reference-policy.ts`): the lead artist's matching key
+(`recency.artistRootKey`) and the title without bracketed suffixes or a trailing
+version note (generic titles such as "Untitled" or "Track 03" key nothing),
+whose own grid is applied and within 10 % of its own head. The head, when it is
+nearer that version's tempo (log scale; several versions give their median) and
+within 20 % of it, holds the grid (`tempo: another version of the song at … BPM
+sides with the head's …`), and so its bars. Only ever towards the head and only
+ever down: a reference never doubles a tempo (on the 16 Dec dry run every one
+that would have was itself on the wrong octave, Karmacoma 70.5 → 143.6; every
+halving was right, Close To Me 185 → 92), and a version siding with the grid,
+or none, leaves the decision as it was. The reference is
+gathered as the grid is applied (`library-db/tempo-reference.ts`, the only
+writer of `track_grid.tempo_ref_bpm`/`tempo_ref_at`), stamped with the grid
+measurement it was gathered on, and read by every caller of `gridDecision`
+through the row; `npm run grid-apply` builds the library's index once and
+reports it (`tempo_ref`). Measured 16 Dec: 12 % of the octave cases have such a
+version, and there the grid was right 9 times in 10; the case it settles is a
+live instrumental at 187.6 from its grid against 92.3 from its head, the
+studio take at 105.28.
 **The half-bar case.** Beat This! often cannot tell beat 1 from beat 3 in the
 body of a 4/4 track: its downbeats land on phase p and p+2 alternately, the
 single-phase agreement falls under 0.75, and the track had no bars (no

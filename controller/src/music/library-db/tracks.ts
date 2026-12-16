@@ -12,6 +12,7 @@ import {
   deleteStructureRow, recordStructureFailure, recordStructureUnmeasurable, writeStructure, type StructureAnswer,
 } from './structure.js';
 import { deleteGridRow, forgetGridHead, getGrid, recordGridFailure, recordGridUnmeasurable, setGridApplied, setGridOutro, writeGrid, type GridAnswer, type TrackGrid } from './grid.js';
+import { refreshTempoReference, type TempoReferenceIndex } from './tempo-reference.js';
 import { gridBarsWithin, gridBeatsWithin, gridDecision, gridTempoWithin, headWindowEndMs, type GridDecision } from '../grid-policy.js';
 import { gridPolicyOptions } from '../grid-policy-options.js';
 import type { FileInfo, TagWrite, TrackEnrichment, TrackKeyRange, TrackMeta, TrackOutro, TrackPaceSpan, TrackRecord, TrackRow, TrackSection } from './types.js';
@@ -1711,12 +1712,15 @@ export function writeStructureResult(id: string, r: StructureResult, gridAt: str
 // marks the text vector like any measurement.
 export type GridApplyOutcome = 'applied' | 'held' | 'restored' | 'reverted' | 'none';
 
-export function applyGridToTrack(id: string, opts: { force?: boolean } = {}): GridApplyOutcome {
+export function applyGridToTrack(id: string, opts: { force?: boolean; tempoRefs?: TempoReferenceIndex } = {}): GridApplyOutcome {
   const d = requireDb();
   return d.transaction((): GridApplyOutcome => {
-    const g = getGrid(id, d);
-    if (!g) return 'none';
-    if (g.applied === -1 && !opts.force) return 'reverted';
+    const stored = getGrid(id, d);
+    if (!stored) return 'none';
+    if (stored.applied === -1 && !opts.force) return 'reverted';
+    // Another version of the song, gathered fresh for the decision below and
+    // stored with it, so every reader decides as this write did.
+    const g = refreshTempoReference(d, id, stored, opts.tempoRefs);
     const row = d.prepare('SELECT bpm, beats_json, bars_json FROM tracks WHERE id = ?').get(id) as
       { bpm: number | null; beats_json: string | null; bars_json: string | null } | undefined;
     if (!row) return 'none';

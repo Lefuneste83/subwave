@@ -25,6 +25,9 @@
 //     reported as `no grid` and left alone.
 //   `--report <csv>`: (apply mode) one row per track run: the stored BPM
 //     before and after, the head's and the grid's tempo and their ratio, the
+//     tempo another version of the song vouches for (`tempo_ref`, empty with
+//     none: tempo-reference-policy.ts holds a grid a factor of two off the
+//     head when that version sides with the head), the
 //     grid's coverage and steady share, applied before/after, the outcome,
 //     which rule passed the tempo (`coverage`, or `refine` under the coverage
 //     gate), what stayed held, and the Sound: tempo word before/after. With
@@ -116,7 +119,7 @@ export function readIdsFile(path: string): string[] {
 }
 
 export const REPORT_COLUMNS = [
-  'id', 'artist', 'title', 'bpm_before', 'bpm_after', 'head_bpm', 'grid_bpm', 'grid_vs_head', 'coverage', 'steady_share',
+  'id', 'artist', 'title', 'bpm_before', 'bpm_after', 'head_bpm', 'grid_bpm', 'grid_vs_head', 'tempo_ref', 'coverage', 'steady_share',
   'applied_before', 'applied_after', 'outcome', 'tempo_rule', 'held', 'tempo_word_before', 'tempo_word_after', 'bars_rule',
   'kick_group', 'kick_verdict', 'kick_shift', 'kick_entries', 'kick_why',
 ] as const;
@@ -213,7 +216,7 @@ export function kickOutcomeOf(id: string, g: TrackGrid, head: number | null): Ki
 const sameStored = (g: TrackGrid, s: KickOutcome['stored']) =>
   s != null && g.kickShift === s.shift && g.kickVerdict === s.verdict && g.kickAt === s.at;
 
-function applyOne(id: string, dryRun: boolean, wantRow: boolean): {
+function applyOne(id: string, dryRun: boolean, wantRow: boolean, tempoRefs: db.TempoReferenceIndex): {
   outcome: string; refined: boolean; mainSegment: boolean; kick: string | null; row: ReportRow | null;
 } {
   let g: TrackGrid | null = db.getGrid(id);
@@ -232,6 +235,11 @@ function applyOne(id: string, dryRun: boolean, wantRow: boolean): {
       g = db.getGrid(id)!;
     }
   }
+  // Another version of the song (tempo-reference-policy.ts), as the write
+  // below gathers it: in memory for the decision and the report, stored by
+  // applyGridToTrack when written.
+  const tempoRef = db.tempoReferenceFor(db.requireDb(), id, tempoRefs);
+  g = { ...g, tempoRefBpm: tempoRef, tempoRefAt: tempoRef == null ? null : g.measuredAt };
   const decision = gridDecision(g, head, gridPolicyOptions());
   const wasApplied = g.applied === 1;
   let outcome: string;
@@ -242,7 +250,7 @@ function applyOne(id: string, dryRun: boolean, wantRow: boolean): {
       ? { bpm: g.bpm, applied: 1 }
       : { bpm: wasApplied ? g.headBpm : before?.bpm ?? null, applied: 0 };
   } else {
-    const written = db.applyGridToTrack(id, { force: true });
+    const written = db.applyGridToTrack(id, { force: true, tempoRefs });
     // The structure facet's no-bars reading follows the switches: re-derived.
     db.syncTrackFacets(id);
     outcome = outcomeOf(decision, wasApplied, false, written);
@@ -257,6 +265,7 @@ function applyOne(id: string, dryRun: boolean, wantRow: boolean): {
     head_bpm: head,
     grid_bpm: g.bpm,
     grid_vs_head: g.bpm != null ? r2(headRatio(g.bpm, head)) : null,
+    tempo_ref: tempoRef,
     coverage: g.coverage,
     steady_share: r2(decision.steadyShare),
     applied_before: g.applied,
@@ -311,8 +320,11 @@ export function runGridApply(opts: GridApplyOptions): { counts: Record<string, n
   } else {
     // A sample runs every listed id (an unmeasured one reported as such);
     // the whole run, every measured grid.
+    // The versions' references, gathered once for the run (the library as it
+    // stood when the run started).
+    const tempoRefs = db.tempoReferenceIndex(db.requireDb());
     for (const id of only ?? db.measuredGridIds()) {
-      const r = applyOne(id, opts.dryRun, !!opts.reportPath);
+      const r = applyOne(id, opts.dryRun, !!opts.reportPath, tempoRefs);
       bump(r.outcome);
       if (r.refined) refined += 1;
       if (r.mainSegment) mainSegment += 1;

@@ -95,6 +95,12 @@ export interface TrackGrid {
   kickShift?: number | null;
   kickVerdict?: string | null;
   kickAt?: string | null;
+  // Another version of the same song's tempo (music/tempo-reference-policy.ts),
+  // stored by library-db/tempo-reference.ts as the grid is applied, with the
+  // measured_at it was gathered on (one on another measurement is ignored).
+  // Null when no other version vouches for a tempo. Optional, as the kick's.
+  tempoRefBpm?: number | null;
+  tempoRefAt?: string | null;
   // The beats `segments`' downbeats were moved by on this read: the accepted
   // kick shift while `audio.barsFromKicks` is on, else 0 (toGrid).
   barShift?: number;
@@ -151,14 +157,18 @@ export function ensureGridTable(d: Database.Database): void {
     downbeat_phase     TEXT,
     kick_shift         INTEGER,
     kick_verdict       TEXT,
-    kick_at            TEXT
+    kick_at            TEXT,
+    tempo_ref_bpm      REAL,
+    tempo_ref_at       TEXT
   ) WITHOUT ROWID`);
   // The ending's columns, then the half-bar case's, then the kick case's,
-  // came after the table shipped: added in place (null on every row before).
+  // then the version reference's, came after the table shipped: added in
+  // place (null on every row before).
   const cols = new Set((d.prepare('PRAGMA table_info(track_grid)').all() as Array<{ name: string }>).map((c) => c.name));
   for (const [c, type] of [['head_outro_json', 'TEXT'], ['grid_outro_json', 'TEXT'],
     ['downbeat_halfbar', 'REAL'], ['downbeat_drop_db', 'REAL'], ['downbeat_phase', 'TEXT'],
-    ['kick_shift', 'INTEGER'], ['kick_verdict', 'TEXT'], ['kick_at', 'TEXT']] as const) {
+    ['kick_shift', 'INTEGER'], ['kick_verdict', 'TEXT'], ['kick_at', 'TEXT'],
+    ['tempo_ref_bpm', 'REAL'], ['tempo_ref_at', 'TEXT']] as const) {
     if (!cols.has(c)) d.exec(`ALTER TABLE track_grid ADD COLUMN ${c} ${type}`);
   }
 }
@@ -231,6 +241,7 @@ interface GridRow {
   applied: number; head_bpm: number | null; head_beats_json: string | null; head_bars_json: string | null;
   head_outro_json: string | null; grid_outro_json: string | null;
   kick_shift?: number | null; kick_verdict?: string | null; kick_at?: string | null;
+  tempo_ref_bpm?: number | null; tempo_ref_at?: string | null;
 }
 
 // The stored segments, malformed ones dropped (also read by structure.ts).
@@ -262,6 +273,7 @@ function toGrid(r: GridRow): TrackGrid {
     headBeatsJson: r.head_beats_json, headBarsJson: r.head_bars_json,
     headOutroJson: r.head_outro_json ?? null, gridOutroJson: r.grid_outro_json ?? null,
     kickShift: r.kick_shift ?? null, kickVerdict: r.kick_verdict ?? null, kickAt: r.kick_at ?? null,
+    tempoRefBpm: r.tempo_ref_bpm ?? null, tempoRefAt: r.tempo_ref_at ?? null,
     barShift: 0,
   };
   const opts = gridPolicyOptions();
@@ -388,6 +400,12 @@ export function setGridOutro(d: Database.Database, id: string, headJson: string 
   d.prepare('UPDATE track_grid SET head_outro_json = ?, grid_outro_json = ? WHERE track_id = ?').run(headJson, gridJson, id);
 }
 
+// Another version's tempo (tempo-reference.ts, the only writer), with the
+// grid measurement it was gathered on; null clears it.
+export function setGridTempoRef(d: Database.Database, id: string, bpm: number | null, at: string | null): void {
+  d.prepare('UPDATE track_grid SET tempo_ref_bpm = ?, tempo_ref_at = ? WHERE track_id = ?').run(bpm, at, id);
+}
+
 // ID rotation: the old id's row moves to the new id unless it has its own.
 // The columns are named on both sides: a positional copy depends on the
 // table's physical column order, which columns added in place
@@ -397,7 +415,7 @@ const GRID_COPY_COLUMNS = [
   'status', 'version', 'reason', 'attempts', 'engine', 'model', 'bpm', 'beats_per_bar', 'segments_json',
   'coverage', 'residual_ms', 'downbeat_agreement', 'downbeat_halfbar', 'downbeat_drop_db', 'downbeat_phase',
   'main_share', 'decoded_ms', 'measured_at', 'applied', 'head_bpm', 'head_beats_json', 'head_bars_json', 'head_outro_json',
-  'grid_outro_json', 'kick_shift', 'kick_verdict', 'kick_at',
+  'grid_outro_json', 'kick_shift', 'kick_verdict', 'kick_at', 'tempo_ref_bpm', 'tempo_ref_at',
 ].join(', ');
 export function moveGridRow(d: Database.Database, oldId: string, newId: string): void {
   d.prepare(`INSERT OR IGNORE INTO track_grid (track_id, ${GRID_COPY_COLUMNS})
