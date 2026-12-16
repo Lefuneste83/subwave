@@ -129,3 +129,20 @@ test('the crossfade: an unknown tempo never bar-snaps', () => {
   assert.ok(off(known!) <= 0.05, `snapped: ${known}`);
   assert.ok(off(unknown!) > 0.05, `not snapped: ${unknown}`);
 });
+
+// controller/CLAUDE.md: load() composes each section by hand, so a field it
+// drops validates and saves, then vanishes on the next cold load. Both B41
+// switches survive one.
+test('both B41 switches survive a cold load', async () => {
+  const { setCache } = await import('../src/settings/store.js');
+  await settings.update({ audio: { unknownTempoTiming: true, beatThisTempo: true } } as never);
+  setCache(null);
+  await settings.load();
+  assert.equal(settings.get().audio.unknownTempoTiming, true);
+  assert.equal(settings.get().audio.beatThisTempo, true);
+  await settings.update({ audio: { unknownTempoTiming: false, beatThisTempo: false } } as never);
+  setCache(null);
+  await settings.load();
+  assert.equal(settings.get().audio.unknownTempoTiming, false);
+  assert.equal(settings.get().audio.beatThisTempo, false);
+});
