@@ -1266,6 +1266,9 @@ export const audioPatchSchema = settingsBlockOf({
   barsOnMainSegment: settingsBoolLike(),
   // Bars from the kicks (controller music/bar-phase-policy.ts): off by default.
   barsFromKicks: settingsBoolLike(),
+  // Beat This's tempo for held grids (controller music/beat-this-tempo-policy.ts):
+  // off by default.
+  beatThisTempo: settingsBoolLike(),
   // The Hot Mix seam's stored percussion phase (controller
   // music/percussion-phase-policy.ts): off by default.
   percussionPhaseStored: settingsBoolLike(),

@@ -1380,6 +1380,8 @@ export async function load() {
       barsOnMainSegment: stored.audio?.barsOnMainSegment === true,
       // Likewise (music/grid-policy.ts, the kick case).
       barsFromKicks: stored.audio?.barsFromKicks === true,
+      // Likewise (music/beat-this-tempo-policy.ts).
+      beatThisTempo: stored.audio?.beatThisTempo === true,
       // Likewise: absent or malformed is off, every seam's beat phase the
       // live check's alone (music/percussion-phase-policy.ts).
       percussionPhaseStored: stored.audio?.percussionPhaseStored === true,
@@ -2695,6 +2697,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       'stemOrphanPurgeEnabled',
       'barsOnMainSegment',
       'barsFromKicks',
+      'beatThisTempo',
       'percussionPhaseStored',
     ] as const) {
       if (au[k] !== undefined) (next.audio as Record<string, unknown>)[k] = au[k];

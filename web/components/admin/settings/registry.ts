@@ -58,8 +58,8 @@ export const STEM_FORM_KEYS = [
 // (beatGridsSavePayload). Read by the section's dirty check and its SaveBar's
 // error scope.
 export const BEAT_GRID_FORM_KEYS = [
-  'transitions.barsOnMainSegment', 'transitions.barsFromKicks', 'transitions.percussionPhaseStored',
-  'transitions.wholeTrackGridShadow',
+  'transitions.barsOnMainSegment', 'transitions.barsFromKicks', 'transitions.beatThisTempo',
+  'transitions.percussionPhaseStored', 'transitions.wholeTrackGridShadow',
 ] as const;
 
 // `satisfies`, never a `readonly SectionSpec[]` annotation: the annotation
@@ -417,6 +417,7 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Grid and structure scans', section: 'beatgrids', card: 'Scanning', keywords: 'beat this analyzer scan measure facets grid structure model small0 final0 analyze_grid_model heavy image with_beat_grid' },
   { label: 'Bars from the steady main section', section: 'beatgrids', card: 'Playback', keywords: 'beat grid bars downbeat main segment phrase mix hot mix grid-apply' },
   { label: 'Find beat 1 from the kick drum', section: 'beatgrids', card: 'Playback', keywords: 'beat grid bars downbeat kick phase phrase mix hot mix grid-apply' },
+  { label: 'Tempo from the whole track', section: 'beatgrids', card: 'Playback', keywords: 'beat this tempo bpm librosa whole track held grid grid-apply' },
   { label: 'Line up the drums from stored measurements', section: 'beatgrids', card: 'Playback', keywords: 'percussion phase drums offset align seam hot mix perc-phase' },
   { label: 'Compare transitions on whole-track grids (test)', section: 'beatgrids', card: 'Playback', keywords: 'whole track grid shadow compare test hot mix seam' },
   { label: 'Crossfade curve', section: 'broadcast', card: 'Crossfade', keywords: 'equal power linear dip fade shape' },

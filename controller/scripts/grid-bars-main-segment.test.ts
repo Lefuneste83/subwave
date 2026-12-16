@@ -109,12 +109,14 @@ test('off decides exactly as before the switch, on a fixture table', () => {
   for (const [g, head] of FIXTURES) {
     const today = todayDecision(g, head);
     for (const opts of [undefined, {}, { barsOnMainSegment: false }, { barsOnMainSegment: 'true' as unknown as boolean }]) {
-      const { mainSegment, kick: _kick, ...rest } = P.gridDecision(g, head, opts);
+      // The Beat This tempo case has its own switch, off here.
+      const { mainSegment, kick: _kick, tempoOnly, ...rest } = P.gridDecision(g, head, opts);
+      assert.equal(tempoOnly, false);
       assert.deepEqual(rest, today, `off: ${JSON.stringify([g?.coverage, head, opts])}`);
       assert.equal(mainSegment, false);
     }
     // On changes nothing but the rescued rows, and only their bars and message.
-    const { kick: _onKick, ...on } = P.gridDecision(g, head, ON);
+    const { kick: _onKick, tempoOnly: _onTempo, ...on } = P.gridDecision(g, head, ON);
     if (on.mainSegment) {
       rescuedOn += 1;
       assert.deepEqual({ ...on, bars: false, held: today.held, mainSegment: false }, { ...today, mainSegment: false });

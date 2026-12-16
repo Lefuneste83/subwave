@@ -16,6 +16,9 @@
 // - barsFromKicks (music/bar-phase-policy.ts, the kick case): off ignores the
 //   stored verdicts at once; on needs the analyzer image with kick masks and
 //   the grid-apply / analyze --facets structure passes (docs/internals/music.md).
+// - beatThisTempo (music/beat-this-tempo-policy.ts): the tempo alone of a
+//   held grid; nothing changes until `npm run grid-apply` writes it, and off
+//   then writes the head's tempo back.
 // - percussionPhaseStored (music/percussion-phase-policy.ts): read by the
 //   queue when it plans a Hot Mix seam, so it applies from the next seam; it
 //   only has values for tracks `npm run perc-phase` measured.
@@ -29,7 +32,7 @@ import { fieldAria } from '../../../lib/form';
 import { Card, Seg } from '../ui';
 import type { FormState, FormUpdater } from './shared';
 
-export type BeatGridSwitch = 'barsOnMainSegment' | 'barsFromKicks' | 'percussionPhaseStored' | 'wholeTrackGridShadow';
+export type BeatGridSwitch = 'barsOnMainSegment' | 'barsFromKicks' | 'beatThisTempo' | 'percussionPhaseStored' | 'wholeTrackGridShadow';
 
 export const BEAT_GRID_FIELDS: readonly { id: BeatGridSwitch; label: string; hint: ReactNode }[] = [
   {
@@ -60,6 +63,20 @@ export const BEAT_GRID_FIELDS: readonly { id: BeatGridSwitch; label: string; hin
         <code>npm run grid-apply</code> once more. Switching it off goes back to the
         analyzer&rsquo;s own bar lines at once; <code>npm run grid-apply</code> then tidies the
         stored bars.
+      </>
+    ),
+  },
+  {
+    id: 'beatThisTempo',
+    label: 'Tempo from the whole track',
+    hint: (
+      <>
+        For a track whose beat grid is not trusted for its bars, takes the tempo the beat grid
+        measured over the whole track instead of the one read from its first 40 seconds, when the
+        two agree within 10&nbsp;% or the first is double the grid&rsquo;s. Only the tempo changes:
+        the track&rsquo;s beats and bars stay as they are, and Hot Mix still leaves it out. Off by
+        default. After switching it on or off, run <code>npm run grid-apply</code>; nothing changes
+        before that.
       </>
     ),
   },

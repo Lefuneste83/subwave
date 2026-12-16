@@ -809,6 +809,11 @@ export const DEFAULTS = {
     // Off: the decision before it, and every structure measured under it is
     // refused at once; `npm run grid-apply` then writes today's bars back.
     barsFromKicks: false,
+    // Beat This's tempo for a track whose grid is held, when it reads the
+    // head's tempo more finely or half of it (music/beat-this-tempo-policy.ts):
+    // the tempo alone, beats, bars and Hot Mix untouched. Off: the head's
+    // tempo, as before; `npm run grid-apply` applies a flip either way.
+    beatThisTempo: false,
     // A Hot Mix seam the live beat-phase check refuses may be aligned on each
     // track's stored percussion phase (`npm run perc-phase`):
     // music/percussion-phase-policy.ts. Off: the live check alone, as before.
