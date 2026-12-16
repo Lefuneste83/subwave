@@ -12,7 +12,10 @@
 //     songs out of 300);
 //   - at most maxBpm: the only confident grids above it were double-time
 //     readings (220 and 226 for songs near 110). Octave-safe: a grid above it
-//     is held, the stored value kept, never halved to fit.
+//     is held, the stored value kept, never halved to fit;
+//   - (fork) not a factor of two off the head when another version of the
+//     same song sides with the head (tempo-reference-policy.ts; the reference
+//     is stored on the grid row by library-db/tempo-reference.ts).
 // The refinement. The head's tempo (tracks.bpm without an applied grid) is
 // librosa beat_track over the first 40 s, quantised to the tempogram's lags
 // (…112.35, 117.45, 123.05, 129.20…, about 5 % apart near 120): it can be off
@@ -106,6 +109,7 @@
 
 import type { GridSegment, TrackGrid } from './library-db/grid.js';
 import { trustedShift, type KickGroup } from './bar-phase-policy.js';
+import { referenceSidesWithHead } from './tempo-reference-policy.js';
 
 export const STEADY_TEMPO_BAND = 0.04;
 export const GRID_WRITE_GATE = {
@@ -154,7 +158,7 @@ export const DEFAULT_HEAD_WINDOW_MS = 40_000;
 // never applies.
 export type GridShape = Pick<TrackGrid, 'status' | 'bpm' | 'segments' | 'decodedMs' | 'coverage' | 'downbeatAgreement' | 'beatsPerBar'> &
   Partial<Pick<TrackGrid, 'downbeatHalfbar' | 'downbeatDropDb' | 'downbeatPhase' | 'mainShare' | 'residualMs' |
-    'measuredAt' | 'kickShift' | 'kickVerdict' | 'kickAt'>>;
+    'measuredAt' | 'kickShift' | 'kickVerdict' | 'kickAt' | 'tempoRefBpm' | 'tempoRefAt'>>;
 
 // The kick case's verdicts, as grid-apply stores them (kick_verdict):
 //   accepted      the kicks chose a line: bars trusted, moved by kick_shift;
@@ -261,6 +265,13 @@ export function gridDecision(g: GridShape | null | undefined, headBpm?: number |
   }
   if ((steady ?? 0) < GRID_WRITE_GATE.minSteadyShare) held.push(`steady tempo on ${r2(steady)} of the track`);
   if (g.bpm > GRID_WRITE_GATE.maxBpm) held.push(`${g.bpm} BPM, above ${GRID_WRITE_GATE.maxBpm}: possibly double time`);
+  // Another version of the song as the tie-break between a grid and a head a
+  // factor of two apart (tempo-reference-policy.ts): only a reference stored
+  // on this grid measurement, and only ever towards the head.
+  const ref = g.tempoRefAt != null && g.tempoRefAt === g.measuredAt ? g.tempoRefBpm : null;
+  if (referenceSidesWithHead(g.bpm, headBpm, ref)) {
+    held.push(`tempo: another version of the song at ${ref} BPM sides with the head's ${headBpm} over the grid's ${g.bpm}`);
+  }
   const bpm = held.length === 0;
   // The main-segment case (header): only with the switch on, only for a
   // tempo the refinement passed.
