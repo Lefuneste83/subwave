@@ -138,8 +138,10 @@ export function RequestsCard({
                       <span className="h-px flex-1 bg-separator-strong" />
                       <span className="mono-num font-medium tracking-normal">{group.rows.length}</span>
                     </h3>
-                    {/* Two across once the card is wide enough to read both. */}
-                    <div className="grid items-start gap-1.5 @min-[900px]:grid-cols-2">
+                    {/* One per line across the card's full width, newest
+                        first: two across left a lone request (most days hold
+                        one) at half the width with the other half empty. */}
+                    <div className="grid gap-1.5">
                       {group.rows.map((r, i) => (
                         <RequestRow key={`${r.t ?? ''}:${i}`} r={r} tz={tz} locale={locale} />
                       ))}
