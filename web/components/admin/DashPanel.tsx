@@ -650,7 +650,8 @@ export default function DashPanel() {
           page. A band stacks to one column on a phone. */}
 
       {/* What plays next, and the microphone. */}
-      <div className="stack-mobile grid grid-cols-[1.55fr_1fr] gap-4">
+      {/* Same split as the joins and the booth log below, so the columns line up. */}
+      <div className="stack-mobile grid grid-cols-[1.2fr_1fr] gap-4">
         <Card
           title="Queue"
           sub={`${upcoming.length} upcoming`}
