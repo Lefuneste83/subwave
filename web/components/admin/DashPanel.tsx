@@ -646,11 +646,12 @@ export default function DashPanel() {
 
       {err && <ErrorState error={err} />}
 
-      {/* Bands, each cut to what it holds, so no two columns line up down the
-          page. A band stacks to one column on a phone. */}
+      {/* Bands, each cut to what it holds; a band stacks to one column on a
+          phone. The two bands that sit one above the other at full height
+          (the queue's and the joins') share one split, so their gutters meet
+          instead of reading as a misalignment. */}
 
       {/* What plays next, and the microphone. */}
-      {/* Same split as the joins and the booth log below, so the columns line up. */}
       <div className="stack-mobile grid grid-cols-[1.2fr_1fr] gap-4">
         <Card
           title="Queue"
