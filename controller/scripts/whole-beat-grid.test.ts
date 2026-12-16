@@ -37,6 +37,7 @@ let sparse = false;
 let missingModel = false;
 let decodeNote: object | null = null;
 let decodeRefused = false;
+let workerFailed = false;
 let measured = 0;
 let facetRequests = 0;
 let lastGridDevice: string | undefined;
@@ -63,6 +64,7 @@ const sidecar = createServer(async (req, res) => {
   if (facet === 'beat_grid_source' || payload.beat_grid_source?.sha256 === current.sha256) {
     return answer({ beat_grid_source: current });
   }
+  if (workerFailed) return send({ ok: true, facets: { [facet]: { status: 'failed', reason: 'Beat This downbeats are not a subset of beats' } } });
   if (missingModel) return send({ ok: true, facets: { [facet]: { status: 'unavailable', reason: 'Beat This small0 model unavailable' } } });
   if (decodeRefused) return send({ ok: true, facets: { [facet]: { status: 'failed', reason: 'ffmpeg failed', data: { decode_error: decodeNote } } } });
   measured++;
@@ -189,6 +191,15 @@ test('whole-track preparation respects the opt-in and persists only verified rec
   missingModel = true;
   assert.equal((await prepareWholeBeatGrid(legacy, 'auto', true)).outcome, 'unavailable');
   missingModel = false;
+  workerFailed = true;
+  try {
+    assert.deepEqual(await prepareWholeBeatGrid(legacy, 'auto', true), {
+      outcome: 'failed',
+      reason: 'The analyzer could not measure a whole-track beat grid (Beat This downbeats are not a subset of beats).',
+    }, 'the worker\'s own reason says why');
+  } finally {
+    workerFailed = false;
+  }
   sparse = true;
   const result = await prepareWholeBeatGrid(legacy, 'auto', true);
   assert.equal(result.outcome, 'measured');

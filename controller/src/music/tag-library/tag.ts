@@ -3,7 +3,7 @@
 import * as db from '../library-db.js';
 import { primaryLeg, fallbackLeg, probeLegReachable } from '../../llm/provider.js';
 import { TAG_CALL_KIND } from '../../schemas/llm-call-models.js';
-import { isUnreachable, isQuotaOrAuthError, errReason } from '../../llm/sdk.js';
+import { isUnreachable, isQuotaOrAuthError, isHoldError, errReason } from '../../llm/sdk.js';
 import { tagBatch, tagOne, type TagResult } from '../tagger-core.js';
 import { reportProgress } from '../tagger-progress.js';
 import * as runlog from '../run-log.js';
@@ -44,6 +44,22 @@ interface TagPhaseInfo {
 // when a pinned leg cannot recover this run, and the caller then requeues the
 // batch. Upserts happen only after the batch resolves, so the requeue is
 // lossless. Other failures salvage per track, so one bad line never sinks 25.
+// Whether a failed call means this consumer's leg is unusable for the rest of
+// the run. A pinned leg that is unreachable or refused drops (#438). A paused
+// leg (llm/sdk isHoldError: refused or failing, no request made) drops pinned
+// or not: every later call would fail the same way at once, so the salvage
+// would turn the whole queue into errors in a second.
+function legUnusable(consumer: TagConsumer, err: unknown): boolean {
+  if (isHoldError(err)) return true;
+  return !!consumer.pin && (isUnreachable(err as any) || isQuotaOrAuthError(err as any));
+}
+
+// A leg refused for quota, credit or its key, by the provider or by a pause
+// that started from such a refusal.
+function refusedLeg(err: any): boolean {
+  return isQuotaOrAuthError(err) || (isHoldError(err) && err.kind === 'refused');
+}
+
 async function processBatch(
   batch: string[],
   consumer: TagConsumer,
@@ -61,9 +77,10 @@ async function processBatch(
     results = await tagBatch(input, opts);
     state.callCount += 1;
   } catch (err: any) {
-    // Host down or a quota/auth rejection (#438): rethrow BEFORE the per-track
-    // salvage, or this grinds 25 serial timeouts against a leg that won't answer.
-    if (consumer.pin && (isUnreachable(err) || isQuotaOrAuthError(err))) throw err;
+    // Host down, a quota/auth rejection (#438) or a paused leg: rethrow BEFORE
+    // the per-track salvage, or this grinds 25 serial failures against a leg
+    // that won't answer.
+    if (legUnusable(consumer, err)) throw err;
     // A "batch length mismatch" is an expected degrade, not a failure: some
     // models don't return one entry per input track, so tag individually and log
     // at warning. Genuine batch errors keep the error line.
@@ -91,7 +108,7 @@ async function processBatch(
         state.callCount += 1;
       } catch (oneErr: any) {
         // Leg unusable mid-salvage: bail the batch, nothing is upserted yet.
-        if (consumer.pin && (isUnreachable(oneErr) || isQuotaOrAuthError(oneErr))) throw oneErr;
+        if (legUnusable(consumer, oneErr)) throw oneErr;
         runlog.debug(`per-track tag failed on ${consumer.label}: ${oneErr.message}`);
         results.push(null);
       }
@@ -151,14 +168,16 @@ async function runConsumer(
       state.tagged += n;
       state.byLeg[consumer.label] = (state.byLeg[consumer.label] || 0) + n;
     } catch (err: any) {
-      // processBatch rethrows only for an unreachable host or a quota/auth
-      // refusal (#438). Name which: logging every drop as "unreachable"
-      // misdirects an operator whose provider credits ran out.
+      // processBatch rethrows only for an unusable leg (legUnusable). Name
+      // why: logging every drop as "unreachable" misdirects an operator whose
+      // provider credits ran out.
       batches.unshift(batch);
       const remaining = onDrop ? onDrop(err) : 0;
-      const reason = isQuotaOrAuthError(err)
-        ? 'the provider refused it: quota, credit or key'
-        : 'its server did not answer';
+      const reason = isHoldError(err)
+        ? `paused after ${err.kind === 'refused' ? 'a refusal' : 'repeated failures'}`
+        : isQuotaOrAuthError(err)
+          ? 'the provider refused it: quota, credit or key'
+          : 'its server did not answer';
       runlog.problem(
         'error',
         `${modelName(consumer.label)} stopped tagging (${reason}: ${errReason(err)}); ` +
@@ -204,15 +223,20 @@ export async function llmTagInBatches(
 
   if (consumers.length <= 1) {
     // No requeue/drop: the unpinned call already fails over internally, so an
-    // error means the batch is genuinely unworkable this run.
+    // error means the batch is genuinely unworkable this run. A paused leg
+    // stops the run instead, leaving the rest for the next one.
     await runConsumer(batches, consumers[0], promptHash, source, ids.length, state, phaseInfo, null);
+    if (batches.length > 0) {
+      const abandoned = batches.reduce((n, b) => n + b.length, 0);
+      runlog.problem('warning', `The LLM was paused: ${abandoned} tracks are left for the next run.`);
+    }
   } else {
     let alive = consumers.length;
     let quotaOrAuthDrop = false;
     await Promise.all(
       consumers.map(c =>
         runConsumer(batches, c, promptHash, source, ids.length, state, phaseInfo, (err: any) => {
-          if (isQuotaOrAuthError(err)) quotaOrAuthDrop = true;
+          if (refusedLeg(err)) quotaOrAuthDrop = true;
           return --alive;
         })),
     );

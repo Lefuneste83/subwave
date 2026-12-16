@@ -650,6 +650,10 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
       // otherwise re-resolve the speaker off the wall clock.
       introPersona: generatedIntro.introPersona,
       introHostSpeech: generatedIntro.introHostSpeech,
+      // The rows ahead when the intro's prompt was built, not when it lands
+      // (#2607, #2610).
+      linkPrev: generatedIntro.linkPrev,
+      linkSeen: generatedIntro.linkSeen,
       onIntroDropped: () => { introDropped = true; },
     });
     if (cancelled()) return;
@@ -1262,6 +1266,10 @@ async function resolveRequestCore(entry: ListenerRequestEntry, signal?: AbortSig
     introKind: 'dj-speak',
     introPersona: generatedIntro.introPersona,
     introHostSpeech: generatedIntro.introHostSpeech,
+    // The rows ahead when the intro's prompt was built, not when it lands
+    // (#2607, #2610).
+    linkPrev: generatedIntro.linkPrev,
+    linkSeen: generatedIntro.linkSeen,
     onIntroDropped: () => { introDropped = true; },
   });
   if (cancelled()) return;

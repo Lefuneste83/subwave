@@ -2013,6 +2013,14 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     // trailing user message because some providers require strict alternation;
     // windowMessages() returns fresh copies, so appending in place is safe.
     const cur = queue.current?.track || null;
+    // What is ahead of this request, as this prompt sees it: the row it will
+    // queue behind, and the rows behind that it is shown (the track on air,
+    // named in the tail below, and each queued AI pick and listener request,
+    // whose note or words the window carries). Read now, not at push(): a pick
+    // queued during the run would otherwise be what the stale-link guard
+    // checks the line against (#2607), and a line naming the track on air must
+    // be judged against it too (#2610).
+    const introAhead = queue.requestIntroAhead();
     // Name the listener in the tail ONLY when there is a real name. The
     // system prompt now tells the agent to greet whoever the tail names
     // (REQUESTER_GREETING_CLAUSE), so handing it the ledger stand-in 'anon'
@@ -2425,6 +2433,8 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
       // Voice the intro as whoever wrote it (see the pool-pick push above).
       introPersona: currentSpeech.persona,
       introHostSpeech: currentSpeech.hostSpeech,
+      linkPrev: introAhead.linkPrev,
+      linkSeen: introAhead.linkSeen,
       onIntroDropped: () => { introDropped = true; },
     });
     // Never-play blocklist refused the pick — throw so the route's stateless

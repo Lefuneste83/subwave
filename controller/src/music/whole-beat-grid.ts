@@ -245,8 +245,8 @@ export async function prepareWholeBeatGrid(
     }
     const decodeError = decodeErrorOf((answer?.data as Record<string, unknown> | undefined)?.decode_error);
     if (answer?.status !== 'ok') {
-      // The worker's own reason says why (a decode error, a rejected output);
-      // without it every failure read alike in the run log and the CSVs.
+      // The worker's own reason says why (a rejected model output, a decode
+      // failure); without it every failure read alike in the logs.
       const why = typeof answer?.reason === 'string' && answer.reason.trim() ? ` (${answer.reason.trim()})` : '';
       return { outcome: 'failed', reason: `The analyzer could not measure a whole-track beat grid${why}.`, ...(decodeError ? { decodeError } : {}) };
     }
