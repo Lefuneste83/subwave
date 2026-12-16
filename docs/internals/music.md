@@ -1108,6 +1108,20 @@ reports it (`tempo_ref`). Measured 16 Dec: 12 % of the octave cases have such a
 version, and there the grid was right 9 times in 10; the case it settles is a
 live instrumental at 187.6 from its grid against 92.3 from its head, the
 studio take at 105.28.
+**Beat This's tempo for a held grid (fork, `audio.beatThisTempo`, off by
+default).** A grid held for its coverage or its steady share still measured
+the track's main tempo over the whole file, which reads better than the head's
+40 s of librosa (coarse steps, an octave off on about 1 track in 9). With the
+switch on, `music/beat-this-tempo-policy.ts` writes that tempo alone over the
+head's when it is within the refinement band of it (±10 %) or half of it
+(librosa's double time); never double, never above 200 BPM, never against
+another version that sides with the head, and never the three-to-two,
+four-to-three or unrelated readings. The head's beats and bars stay; the row
+is `applied` = 2, its head tempo kept for `--revert`, and Hot Mix reads no mix
+tempo from it (`mixTempoOf` wants a whole grid). `npm run grid-apply` applies a
+flip either way (off writes the head's tempo back). Measured on the station's
+12,757 held grids on 16 Dec: 2,295 within 2 % of the head, 1,995 at 2–10 %,
+2,432 at half.
 **The half-bar case.** Beat This! often cannot tell beat 1 from beat 3 in the
 body of a 4/4 track: its downbeats land on phase p and p+2 alternately, the
 single-phase agreement falls under 0.75, and the track had no bars (no

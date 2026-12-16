@@ -138,10 +138,11 @@ const tempoWord = (bpm: number | null) => soundWords({ bpm }).measured.find((w) 
 
 // The outcome label: the same names dry and written, `would ` before a dry one.
 function outcomeOf(decision: GridDecision, wasApplied: boolean, dryRun: boolean, written?: db.GridApplyOutcome): string {
+  if (written === 'tempo') return 'applied tempo only';
   if (written && written !== 'applied') return written;
   const label = decision.bpm
     ? (decision.bars ? 'apply bpm + bars' : 'apply bpm')
-    : (wasApplied ? 'restore' : 'hold');
+    : decision.tempoOnly ? 'apply tempo only' : (wasApplied ? 'restore' : 'hold');
   if (dryRun) return `would ${label}`;
   return label === 'apply bpm + bars' ? 'applied bpm + bars' : 'applied bpm';
 }
@@ -241,14 +242,16 @@ function applyOne(id: string, dryRun: boolean, wantRow: boolean, tempoRefs: db.T
   const tempoRef = db.tempoReferenceFor(db.requireDb(), id, tempoRefs);
   g = { ...g, tempoRefBpm: tempoRef, tempoRefAt: tempoRef == null ? null : g.measuredAt };
   const decision = gridDecision(g, head, gridPolicyOptions());
-  const wasApplied = g.applied === 1;
+  const wasApplied = db.headKept(g.applied);
   let outcome: string;
   let after: { bpm: number | null; applied: number };
   if (dryRun) {
     outcome = outcomeOf(decision, wasApplied, true);
     after = decision.bpm
       ? { bpm: g.bpm, applied: 1 }
-      : { bpm: wasApplied ? g.headBpm : before?.bpm ?? null, applied: 0 };
+      : decision.tempoOnly
+        ? { bpm: g.bpm, applied: 2 }
+        : { bpm: wasApplied ? g.headBpm : before?.bpm ?? null, applied: 0 };
   } else {
     const written = db.applyGridToTrack(id, { force: true, tempoRefs });
     // The structure facet's no-bars reading follows the switches: re-derived.
@@ -271,7 +274,7 @@ function applyOne(id: string, dryRun: boolean, wantRow: boolean, tempoRefs: db.T
     applied_before: g.applied,
     applied_after: after.applied,
     outcome,
-    tempo_rule: decision.bpm ? (decision.refined ? 'refine' : 'coverage') : '',
+    tempo_rule: decision.bpm ? (decision.refined ? 'refine' : 'coverage') : decision.tempoOnly ? 'beat this tempo only' : '',
     held: decision.held.join('; '),
     tempo_word_before: tempoWord(before?.bpm ?? null),
     tempo_word_after: tempoWord(after.bpm),
@@ -305,12 +308,14 @@ export function runGridApply(opts: GridApplyOptions): { counts: Record<string, n
   let mainSegment = 0;
   const kicks: Record<string, number> = {};
   const rows: ReportRow[] = [];
+  // Every row the head's values are kept for: whole grids and tempo only.
+  const headKeptIds = () => inScope([...db.gridIdsApplied(1), ...db.gridIdsApplied(2)]);
   if (opts.reembedMoved) {
-    for (const id of inScope(db.gridIdsApplied(1))) {
+    for (const id of headKeptIds()) {
       if (db.markGridMovedVectorIfUnknown(id, opts.dryRun)) bump(opts.dryRun ? 'would mark' : 'marked');
     }
   } else if (opts.revert) {
-    for (const id of inScope(db.gridIdsApplied(1))) {
+    for (const id of headKeptIds()) {
       if (opts.dryRun) bump('would restore');
       else {
         bump(db.revertGridOnTrack(id) ? 'restored' : 'unchanged');
@@ -365,6 +370,7 @@ async function main() {
   await settings.load();
   console.log(`[grid-apply] bars on the main segment: ${gridPolicyOptions().barsOnMainSegment ? 'on' : 'off'} (audio.barsOnMainSegment)`);
   console.log(`[grid-apply] bars from kicks: ${gridPolicyOptions().barsFromKicks ? 'on' : 'off'} (audio.barsFromKicks)`);
+  console.log(`[grid-apply] Beat This tempo for held grids: ${gridPolicyOptions().beatThisTempo ? 'on' : 'off'} (audio.beatThisTempo)`);
   await db.open({ embeddingDim: embeddings.resolveEmbeddingDim(), adoptStoredDim: true });
   try {
     const { summary, marked } = runGridApply(opts);

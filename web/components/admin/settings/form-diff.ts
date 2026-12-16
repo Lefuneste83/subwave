@@ -83,6 +83,7 @@ const FORM_KEY_ALIASES: Record<string, readonly string[]> = {
   'transitions.stemCacheGb': ['audio.stemCacheGb'],
   'transitions.barsOnMainSegment': ['audio.barsOnMainSegment'],
   'transitions.barsFromKicks': ['audio.barsFromKicks'],
+  'transitions.beatThisTempo': ['audio.beatThisTempo'],
   'transitions.percussionPhaseStored': ['audio.percussionPhaseStored'],
   'transitions.wholeTrackGridShadow': ['audio.wholeTrackGridShadow'],
 };

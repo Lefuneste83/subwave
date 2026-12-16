@@ -110,6 +110,7 @@
 import type { GridSegment, TrackGrid } from './library-db/grid.js';
 import { trustedShift, type KickGroup } from './bar-phase-policy.js';
 import { referenceSidesWithHead } from './tempo-reference-policy.js';
+import { beatThisTempoOnly } from './beat-this-tempo-policy.js';
 
 export const STEADY_TEMPO_BAND = 0.04;
 export const GRID_WRITE_GATE = {
@@ -138,13 +139,18 @@ export const GRID_WRITE_GATE = {
 export interface GridPolicyOptions {
   barsOnMainSegment?: boolean;
   barsFromKicks?: boolean;
+  // Beat This's tempo alone for a held grid (beat-this-tempo-policy.ts).
+  beatThisTempo?: boolean;
 }
 
 // The switches as the settings hold them: only a stored `true` turns one on
 // (absent or malformed is off).
 export function gridPolicyOptionsOf(s: unknown): Required<GridPolicyOptions> {
-  const audio = (s as { audio?: { barsOnMainSegment?: unknown; barsFromKicks?: unknown } } | null | undefined)?.audio;
-  return { barsOnMainSegment: audio?.barsOnMainSegment === true, barsFromKicks: audio?.barsFromKicks === true };
+  const audio = (s as { audio?: { barsOnMainSegment?: unknown; barsFromKicks?: unknown; beatThisTempo?: unknown } } | null | undefined)?.audio;
+  return {
+    barsOnMainSegment: audio?.barsOnMainSegment === true, barsFromKicks: audio?.barsFromKicks === true,
+    beatThisTempo: audio?.beatThisTempo === true,
+  };
 }
 
 // The head analysis reads the first ANALYZE_SECONDS (40 s by default): with no
@@ -209,12 +215,16 @@ export interface GridDecision {
   mainSegment: boolean;
   // The kick case (header; null with its switch off or outside its groups).
   kick: KickDecision | null;
+  // The tempo held, but Beat This's tempo alone replaces the head's
+  // (beat-this-tempo-policy.ts; only with `audio.beatThisTempo` on).
+  tempoOnly: boolean;
 }
 
 // The head tempo the decision compares the grid with: the kept head of a row
-// the grid is written over, else the row's own stored tempo.
+// the grid is written over (whole, or its tempo alone), else the row's own
+// stored tempo.
 export function headTempoOf(g: (Pick<TrackGrid, 'applied'> & { headBpm?: number | null }) | null | undefined, storedBpm: number | null | undefined): number | null {
-  const v = g?.applied === 1 ? g.headBpm : storedBpm;
+  const v = g?.applied === 1 || g?.applied === 2 ? g.headBpm : storedBpm;
   return v != null && Number.isFinite(v) && v > 0 ? v : null;
 }
 
@@ -251,7 +261,7 @@ function mainSegmentMisses(g: GridShape, steady: number | null): string[] {
 
 export function gridDecision(g: GridShape | null | undefined, headBpm?: number | null, opts: GridPolicyOptions = {}): GridDecision {
   if (!g || g.status !== 'ok' || g.bpm == null || !g.segments.length) {
-    return { bpm: false, bars: false, steadyShare: null, held: ['no measured grid'], refined: false, mainSegment: false, kick: null };
+    return { bpm: false, bars: false, steadyShare: null, held: ['no measured grid'], refined: false, mainSegment: false, kick: null, tempoOnly: false };
   }
   const steady = steadyShare(g);
   const held: string[] = [];
@@ -264,12 +274,14 @@ export function gridDecision(g: GridShape | null | undefined, headBpm?: number |
       (ratio != null ? `, grid ${g.bpm} vs head ${headBpm} BPM (x${f2(ratio)})` : ''));
   }
   if ((steady ?? 0) < GRID_WRITE_GATE.minSteadyShare) held.push(`steady tempo on ${r2(steady)} of the track`);
-  if (g.bpm > GRID_WRITE_GATE.maxBpm) held.push(`${g.bpm} BPM, above ${GRID_WRITE_GATE.maxBpm}: possibly double time`);
+  const overMax = g.bpm > GRID_WRITE_GATE.maxBpm;
+  if (overMax) held.push(`${g.bpm} BPM, above ${GRID_WRITE_GATE.maxBpm}: possibly double time`);
   // Another version of the song as the tie-break between a grid and a head a
   // factor of two apart (tempo-reference-policy.ts): only a reference stored
   // on this grid measurement, and only ever towards the head.
   const ref = g.tempoRefAt != null && g.tempoRefAt === g.measuredAt ? g.tempoRefBpm : null;
-  if (referenceSidesWithHead(g.bpm, headBpm, ref)) {
+  const heldByReference = referenceSidesWithHead(g.bpm, headBpm, ref);
+  if (heldByReference) {
     held.push(`tempo: another version of the song at ${ref} BPM sides with the head's ${headBpm} over the grid's ${g.bpm}`);
   }
   const bpm = held.length === 0;
@@ -297,7 +309,8 @@ export function gridDecision(g: GridShape | null | undefined, headBpm?: number |
         ? `, half-bar ${f2(g.downbeatHalfbar)}, ${g.downbeatPhase === 'drop' ? `drop ${g.downbeatDropDb} dB` : 'no clear drop'}`
         : ''));
   }
-  return { bpm, bars, steadyShare: steady, held, refined: bpm && !covered, mainSegment: bars && mainSegment, kick };
+  const tempoOnly = beatThisTempoOnly({ on: opts.beatThisTempo === true, gridBpm: g.bpm, headBpm, tempoPassed: bpm, overMax, heldByReference });
+  return { bpm, bars, steadyShare: steady, held, refined: bpm && !covered, mainSegment: bars && mainSegment, kick, tempoOnly };
 }
 
 // The kick case's group of a grid (header), or null. `lineable`: the tempo

@@ -11,7 +11,7 @@ import {
 import {
   deleteStructureRow, recordStructureFailure, recordStructureUnmeasurable, writeStructure, type StructureAnswer,
 } from './structure.js';
-import { deleteGridRow, forgetGridHead, getGrid, recordGridFailure, recordGridUnmeasurable, setGridApplied, setGridOutro, writeGrid, type GridAnswer, type TrackGrid } from './grid.js';
+import { deleteGridRow, forgetGridHead, getGrid, headKept, recordGridFailure, recordGridUnmeasurable, setGridApplied, setGridOutro, writeGrid, type GridAnswer, type TrackGrid } from './grid.js';
 import { refreshTempoReference, type TempoReferenceIndex } from './tempo-reference.js';
 import { gridBarsWithin, gridBeatsWithin, gridDecision, gridTempoWithin, headWindowEndMs, type GridDecision } from '../grid-policy.js';
 import { gridPolicyOptions } from '../grid-policy-options.js';
@@ -1710,7 +1710,7 @@ export function writeStructureResult(id: string, r: StructureResult, gridAt: str
 // Runs after every grid answer and after every head write (a re-analysis
 // writes fresh head values, which become the ones kept). A moved tempo word
 // marks the text vector like any measurement.
-export type GridApplyOutcome = 'applied' | 'held' | 'restored' | 'reverted' | 'none';
+export type GridApplyOutcome = 'applied' | 'tempo' | 'held' | 'restored' | 'reverted' | 'none';
 
 export function applyGridToTrack(id: string, opts: { force?: boolean; tempoRefs?: TempoReferenceIndex } = {}): GridApplyOutcome {
   const d = requireDb();
@@ -1724,7 +1724,7 @@ export function applyGridToTrack(id: string, opts: { force?: boolean; tempoRefs?
     const row = d.prepare('SELECT bpm, beats_json, bars_json FROM tracks WHERE id = ?').get(id) as
       { bpm: number | null; beats_json: string | null; bars_json: string | null } | undefined;
     if (!row) return 'none';
-    const head = g.applied === 1
+    const head = headKept(g.applied)
       ? { bpm: g.headBpm, beatsJson: g.headBeatsJson, barsJson: g.headBarsJson }
       : { bpm: row.bpm, beatsJson: row.beats_json, barsJson: row.bars_json };
     // The decision compares the grid with the head's own tempo (the kept one
@@ -1733,8 +1733,18 @@ export function applyGridToTrack(id: string, opts: { force?: boolean; tempoRefs?
     // main-segment case off again, a grid it rescued writes the head's beats
     // and bars back here, its tempo kept (the refinement passed it).
     const decision = gridDecision(g, head.bpm, gridPolicyOptions());
+    if (!decision.bpm && decision.tempoOnly) {
+      // Beat This's tempo alone (beat-this-tempo-policy.ts): the head's beats
+      // and bars stay, its tempo kept on the row like a whole grid's.
+      d.prepare('UPDATE tracks SET bpm = ?, beats_json = ?, bars_json = ? WHERE id = ?')
+        .run(g.bpm, head.beatsJson, head.barsJson, id);
+      setGridApplied(d, id, 2, head);
+      applyGridToOutro(d, id, g, decision);
+      markTextVectorDirtyIfSoundChanged(id, ['measured']);
+      return 'tempo';
+    }
     if (!decision.bpm) {
-      if (g.applied !== 1) {
+      if (!headKept(g.applied)) {
         if (g.applied === -1) setGridApplied(d, id, 0, null);
         applyGridToOutro(d, id, g, decision);
         return g.status === 'ok' ? 'held' : 'none';
@@ -1850,7 +1860,7 @@ function applyGridToOutro(d: ReturnType<typeof requireDb>, id: string, g: TrackG
 // `dryRun` only answers whether it would mark.
 export function markGridMovedVectorIfUnknown(id: string, dryRun = false): boolean {
   const g = getGrid(id);
-  if (!g || g.applied !== 1) return false;
+  if (!g || !headKept(g.applied)) return false;
   const row = requireDb()
     .prepare(
       `SELECT bpm, musical_key, audio_moods, vocal_ranges_json,
@@ -1882,14 +1892,15 @@ export function revertGridOnTrack(id: string): boolean {
   return d.transaction((): boolean => {
     const g = getGrid(id, d);
     if (!g || g.applied === -1) return false;
-    if (g.applied === 1) {
+    const kept = headKept(g.applied);
+    if (kept) {
       d.prepare('UPDATE tracks SET bpm = ?, beats_json = ?, bars_json = ? WHERE id = ?')
         .run(g.headBpm, g.headBeatsJson, g.headBarsJson, id);
     }
     applyGridToOutro(d, id, g, gridDecision(g, g.headBpm, gridPolicyOptions()), true);
     setGridApplied(d, id, -1, null);
-    if (g.applied === 1) markTextVectorDirtyIfSoundChanged(id, ['measured']);
-    return g.applied === 1;
+    if (kept) markTextVectorDirtyIfSoundChanged(id, ['measured']);
+    return kept;
   })();
 }
 

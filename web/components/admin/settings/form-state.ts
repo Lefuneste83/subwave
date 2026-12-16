@@ -66,6 +66,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       // Only a stored true is on, as in the controller's load().
       barsOnMainSegment: v.audio?.barsOnMainSegment === true,
       barsFromKicks: v.audio?.barsFromKicks === true,
+      beatThisTempo: v.audio?.beatThisTempo === true,
       percussionPhaseStored: v.audio?.percussionPhaseStored === true,
       wholeTrackGridShadow: v.audio?.wholeTrackGridShadow === true,
     },

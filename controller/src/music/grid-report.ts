@@ -98,7 +98,7 @@ export interface GridReportTrack extends AcousticsFields {
 // The track as the head analysis left it: once a grid is applied, the
 // track carries the grid's values, and the head's own are kept on the grid row.
 export function withHeadValues<T extends GridReportTrack>(t: T, g: TrackGrid): T {
-  if (g.applied !== 1) return t;
+  if (g.applied !== 1 && g.applied !== 2) return t;
   const ms = (json: string | null): number[] | null => {
     if (!json) return null;
     try {

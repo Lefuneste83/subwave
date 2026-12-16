@@ -78,7 +78,7 @@ export const TRANSITION_ROWS_SQL = `SELECT t.id AS id, t.bpm AS bpm, (t.stems_at
   LEFT JOIN track_structure s ON s.track_id = t.id
   WHERE t.id > ? ORDER BY t.id LIMIT ?`;
 
-const appliedOf = (v: number | null): GridApplied => (v === 1 ? 1 : v === -1 ? -1 : 0);
+const appliedOf = (v: number | null): GridApplied => (v === 1 ? 1 : v === 2 ? 2 : v === -1 ? -1 : 0);
 
 export function factsOf(r: Row): ReadinessFacts {
   const grid = r.g_status == null ? null : {

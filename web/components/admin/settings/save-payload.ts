@@ -112,6 +112,7 @@ export function beatGridsSavePayload(form: FormState) {
     audio: {
       barsOnMainSegment: form.transitions.barsOnMainSegment,
       barsFromKicks: form.transitions.barsFromKicks,
+      beatThisTempo: form.transitions.beatThisTempo,
       percussionPhaseStored: form.transitions.percussionPhaseStored,
       wholeTrackGridShadow: form.transitions.wholeTrackGridShadow,
     },

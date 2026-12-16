@@ -106,7 +106,12 @@ export interface TrackGrid {
   barShift?: number;
 }
 
-export type GridApplied = -1 | 0 | 1;
+// 2: the grid's tempo alone written over the head's (beat-this-tempo-policy.ts),
+// the beats and bars still the head's; the head's tempo kept as for 1.
+export type GridApplied = -1 | 0 | 1 | 2;
+// Whether the head's own values are kept on the row (the grid written over
+// them, whole or its tempo alone).
+export const headKept = (a: number | null | undefined): boolean => a === 1 || a === 2;
 
 // The analyzer's `grid` data, as parsed by music/analyzer.ts parseGridAnswer.
 export interface GridAnswer {
@@ -269,7 +274,7 @@ function toGrid(r: GridRow): TrackGrid {
     downbeatHalfbar: r.downbeat_halfbar ?? null, downbeatDropDb: r.downbeat_drop_db ?? null,
     downbeatPhase: phaseSourceOrNull(r.downbeat_phase),
     mainShare: r.main_share, decodedMs: r.decoded_ms, measuredAt: r.measured_at,
-    applied: (r.applied === 1 ? 1 : r.applied === -1 ? -1 : 0), headBpm: r.head_bpm,
+    applied: (r.applied === 1 ? 1 : r.applied === 2 ? 2 : r.applied === -1 ? -1 : 0), headBpm: r.head_bpm,
     headBeatsJson: r.head_beats_json, headBarsJson: r.head_bars_json,
     headOutroJson: r.head_outro_json ?? null, gridOutroJson: r.grid_outro_json ?? null,
     kickShift: r.kick_shift ?? null, kickVerdict: r.kick_verdict ?? null, kickAt: r.kick_at ?? null,
@@ -302,7 +307,7 @@ export function setGridKick(
 // over, else the stored tempo. Null with neither (or no library row).
 export function gridHeadTempo(id: string, d: Database.Database = requireDb()): number | null {
   const r = d.prepare(
-    `SELECT CASE WHEN g.applied = 1 THEN g.head_bpm ELSE t.bpm END AS head
+    `SELECT CASE WHEN g.applied IN (1, 2) THEN g.head_bpm ELSE t.bpm END AS head
        FROM tracks t LEFT JOIN track_grid g ON g.track_id = t.id WHERE t.id = ?`,
   ).get(id) as { head: number | null } | undefined;
   const v = r?.head;
@@ -322,7 +327,7 @@ export interface MixTempoRow {
   grid: { status: GridStatus; applied: GridApplied } | null;
 }
 
-const appliedOf = (v: number | null): GridApplied => (v === 1 ? 1 : v === -1 ? -1 : 0);
+const appliedOf = (v: number | null): GridApplied => (v === 1 ? 1 : v === 2 ? 2 : v === -1 ? -1 : 0);
 
 export function mixTempoFacts(id: string): MixTempoRow | null {
   const r = requireDb().prepare(
@@ -354,8 +359,8 @@ export function allMeasuredGrids(): Array<{ id: string; grid: TrackGrid }> {
   return rows.map((r) => ({ id: r.track_id, grid: toGrid(r) }));
 }
 
-// Every grid row the head's values were kept for (applied = 1), or every
-// operator-reverted one (-1), by id.
+// Every grid row in one applied state (1 whole, 2 tempo only, -1 operator-
+// reverted), by id.
 export function gridIdsApplied(state: GridApplied): string[] {
   return (requireDb().prepare('SELECT track_id FROM track_grid WHERE applied = ? ORDER BY track_id').all(state) as Array<{ track_id: string }>)
     .map((r) => r.track_id);
@@ -377,7 +382,7 @@ export function measuredGridIds(): string[] {
 }
 
 // The grid's bookkeeping of what it replaced: `applied` and the head's own
-// values (null unless applied = 1). Written only by tracks.applyGridToTrack and
+// values (null unless applied = 1 or 2). Written only by tracks.applyGridToTrack and
 // its revert.
 export function setGridApplied(
   d: Database.Database, id: string, applied: GridApplied,
@@ -390,7 +395,7 @@ export function setGridApplied(
 // A head write replaced tracks.bpm/beats/bars with fresh head values: what was
 // kept as the head's is stale. An operator revert (-1) stays reverted.
 export function forgetGridHead(d: Database.Database, id?: string): void {
-  const sql = 'UPDATE track_grid SET applied = 0, head_bpm = NULL, head_beats_json = NULL, head_bars_json = NULL WHERE applied = 1';
+  const sql = 'UPDATE track_grid SET applied = 0, head_bpm = NULL, head_beats_json = NULL, head_bars_json = NULL WHERE applied IN (1, 2)';
   if (id == null) d.prepare(sql).run();
   else d.prepare(`${sql} AND track_id = ?`).run(id);
 }

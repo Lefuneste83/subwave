@@ -345,6 +345,7 @@ export interface TransitionsForm {
   // settings.audio.* beat-grid switches (Broadcast & mixer → Beat grid & seam alignment, BeatGridCard)
   barsOnMainSegment: boolean;      // trust bars measured on the grid's main segment
   barsFromKicks: boolean;          // bar line from the kick entries
+  beatThisTempo: boolean;          // Beat This's tempo alone for held grids
   percussionPhaseStored: boolean;  // stored percussion phase fills the live seam check's refusals
   wholeTrackGridShadow: boolean;   // fork I45: compare Hot Mix seams on whole-track grids, air nothing from them
   /** settings.transitions.effects — which gestures the DJ may reach for. Always
@@ -515,6 +516,7 @@ export interface SettingsData {
       analyzeQuietOnly?: boolean;
       barsOnMainSegment?: boolean;
       barsFromKicks?: boolean;
+      beatThisTempo?: boolean;
       percussionPhaseStored?: boolean;
       wholeTrackGridShadow?: boolean;
     };

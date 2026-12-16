@@ -255,7 +255,9 @@ test('off decides exactly as before the switch, stored verdicts or not', () => {
       const before = beforeDecision(g, head, { barsOnMainSegment: p1 });
       for (const kicks of [undefined, false, 'true', 1]) {
         const opts = { barsOnMainSegment: p1, ...(kicks === undefined ? {} : { barsFromKicks: kicks as boolean }) };
-        const { kick, ...rest } = P.gridDecision(g, head, opts);
+        // The Beat This tempo case has its own switch, off here.
+        const { kick, tempoOnly, ...rest } = P.gridDecision(g, head, opts);
+        assert.equal(tempoOnly, false);
         assert.deepEqual(rest, before, JSON.stringify([g?.coverage, g?.kickVerdict, head, opts]));
         assert.equal(kick, null);
         if (g?.measuredAt) {
