@@ -43,8 +43,15 @@ test('the rule: the head read finely or at double time, nothing else', () => {
   assert.equal(P.beatThisTempoOnly({ ...base, gridBpm: 110, headBpm: 100 }), true, 'the band edge is in');
   assert.equal(P.beatThisTempoOnly({ ...base, gridBpm: 92.4, headBpm: 184.6 }), true, 'librosa at double time');
   assert.equal(P.beatThisTempoOnly({ ...base, gridBpm: 184.6, headBpm: 92.4 }), false, 'never double the head');
-  assert.equal(P.beatThisTempoOnly({ ...base, gridBpm: 150, headBpm: 100 }), false, 'three to two: not settled');
-  assert.equal(P.beatThisTempoOnly({ ...base, gridBpm: 75, headBpm: 100 }), false, 'four to three: not settled');
+  // The operator's ear check (17 Dec): three-to-two and four-to-three, either way.
+  assert.equal(P.beatThisTempoOnly({ ...base, gridBpm: 189.07, headBpm: 123.0 }), true, 'x1.5');
+  assert.equal(P.beatThisTempoOnly({ ...base, gridBpm: 99.99, headBpm: 143.6 }), true, 'x2/3');
+  assert.equal(P.beatThisTempoOnly({ ...base, gridBpm: 125.0, headBpm: 92.3 }), true, 'x4/3');
+  assert.equal(P.beatThisTempoOnly({ ...base, gridBpm: 89.95, headBpm: 123.0 }), true, 'x3/4');
+  assert.equal(P.beatThisTempoOnly({ ...base, gridBpm: 157.5, headBpm: 150 * 0.7 }), true, 'x1.5 at the band edge');
+  assert.equal(P.beatThisTempoOnly({ ...base, gridBpm: 121, headBpm: 100 }), false, 'x1.21: unrelated');
+  assert.equal(P.beatThisTempoOnly({ ...base, gridBpm: 170, headBpm: 100 }), false, 'x1.7: unrelated');
+  assert.equal(P.beatThisTempoOnly({ ...base, gridBpm: 300, headBpm: 100 }), false, 'x3: not a ratio of the rule');
   assert.equal(P.beatThisTempoOnly({ ...base, gridBpm: 121, headBpm: 123, on: false }), false, 'switch off');
   assert.equal(P.beatThisTempoOnly({ ...base, gridBpm: 121, headBpm: 123, tempoPassed: true }), false, 'the grid applies whole');
   assert.equal(P.beatThisTempoOnly({ ...base, gridBpm: 205, headBpm: 205, overMax: true }), false);

@@ -1114,9 +1114,11 @@ the track's main tempo over the whole file, which reads better than the head's
 40 s of librosa (coarse steps, an octave off on about 1 track in 9). With the
 switch on, `music/beat-this-tempo-policy.ts` writes that tempo alone over the
 head's when it is within the refinement band of it (±10 %) or half of it
-(librosa's double time); never double, never above 200 BPM, never against
-another version that sides with the head, and never the three-to-two,
-four-to-three or unrelated readings. The head's beats and bars stay; the row
+(librosa's double time), or three-to-two or four-to-three of it either way
+(within 5 %; the operator's blind ear check, 17 Dec: Beat This right on 15 of
+24, librosa on 2, neither on 7); never double, never above 200 BPM, never
+against another version that sides with the head, and never an unrelated
+reading. The head's beats and bars stay; the row
 is `applied` = 2, its head tempo kept for `--revert`, and Hot Mix reads no mix
 tempo from it (`mixTempoOf` wants a whole grid). `npm run grid-apply` applies a
 flip either way (off writes the head's tempo back). Measured on the station's

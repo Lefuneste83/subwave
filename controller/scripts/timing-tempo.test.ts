@@ -47,8 +47,8 @@ test('the rule', () => {
   assert.equal(P.timingTempoUnknown(facts('ok', 0, 190, 112), true), true, 'unrelated (x1.70)');
   assert.equal(P.timingTempoUnknown(facts('ok', 0, 240, 120), true), false, 'an octave');
   assert.equal(P.timingTempoUnknown(facts('ok', 0, 60, 121), true), false, 'an octave down, inside the band');
-  assert.equal(P.timingTempoUnknown(facts('ok', 0, 180, 120), true), false, '3:2 waits for the ear check');
-  assert.equal(P.timingTempoUnknown(facts('ok', 0, 90, 120), true), false, '3:4 waits too');
+  assert.equal(P.timingTempoUnknown(facts('ok', 0, 180, 120), true), false, '3:2: related (the tempo rule)');
+  assert.equal(P.timingTempoUnknown(facts('ok', 0, 90, 120), true), false, '3:4: related');
   assert.equal(P.timingTempoUnknown(facts('ok', 0, 160, 120), true), false, '4:3');
   assert.equal(P.timingTempoUnknown(facts('ok', 0, 80, 120), true), false, '2:3');
   assert.equal(P.timingTempoUnknown(facts('ok', 1, 137, 137), true), false, 'applied whole');

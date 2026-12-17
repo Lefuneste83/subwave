@@ -20,8 +20,10 @@
 //
 // Every other track is trusted as before: an applied grid, an operator-
 // reverted one (-1, the operator's choice), a held grid at the head's tempo,
-// an octave of it, or three-to-two / four-to-three of it (those wait for the
-// operator's ear check), no grid row yet, or a failed measurement (no verdict).
+// an octave of it, or three-to-two / four-to-three of it (with
+// `audio.beatThisTempo` on those take Beat This's tempo, beat-this-tempo-
+// policy.ts; off, the head's, as before), no grid row yet, or a failed
+// measurement (no verdict).
 
 export interface TimingTempoFacts {
   status: string | null;   // track_grid.status; null = no row
