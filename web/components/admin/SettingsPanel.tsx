@@ -26,6 +26,7 @@ import { fieldAria } from '../../lib/form';
 import ArchivesPanel from './ArchivesPanel';
 import BackupPanel from './BackupPanel';
 import OrphanStemsPanel from './OrphanStemsPanel';
+import DbMaintenancePanel from './DbMaintenancePanel';
 import { BeatGridsSection } from './settings/BeatGridsSection';
 import BeatGridReadinessCard from './settings/BeatGridReadinessCard';
 import {
@@ -760,7 +761,13 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
             />
           </>
         )}
-        {activeSection === 'backup' && <BackupPanel />}
+        {activeSection === 'backup' && (
+          <>
+            <BackupPanel />
+            {/* Fork: the library database's report and vacuum (DbMaintenancePanel.tsx). */}
+            <DbMaintenancePanel />
+          </>
+        )}
         {activeSection === 'stems' && (
           <>
             <SectionHeader
