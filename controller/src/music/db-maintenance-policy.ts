@@ -63,6 +63,21 @@ export function rollbackCopyName(dbFile: string, at: Date, attempt = 1): string 
   return `${dbFile}.pre-maintenance-${utcStamp(at)}${attempt > 1 ? `-${attempt}` : ''}.db`;
 }
 
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// The anchored grammar of rollbackCopyName() for one database file, and
+// nothing else: the admin's delete accepts only a name it matches (a plain
+// file name in the state dir, no separator, so no path can ride it).
+// library.db: ^library\.db\.pre-maintenance-\d{8}T\d{6}Z(-\d+)?\.db$
+export function rollbackCopyPattern(dbFile: string): RegExp {
+  if (!dbFile || /[/\\]/.test(dbFile)) throw new Error(`${dbFile}: a rollback copy pattern needs a plain file name`);
+  return new RegExp(`^${escapeRe(dbFile)}\\.pre-maintenance-\\d{8}T\\d{6}Z(?:-\\d+)?\\.db$`);
+}
+
+export function isRollbackCopyName(name: string, dbFile: string): boolean {
+  return typeof name === 'string' && rollbackCopyPattern(dbFile).test(name);
+}
+
 export function measureCopyName(dbFile: string, at: Date): string {
   return `${dbFile}.measure-${utcStamp(at)}.tmp.db`;
 }
@@ -81,6 +96,22 @@ export function spaceRefusal(freeBytes: number, dbBytes: number, what: string): 
   const need = bytesNeededForCopy(dbBytes);
   if (freeBytes >= need) return null;
   return `not enough free disk for ${what}: ${mb(freeBytes)} free, needs ${mb(need)} (the database size + ${Math.round(SPACE_MARGIN * 100)} %)`;
+}
+
+// The boot run's check before it writes anything: the rollback copy and the
+// VACUUM each need the database's size + 10 % (the CLI checks each step in
+// turn, spaceRefusal), and both land before the old pages go back, so the
+// disk needs room for the two at once. Without a copy, the VACUUM's alone.
+export function bootSpaceRefusal(freeBytes: number, dbBytes: number, backup: boolean): string | null {
+  return backup
+    ? spaceRefusal(freeBytes, dbBytes * 2, 'the rollback copy and the VACUUM')
+    : spaceRefusal(freeBytes, dbBytes, 'VACUUM');
+}
+
+// What bootSpaceRefusal() asks for, for the admin card to show beside the
+// free disk before the operator flags a run.
+export function bootBytesNeeded(dbBytes: number, backup: boolean): number {
+  return bytesNeededForCopy(backup ? dbBytes * 2 : dbBytes);
 }
 
 export const mb = (bytes: number): string => `${(bytes / 1048576).toFixed(1)} MB`;

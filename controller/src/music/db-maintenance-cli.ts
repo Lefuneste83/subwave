@@ -58,12 +58,13 @@ export const STOP_CONTROLLER = 'stop the controller first: docker stop subwave-c
 
 export class Refusal extends Error {}
 
-function diskFree(dir: string): number {
+export function diskFree(dir: string): number {
   const s = statfsSync(dir);
   return Number(s.bavail) * Number(s.bsize);
 }
 
-function fileBytes(path: string): number {
+// The database plus its WAL sidecar: what it takes on disk now.
+export function fileBytes(path: string): number {
   let total = 0;
   for (const suffix of ['', '-wal']) {
     try { total += statSync(path + suffix).size; } catch { /* absent */ }
@@ -76,7 +77,7 @@ function loadVec(d: Database.Database): void {
   try { sqliteVec.load(d); } catch { /* extension unavailable: plain tables still work */ }
 }
 
-function openReadOnly(path: string): Database.Database {
+export function openReadOnly(path: string): Database.Database {
   if (!existsSync(path)) throw new Refusal(`no database at ${path}`);
   const d = new Database(path, { readonly: true, fileMustExist: true });
   loadVec(d);
