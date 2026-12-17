@@ -337,3 +337,43 @@ first migration boot; see `docs/multi-station.md`. Do not infer policy from
 file timestamps or reintroduce an indefinite environment fallback.
 Duplication omits music credentials, the library database and playlist recipes,
 and clears show playlist IDs in both current and legacy settings storage.
+
+## Database maintenance (fork)
+
+`npm run db-maintenance` (`controller/src/music/db-maintenance-cli.ts`, decisions in `music/db-maintenance-policy.ts`, pinned by `scripts/db-maintenance.test.ts`) looks after any SQLite file in the active station's state dir: `library.db` by default, `--db <name>` for another file there (a path or link leading outside the state dir is refused). It opens the file with the controller's own better-sqlite3 build and the sqlite-vec extension, never through `library-db`'s `open()`, so a maintenance run never migrates the schema it measures.
+
+- **`report [--measure]`** is read-only and safe on a running station. Per table and index: disk MB (dbstat pages), payload MB, unused MB inside the pages, fill % and overflow pages; then the file size, page size and free list. WITHOUT ROWID tables whose rows are too big for that layout (average row payload over a quarter page, or any overflow page) are flagged with an estimated saving: such a table keeps only about a quarter page of each row in place and spills the rest to a mostly empty overflow page, and VACUUM keeps that layout. Small-row WITHOUT ROWID tables (`track_facet_status`) are fine and not flagged. The VACUUM figure is an upper bound (free list + unused bytes); `--measure` writes a `VACUUM INTO` copy beside the database for the exact size (it first checks the disk has the database's size + 10 % free) and deletes it.
+- **`rebuild <table…>` / `rebuild --auto`** turns WITHOUT ROWID tables into rowid tables (`--auto`: exactly the ones `report` flags). The new table comes from the table's own CREATE statement in `sqlite_master`: same columns and constraints, the WITHOUT ROWID option dropped, the primary-key columns (read from `PRAGMA table_info`, never by matching text) declared NOT NULL. One transaction per table: create, copy, compare row counts and column shapes, swap, re-create its indexes and triggers from `sqlite_master`, `foreign_key_check` and a per-table `integrity_check`; any mismatch rolls back and leaves the table as it was. It refuses an unknown table, a rowid table and a virtual table's storage. The freed pages go to the free list: run `vacuum` after.
+- **`vacuum`** runs VACUUM, then `PRAGMA integrity_check`, which must say `ok`, and prints the sizes before and after.
+
+**Every write needs the database to itself.** The tool takes an exclusive lock with a short busy timeout, then leaves WAL mode, which SQLite refuses while any other connection has the file open; the running controller keeps one open for its whole life, so the tool refuses with `stop the controller first`. From there it holds the lock until it is done and puts the database back in WAL mode at the end. Before changing anything it writes a **rollback copy**, `<db>.pre-maintenance-<UTC stamp>.db` beside the database (`VACUUM INTO`, so compacted; refused when the disk lacks the database's size + 10 %), and prints its path. It never deletes a rollback copy. `--no-backup` skips it (for a second step whose first step already wrote one); `--dry-run` opens the file read-only and prints what would happen.
+
+Runbook (compose install; the controller service is `controller`, its state volume is mounted at `/var/sub-wave`):
+
+```bash
+# 1. While the station runs: what is there, and what a VACUUM or a rebuild would give.
+docker compose exec controller npm run -s db-maintenance -- report
+docker compose exec controller npm run -s db-maintenance -- report --measure   # exact; needs the DB's size + 10 % free
+docker compose exec controller npm run -s db-maintenance -- rebuild --auto --dry-run
+
+# 2. Stop the controller (Liquidsoap keeps the music going; the DJ is silent meanwhile).
+docker compose stop controller
+
+# 3. The write, in a one-off container of the controller image with the same state volume.
+#    A rebuild first when report flagged a table, then a VACUUM (whose own copy can be skipped:
+#    the rebuild's copy already holds the state before both).
+docker compose run --rm --no-deps controller npm run -s db-maintenance -- rebuild --auto
+docker compose run --rm --no-deps controller npm run -s db-maintenance -- vacuum --no-backup
+#    or, with nothing flagged, just:
+docker compose run --rm --no-deps controller npm run -s db-maintenance -- vacuum
+
+# 4. Start the controller again, and check it.
+docker compose start controller
+curl -fsS http://localhost:7700/api/health
+```
+
+A station whose containers are not managed by this compose file (Portainer, plain `docker run`) runs step 3 from the stopped container itself, which gives the same image and mounts: `docker run --rm --network none --volumes-from <controller container> -e STATE_DIR=/var/sub-wave "$(docker inspect -f '{{.Image}}' <controller container>)" npm run -s db-maintenance -- vacuum`, between `docker stop <controller container>` and `docker start <controller container>`.
+
+Keep the rollback copy until the station has run fine on the result (the admin library pages load, the DJ picks, the next scheduled backup succeeds), then delete it by hand: it is the size of the database, and files in the state dir are root-owned, so delete it through the container (`docker compose exec controller rm /var/sub-wave/library.db.pre-maintenance-<stamp>.db`). To roll back instead: stop the controller, move the copy over `library.db` (removing any `library.db-wal`/`-shm` beside it), start the controller.
+
+A real library of 2.1 GB, for scale: a free list of 38 MB, and unused space inside the pages of 160 MB in `whole_track_beat_grids` (just shrunk by its re-encode), 45 MB in `tracks`, 38 MB in `track_structure` and 34 MB in `track_grid`, which a VACUUM gives back. Its two big-row WITHOUT ROWID tables (`track_grid`, `track_structure`) had already been rebuilt as rowid tables by hand; the schema code accepts a rebuilt table (`CREATE TABLE IF NOT EXISTS` plus `ADD COLUMN`).

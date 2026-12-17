@@ -14,6 +14,7 @@
     "structure-report": "tsx src/music/structure-report-cli.ts",
     "grid-apply": "tsx src/music/grid-apply-cli.ts",
     "beat-grid-encoding": "tsx src/music/beat-grid-encoding-cli.ts",
+    "db-maintenance": "tsx src/music/db-maintenance-cli.ts",
     "perc-phase": "tsx src/music/percussion-phase-cli.ts",
     "favourites": "tsx src/music/favourites-export.ts",
     "lastfm-session": "tsx scripts/lastfm-session.ts",
