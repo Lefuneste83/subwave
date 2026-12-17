@@ -124,7 +124,7 @@ function ReportView({ report }: { report: DbMaintenanceReport }) {
       </p>
       <div className="overflow-x-auto">
         <table className="w-full text-[13px]">
-          <caption className="py-1 text-left text-[11px] tracking-wide text-muted uppercase">
+          <caption className="py-1 text-left text-xs font-semibold tracking-wide uppercase">
             The {report.top.length} biggest of {report.btreeCount} tables and indexes
           </caption>
           <thead>
@@ -203,7 +203,7 @@ export function DbMaintenanceView({ state, restarting, busy, onFlag, onRestartNo
       {state.report && <ReportView report={state.report} />}
 
       <div className="flex flex-col gap-2">
-        <p className="text-[11px] tracking-wide text-muted uppercase">Vacuum</p>
+        <p className="text-xs font-semibold tracking-wide uppercase">Vacuum</p>
         {restarting ? (
           <p className="text-sm" role="status">Restarting the controller to run it; this card comes back when it answers again.</p>
         ) : state.pending ? (
@@ -249,7 +249,7 @@ export function DbMaintenanceView({ state, restarting, busy, onFlag, onRestartNo
       </div>
 
       <div className="flex flex-col gap-1">
-        <p className="text-[11px] tracking-wide text-muted uppercase">Rollback copies</p>
+        <p className="text-xs font-semibold tracking-wide uppercase">Rollback copies</p>
         {state.rollbackCopies.length ? (
           state.rollbackCopies.map(c => (
             <div key={c.name} className="grid grid-cols-[1fr_auto_auto] items-center gap-x-3 border-b border-[var(--separator-soft)] py-1.5 last:border-0">
