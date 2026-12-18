@@ -764,7 +764,6 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
         {activeSection === 'backup' && (
           <>
             <BackupPanel />
-            {/* Fork: the library database's report and vacuum (DbMaintenancePanel.tsx). */}
             <DbMaintenancePanel />
           </>
         )}

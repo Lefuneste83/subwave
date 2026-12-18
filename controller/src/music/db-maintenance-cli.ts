@@ -33,12 +33,12 @@
 // maintenance run must not migrate the schema it is measuring.
 import Database from 'better-sqlite3';
 import * as sqliteVec from 'sqlite-vec';
-import { existsSync, realpathSync, statSync, statfsSync, unlinkSync } from 'node:fs';
-import { basename, dirname } from 'node:path';
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync, statfsSync, unlinkSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import {
-  type BtreeStat, type MaintenanceArgs, USAGE, judgeWithoutRowid, mb, measureCopyName, parseArgs,
+  type BtreeStat, type MaintenanceArgs, type ScratchDisk, REPORT_FILE, USAGE, judgeWithoutRowid, mb, measureCopyName, parseArgs,
   quoteIdent, rebuildTempName, resolveDbPath, rollbackCopyName, rowidCreateSql, spaceRefusal,
-  vacuumEstimateBytes,
+  sqliteTempDirCandidates, vacuumBytesNeeded, vacuumEstimateBytes, vacuumSpaceRefusal,
 } from './db-maintenance-policy.js';
 
 export type Log = (line: string) => void;
@@ -51,16 +51,73 @@ export interface RunEnv {
   freeBytes?: (dir: string) => number;
   // The exclusive-lock probe's busy timeout, ms.
   busyTimeoutMs?: number;
+  // SQLite's temp dir as the disk check sees it (tests force one on another,
+  // full disk); resolved by scratchDisk() when absent.
+  scratch?: ScratchDisk | null;
 }
 
-export const STOP_CONTROLLER = 'stop the controller first: docker stop subwave-controller '
-  + '(a compose install: docker compose stop controller), run this again, then start it';
+export const STOP_CONTROLLER = 'stop the controller first (compose: docker compose stop controller), '
+  + 'run this again, then start it';
 
 export class Refusal extends Error {}
 
 export function diskFree(dir: string): number {
   const s = statfsSync(dir);
   return Number(s.bavail) * Number(s.bsize);
+}
+
+// SQLite's own pick of its temp dir (policy sqliteTempDirCandidates): the
+// first candidate that is a directory it may write and enter.
+export function findSqliteTempDir(candidates: readonly string[]): string | null {
+  for (const dir of candidates) {
+    try {
+      if (!statSync(dir).isDirectory()) continue;
+      accessSync(dir, constants.W_OK | constants.X_OK);
+      return dir;
+    } catch { /* not usable: SQLite tries the next */ }
+  }
+  return null;
+}
+
+// Where VACUUM's scratch copy lands, its free bytes, and whether it shares the
+// database's filesystem. null when that cannot be judged (Windows, where
+// SQLite asks the OS for its temp path; no candidate; a failed stat): the
+// check then covers the database's disk alone.
+export function scratchDisk(dbDir: string, freeBytes: (dir: string) => number = diskFree): ScratchDisk | null {
+  if (process.platform === 'win32') return null;
+  const dir = findSqliteTempDir(sqliteTempDirCandidates(process.env, process.cwd()));
+  if (!dir) return null;
+  try {
+    return { dir, freeBytes: freeBytes(dir), sameDisk: statSync(dir).dev === statSync(dbDir).dev };
+  } catch {
+    return null;
+  }
+}
+
+function scratchFor(dbDir: string, env: RunEnv): ScratchDisk | null {
+  return env.scratch !== undefined ? env.scratch : scratchDisk(dbDir, env.freeBytes ?? diskFree);
+}
+
+// The admin card's stored report describes the file as it was: a write that
+// changed the file (a rebuild, a vacuum, a backup restore through
+// db-maintenance-state.ts forgetLibraryReport) drops it, so the card never
+// offers a vacuum's figure for pages already given back. Kept when it names
+// another database; dropped when it cannot be read, since it then says
+// nothing either way.
+export function forgetStoredReport(stateDir: string, path: string): void {
+  const file = join(stateDir, REPORT_FILE);
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    return; // none stored
+  }
+  let db: unknown;
+  try {
+    db = (JSON.parse(text) as { db?: unknown } | null)?.db;
+  } catch { /* unreadable */ }
+  if (typeof db === 'string' && db !== relative(resolve(stateDir), resolve(path))) return;
+  try { unlinkSync(file); } catch { /* gone meanwhile */ }
 }
 
 // The database plus its WAL sidecar: what it takes on disk now.
@@ -413,6 +470,7 @@ export function runRebuild(path: string, args: Pick<MaintenanceArgs, 'tables' | 
       done.push(p.table);
       log(`[db-maintenance] rebuilt ${p.table} as a rowid table: ${p.rows} rows, ${p.indexSql.length} indexes, ${p.triggerSql.length} triggers`);
     }
+    forgetStoredReport(env.stateDir, path);
     const afterBytes = fileBytes(path);
     log(`[db-maintenance] ${basename(path)}: ${mb(beforeBytes)} → ${mb(afterBytes)}; the old pages are on the free list now: run vacuum to give them back to the disk`);
     if (rollbackCopy) log(`[db-maintenance] keep ${rollbackCopy} until the station runs fine, then delete it by hand`);
@@ -431,6 +489,11 @@ export function runVacuum(path: string, args: Pick<MaintenanceArgs, 'dryRun' | '
       log(`[db-maintenance] dry run: would VACUUM ${basename(path)} (${mb(r.fileBytes)}; up to ${mb(r.vacuumEstimateBytes)} back) then run integrity_check. Nothing written.`);
       log(`[db-maintenance] a real run needs the database to itself (${STOP_CONTROLLER})`
         + (args.backup ? `, and first writes a rollback copy (needs ${mb(r.fileBytes * 1.1)} free)` : ', with no rollback copy (--no-backup)'));
+      const scratch = scratchFor(dirname(path), env);
+      log(`[db-maintenance] the VACUUM then needs ${mb(vacuumBytesNeeded(r.fileBytes, { backup: false, scratch }))} free beside the database`
+        + (scratch == null ? ', plus the database\'s size in SQLite\'s temp dir (SQLITE_TMPDIR, else TMPDIR, /var/tmp, /usr/tmp, /tmp), which could not be checked'
+          : scratch.sameDisk ? ` (its journal, and its scratch copy in ${scratch.dir} on the same disk)`
+            : ` (its journal), and ${mb(r.fileBytes * 1.1)} in ${scratch.dir} for its scratch copy`));
       return null;
     } finally {
       ro.close();
@@ -442,7 +505,9 @@ export function runVacuum(path: string, args: Pick<MaintenanceArgs, 'dryRun' | '
     const beforeBytes = fileBytes(path);
     rollbackCopy = args.backup ? writeRollbackCopy(x, path, env) : null;
     if (rollbackCopy) log(`[db-maintenance] rollback copy: ${rollbackCopy}`);
-    const refusal = spaceRefusal((env.freeBytes ?? diskFree)(dirname(path)), beforeBytes, 'VACUUM');
+    // The rollback copy is on disk by now: the VACUUM's journal and its
+    // scratch copy are what is left to fit.
+    const refusal = vacuumSpaceRefusal((env.freeBytes ?? diskFree)(dirname(path)), beforeBytes, { backup: false, scratch: scratchFor(dirname(path), env) });
     if (refusal) throw new Refusal(refusal);
     x.db.exec('VACUUM');
     const check = (x.db.prepare('PRAGMA integrity_check').all() as Array<{ integrity_check: string }>).map((r) => r.integrity_check);
@@ -450,6 +515,7 @@ export function runVacuum(path: string, args: Pick<MaintenanceArgs, 'dryRun' | '
     if (check.length !== 1 || check[0] !== 'ok') {
       throw new Error(`integrity_check after VACUUM: ${integrity}.${rollbackCopy ? ` Restore the rollback copy ${rollbackCopy} over ${path} before starting the controller.` : ''}`);
     }
+    forgetStoredReport(env.stateDir, path);
     const afterBytes = fileBytes(path);
     log(`[db-maintenance] VACUUM done, integrity_check ok: ${mb(beforeBytes)} → ${mb(afterBytes)} (${mb(beforeBytes - afterBytes)} back)`);
     if (rollbackCopy) log(`[db-maintenance] keep ${rollbackCopy} until the station runs fine, then delete it by hand`);

@@ -280,10 +280,13 @@ def mixer(radio_path, work):
     mapping = region.find("music = metadata.map")
     wiring = region[mapping:cross.end()] if mapping >= 0 else cross.group()
     with open(os.path.join(work, "cross.liq"), "w") as f:
-        # The cross names dj_transition, or since S7 its fade-out wrapper
-        # (fade_out_transition: dj_transition except the seam after a fade's
-        # own skip, which never happens here). Both become the logging wrapper.
-        f.write(re.sub(r'^  (?:fade_out_transition|dj_transition),$', '  seam_transition,', wiring, flags=re.M))
+        # The live cross calls fade_out_transition (S7), which wraps
+        # dj_transition for the seam after a fade's own skip. No fixture
+        # fades out, so the harness wires its logging wrapper in either's place.
+        wired, n = re.subn(r'^  (?:fade_out_transition|dj_transition),$', '  seam_transition,', wiring, flags=re.M)
+        if n != 1:
+            raise ValueError("Cannot find the transition the production cross calls")
+        f.write(wired)
     print(float(default.group(1)))
 
 

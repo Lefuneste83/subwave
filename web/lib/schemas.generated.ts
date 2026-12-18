@@ -344,7 +344,7 @@ export const blockEntrySchema = z.object({
 
 // ─── from controller/src/schemas/db-maintenance.ts ───────────────────────
 
-// Settings → Backup → "Database maintenance" (fork): the library database's
+// Settings → Backup → "Database maintenance": the library database's
 // report, the "vacuum on next restart" flag, the last boot run and the
 // rollback copies. The report and the run come from the same code as
 // `npm run db-maintenance` (music/db-maintenance-cli.ts); the files, the
@@ -451,8 +451,9 @@ export const dbMaintenanceStateSchema = z.object({
   // Free bytes on the state dir's disk now (statfs, no scan); null unknown.
   diskFreeBytes: bytes.nullable(),
   // The database (+ WAL) on disk now (stat, no scan), and what a boot run with
-  // its rollback copy needs free (the policy's bootBytesNeeded); null when
-  // there is no database.
+  // its rollback copy needs free on the state dir's disk (the policy's
+  // vacuumBytesNeeded: the copy, the VACUUM's journal, and its scratch copy
+  // when SQLite's temp dir shares that disk); null when there is no database.
   dbBytes: bytes.nullable(),
   runNeedsBytes: bytes.nullable(),
 });
@@ -1773,8 +1774,17 @@ export const navidromeProbeSchema = z
     'url, user, and pass are required',
   );
 
+// The station name the wizard's LLM test may carry, as it goes into the test
+// prompt: one line, no quotes, bounded.
+export const LLM_PROBE_STATION_MAX = 80;
+export function probeStationName(raw: unknown): string {
+  return String(raw ?? '').replace(/["\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, LLM_PROBE_STATION_MAX);
+}
+
 // POST /onboarding/test-llm. The openai-compatible rule lives here rather than
-// in the probe so it also holds the wizard's button shut.
+// in the probe so it also holds the wizard's button shut. `station` is
+// optional: with it the test asks for the DJ's first line on that station
+// instead of the single word OK, so the wizard can show (and speak) it.
 export const llmProbeSchema = z
   .unknown()
   .transform((raw) => {
@@ -1785,6 +1795,7 @@ export const llmProbeSchema = z
       apiKey: String(r.apiKey ?? '').trim(),
       baseUrl: String(r.baseUrl ?? '').trim(),
       ollamaUrl: String(r.ollamaUrl ?? '').trim(),
+      station: probeStationName(r.station),
     };
   })
   .refine((c) => Boolean(c.provider && c.model), 'provider and model are required')
@@ -1810,6 +1821,24 @@ export function fishAudioIssue(cloud: unknown): string | null {
   if (bad(c.voice)) return 'Fish Audio voice reference id must be 1-100 characters with no line breaks';
   return null;
 }
+
+// The wizard's SUB/WAVE account relay (setup/cloud-account.ts). The session is
+// the control plane's own token, passed through: bounded and one line, since
+// it goes into an Authorization header.
+const cloudSessionSchema = z.string().trim().min(8).max(256).regex(/^[\x21-\x7e]+$/, 'session is malformed');
+const cloudEmailSchema = z.string().trim().toLowerCase().min(3).max(254).regex(/^\S+@\S+\.\S+$/, 'a valid email is required');
+
+export const cloudCodeRequestSchema = z.object({ email: cloudEmailSchema });
+export const cloudCodeVerifySchema = z.object({
+  email: cloudEmailSchema,
+  code: z.string().trim().regex(/^\d{6}$/, 'the code is 6 digits'),
+});
+export const cloudBrainSchema = z.object({ session: cloudSessionSchema });
+export const cloudCheckoutSchema = z.object({
+  session: cloudSessionSchema,
+  tier: z.enum(['brain', 'brain-voice']),
+  interval: z.enum(['month', 'year']),
+});
 
 // ─── from controller/src/schemas/peaks.ts ────────────────────────────────
 
@@ -7880,6 +7909,7 @@ export const MIX_DROP_REASONS = [
   'show-boundary',   // the seam is a show-change cut, which airs as a plain fade
   'variety',         // the anti-streak rule: a third identical ask in a row
   'yields-to-exit',  // the previous track already exits through a washout or loop
+  'short-canvas',    // the previous track's exit overlap is too short to carry it
   'pair-fit',        // the measured pair does not suit this effect
   'no-tempo',        // the exit loop needs the track's measured tempo
   'bed',             // an instrumental bed replaced the seam it was chosen for
@@ -7898,6 +7928,7 @@ export const MIX_DROP_REASON_LABELS: Record<MixDropReason, string> = {
   'show-boundary': 'Show change cut',
   'variety': 'Repeat rule',
   'yields-to-exit': 'Previous exit effect',
+  'short-canvas': 'Seam too short',
   'pair-fit': 'Pair did not suit it',
   'no-tempo': 'No measured tempo',
   'bed': 'Bed took the seam',
@@ -8096,7 +8127,7 @@ export const SEAM_ASK_REFUSALS = [
   'track-changed', // expectId is no longer queued
   'handed-over',   // the drain has reached it: its stamp is written
   'dj-mode-off', 'switched-off', 'no-predecessor', 'stem-seam', 'show-boundary',
-  'yields-to-exit', 'pair-fit', 'no-tempo',
+  'yields-to-exit', 'short-canvas', 'pair-fit', 'no-tempo',
 ] as const satisfies readonly (MixDropReason | 'track-changed' | 'handed-over')[];
 export type SeamAskRefusal = (typeof SEAM_ASK_REFUSALS)[number];
 

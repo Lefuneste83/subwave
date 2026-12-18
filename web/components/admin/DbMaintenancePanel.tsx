@@ -1,12 +1,12 @@
 'use client';
 
-// Settings → Backup → "Database maintenance" (fork): the library database's
+// Settings → Backup → "Database maintenance": the library database's
 // size and what a VACUUM could give back, a VACUUM run on the next controller
 // start, and the rollback copies it leaves. The one-click form of
 // `npm run db-maintenance` (controller music/db-maintenance-cli.ts; the files,
 // the boot hook and the routes in music/db-maintenance-state.ts and
 // routes/library/db-maintenance.ts; docs/internals/infrastructure.md,
-// "Database maintenance (fork)").
+// "Database maintenance").
 //
 // GET /library/db-maintenance serves only stored figures: the report is taken
 // by "Take a report" (POST …/report, a background scan in the controller, one
@@ -130,7 +130,7 @@ function ReportView({ report }: { report: DbMaintenanceReport }) {
           <thead>
             <tr className="text-left text-[11px] text-muted">
               <th className="py-1 pr-3 font-normal">name</th>
-              <th className="py-1 pr-3 font-normal">kind</th>
+              <th className="hidden py-1 pr-3 font-normal sm:table-cell">kind</th>
               <th className="py-1 pr-3 text-right font-normal">disk</th>
               <th className="py-1 pr-3 text-right font-normal">unused</th>
               <th className="py-1 text-right font-normal">fill</th>
@@ -140,10 +140,10 @@ function ReportView({ report }: { report: DbMaintenanceReport }) {
             {report.top.map(b => (
               <tr key={b.name} className="border-t border-[var(--separator-soft)]">
                 <td className="py-1 pr-3 break-all">{b.name}</td>
-                <td className="py-1 pr-3 text-muted">{b.kind === 'index' ? `index on ${b.table}` : b.withoutRowid ? 'table, without rowid' : 'table'}</td>
-                <td className="mono-num py-1 pr-3 text-right">{fmtBytes(b.diskBytes)}</td>
-                <td className="mono-num py-1 pr-3 text-right">{fmtBytes(b.unusedBytes)}</td>
-                <td className="mono-num py-1 text-right">{b.fillPct == null ? '–' : `${b.fillPct} %`}</td>
+                <td className="hidden py-1 pr-3 text-muted sm:table-cell">{b.kind === 'index' ? `index on ${b.table}` : b.withoutRowid ? 'table, without rowid' : 'table'}</td>
+                <td className="mono-num py-1 pr-3 text-right whitespace-nowrap">{fmtBytes(b.diskBytes)}</td>
+                <td className="mono-num py-1 pr-3 text-right whitespace-nowrap">{fmtBytes(b.unusedBytes)}</td>
+                <td className="mono-num py-1 text-right whitespace-nowrap">{b.fillPct == null ? '–' : `${b.fillPct} %`}</td>
               </tr>
             ))}
           </tbody>
@@ -255,7 +255,7 @@ export function DbMaintenanceView({ state, restarting, busy, onFlag, onRestartNo
             <div key={c.name} className="grid grid-cols-[1fr_auto_auto] items-center gap-x-3 border-b border-[var(--separator-soft)] py-1.5 last:border-0">
               <span className="min-w-0 text-[13px] break-all">
                 {c.name}
-                <span className="text-muted"> · {fmtWhen(c.modifiedAt)}</span>
+                <span className="break-normal whitespace-nowrap text-muted"> · {fmtWhen(c.modifiedAt)}</span>
               </span>
               <span className="mono-num text-[13px]">{fmtBytes(c.bytes)}</span>
               <Btn sm tone="danger" disabled={busy} onClick={() => onDelete(c)}>Delete</Btn>

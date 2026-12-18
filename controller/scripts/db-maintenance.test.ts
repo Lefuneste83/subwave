@@ -63,7 +63,7 @@ function makeLibraryLike(file: string, opts: { wal?: boolean } = {}): string {
     for (let i = 0; i < 400; i++) {
       const id = `t${String(i).padStart(5, '0')}`;
       putBig.run(id, `r${i % 3}`, `${id}:`.padEnd(BIG_ROW, String.fromCharCode(97 + (i % 26))), i);
-      putSmall.run(id, 'grid', 'ok');
+      putSmall.run(id, 'loudness', 'ok');
       d.prepare('INSERT INTO plain (v) VALUES (?)').run(`v${i}`);
     }
     d.prepare("INSERT INTO child (track_id) VALUES ('t00001')").run();
@@ -286,7 +286,7 @@ test('rebuild refuses an unknown table, a rowid table and SQLite\'s own tables, 
   assert.deepEqual(copies('refuse.db'), [], 'a refused rebuild writes no rollback copy');
 });
 
-test('rebuild: a copy short of rows, a new FK violation or a changed column rolls back', () => {
+test('rebuild: a copy short of rows, a new FK violation, a changed column or a failed integrity_check rolls back', () => {
   const path = makeLibraryLike('guards.db');
   const x = cli.takeExclusive(path, envFor().env);
   try {
@@ -304,6 +304,13 @@ test('rebuild: a copy short of rows, a new FK violation or a changed column roll
     const shape = { ...plan, createSql: plan.createSql.replace(/n {10}INTEGER/, 'n REAL') };
     assert.notEqual(shape.createSql, plan.createSql);
     assert.throws(() => cli.applyRebuild(x.db, shape), /columns differ/);
+    assert.ok(isStill());
+    // An index whose entries the integrity_check cannot find again: a function
+    // that lies about being deterministic answers differently on the re-read.
+    let calls = 0;
+    x.db.function('drifts', { deterministic: true }, (v: unknown) => `${String(v)}:${calls++}`);
+    const bad = { ...plan, indexSql: [...plan.indexSql, 'CREATE INDEX big_drift ON big(drifts(n))'] };
+    assert.throws(() => cli.applyRebuild(x.db, bad), /integrity_check after the rebuild/);
     assert.ok(isStill());
     assert.equal(x.db.pragma('foreign_keys', { simple: true }), 1, 'foreign_keys setting restored');
   } finally {
@@ -352,6 +359,46 @@ test('vacuum: shrinks a database after deletes, integrity ok, rollback copy kept
   assert.equal(copies('vac.db').length, 2);
 });
 
+test('a rebuild or a vacuum drops the admin card\'s stored report of that database, and only of that one', () => {
+  const report = join(stateDir, policy.REPORT_FILE);
+  makeLibraryLike('stale.db');
+  writeFileSync(report, JSON.stringify({ db: 'stale.db' }));
+  assert.equal(cli.main(['vacuum', '--db', 'stale.db', '--no-backup'], envFor().env), 0);
+  assert.equal(existsSync(report), false, 'gone after a vacuum');
+  writeFileSync(report, JSON.stringify({ db: 'stale.db' }));
+  assert.equal(cli.main(['rebuild', 'big', '--db', 'stale.db', '--no-backup'], envFor().env), 0);
+  assert.equal(existsSync(report), false, 'gone after a rebuild');
+  // Another database's report stays; a dry run and a refusal leave it too.
+  writeFileSync(report, JSON.stringify({ db: 'library.db' }));
+  assert.equal(cli.main(['vacuum', '--db', 'stale.db', '--no-backup'], envFor().env), 0);
+  assert.equal(existsSync(report), true, 'another database\'s report kept');
+  writeFileSync(report, JSON.stringify({ db: 'stale.db' }));
+  assert.equal(cli.main(['vacuum', '--db', 'stale.db', '--dry-run'], envFor().env), 0);
+  assert.equal(cli.main(['vacuum', '--db', 'stale.db'], envFor({ freeBytes: () => 0 }).env), 1);
+  assert.equal(existsSync(report), true, 'kept when nothing was written');
+  // Unreadable: it says nothing either way, so it goes with the write.
+  writeFileSync(report, '{ not json');
+  assert.equal(cli.main(['vacuum', '--db', 'stale.db', '--no-backup'], envFor().env), 0);
+  assert.equal(existsSync(report), false);
+});
+
+test('vacuum: SQLite\'s temp dir short of the scratch copy refuses after the rollback copy, writing nothing else', () => {
+  const path = makeLibraryLike('scratch.db');
+  const before = statSync(path).size;
+  const { logs, env } = envFor({ scratch: { dir: '/full-scratch', freeBytes: 0, sameDisk: false } });
+  assert.equal(cli.main(['vacuum', '--db', 'scratch.db', '--no-backup'], env), 1);
+  assert.match(logs.join('\n'), /refused: not enough free disk for VACUUM's scratch copy in \/full-scratch/);
+  assert.equal(statSync(path).size, before, 'not vacuumed');
+  // The dry run names what the VACUUM needs and where.
+  const dry = envFor({ scratch: { dir: '/other-disk', freeBytes: 0, sameDisk: false } });
+  assert.equal(cli.main(['vacuum', '--db', 'scratch.db', '--dry-run'], dry.env), 0);
+  assert.match(dry.logs.join('\n'), /for its scratch copy/);
+  assert.match(dry.logs.join('\n'), /\/other-disk/);
+  const unknown = envFor({ scratch: null });
+  assert.equal(cli.main(['vacuum', '--db', 'scratch.db', '--dry-run'], unknown.env), 0);
+  assert.match(unknown.logs.join('\n'), /could not be checked/);
+});
+
 test('vacuum: an integrity_check failure is reported with the restore instruction', () => {
   const path = join(stateDir, 'broken.db');
   const d = new Database(path);
@@ -373,7 +420,7 @@ test('writes refuse while another connection holds the database', () => {
   for (const argv of [['vacuum'], ['rebuild', 'big']]) {
     const { logs, env } = envFor();
     assert.equal(cli.main([...argv, '--db', 'held-wal.db'], env), 1);
-    assert.match(logs.join('\n'), /refused: another process has held-wal\.db open: stop the controller first: docker stop subwave-controller/);
+    assert.match(logs.join('\n'), /refused: another process has held-wal\.db open: stop the controller first \(compose: docker compose stop controller\)/);
   }
   other.close();
   // Rollback journal: a connection inside a write transaction.

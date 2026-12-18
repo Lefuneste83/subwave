@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-// Settings → Backup → "Database maintenance" (fork): the library database's
+// Settings → Backup → "Database maintenance": the library database's
 // report, the "vacuum on next restart" flag, the last boot run and the
 // rollback copies. The report and the run come from the same code as
 // `npm run db-maintenance` (music/db-maintenance-cli.ts); the files, the
@@ -107,8 +107,9 @@ export const dbMaintenanceStateSchema = z.object({
   // Free bytes on the state dir's disk now (statfs, no scan); null unknown.
   diskFreeBytes: bytes.nullable(),
   // The database (+ WAL) on disk now (stat, no scan), and what a boot run with
-  // its rollback copy needs free (the policy's bootBytesNeeded); null when
-  // there is no database.
+  // its rollback copy needs free on the state dir's disk (the policy's
+  // vacuumBytesNeeded: the copy, the VACUUM's journal, and its scratch copy
+  // when SQLite's temp dir shares that disk); null when there is no database.
   dbBytes: bytes.nullable(),
   runNeedsBytes: bytes.nullable(),
 });

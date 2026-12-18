@@ -30,7 +30,8 @@ after(async () => {
 });
 
 // A realistic grid: 20 ms frames, a wandering tempo, a downbeat every 4 beats,
-// the fork-only halfBarDrop and an unknown future field riding along.
+// the fork-only halfBarDrop (Fork: a schema field upstream lacks) and a field
+// the schema does not know riding along (the codec keeps it).
 function grid(seed = 1, beats = 480) {
   const beatsMs: number[] = [];
   let t = 380 + seed * 20;

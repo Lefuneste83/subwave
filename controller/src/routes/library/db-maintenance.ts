@@ -1,4 +1,4 @@
-// Settings → Backup → "Database maintenance" (fork): the library database's
+// Settings → Backup → "Database maintenance": the library database's
 // report, the "vacuum on next restart" flag and the rollback copies. The work
 // and the files are music/db-maintenance-state.ts's; the boot run is its
 // runPendingDbMaintenance(), called from server.ts before the library opens.

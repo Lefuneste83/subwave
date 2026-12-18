@@ -34,10 +34,10 @@ const report = (over: Partial<DbMaintenanceReport> = {}): DbMaintenanceReport =>
   freelistBytes: 38 * MB, journalMode: 'wal', unusedBytes: 277 * MB, vacuumEstimateBytes: 315 * MB, btreeCount: 42,
   top: [
     { name: 'whole_track_beat_grids', kind: 'table', table: 'whole_track_beat_grids', withoutRowid: false, diskBytes: 900 * MB, payloadBytes: 740 * MB, unusedBytes: 160 * MB, fillPct: 82, overflowPages: 0 },
-    { name: 'track_grid', kind: 'table', table: 'track_grid', withoutRowid: true, diskBytes: 300 * MB, payloadBytes: 90 * MB, unusedBytes: 34 * MB, fillPct: 30, overflowPages: 5000 },
+    { name: 'wide_rows', kind: 'table', table: 'wide_rows', withoutRowid: true, diskBytes: 300 * MB, payloadBytes: 90 * MB, unusedBytes: 34 * MB, fillPct: 30, overflowPages: 5000 },
     { name: 'idx_tracks_artist', kind: 'index', table: 'tracks', withoutRowid: false, diskBytes: 20 * MB, payloadBytes: 15 * MB, unusedBytes: 4 * MB, fillPct: 75, overflowPages: 0 },
   ],
-  flagged: [{ table: 'track_grid', diskBytes: 300 * MB, avgRowPayload: 1800, reason: 'average row 1800 B > 1024 B (1/4 page)', estimatedSavingBytes: 200 * MB }],
+  flagged: [{ table: 'wide_rows', diskBytes: 300 * MB, avgRowPayload: 1800, reason: 'average row 1800 B > 1024 B (1/4 page)', estimatedSavingBytes: 200 * MB }],
   withoutRowidFine: ['track_facet_status'],
   ...over,
 });
@@ -49,7 +49,7 @@ const state = (over: Partial<DbMaintenanceState> = {}): DbMaintenanceState => db
 
 const run = (over: Partial<DbMaintenanceRunResult> = {}): DbMaintenanceRunResult => ({
   db: 'library.db', startedAt: '2026-12-17T11:00:00.000Z', endedAt: '2026-12-17T11:04:00.000Z', ok: true, refused: false, error: null,
-  rebuild: true, rebuiltTables: ['track_grid'], beforeBytes: 2100 * MB, afterBytes: 1800 * MB,
+  rebuild: true, rebuiltTables: ['wide_rows'], beforeBytes: 2100 * MB, afterBytes: 1800 * MB,
   rollbackCopy: 'library.db.pre-maintenance-20261217T110000Z.db', integrity: 'ok', log: [], ...over,
 });
 
@@ -87,7 +87,7 @@ test('the report: size, free list, unused, what a vacuum gives back, the biggest
   assert.match(html, /index on tracks/);
   assert.match(html, /table, without rowid/);
   assert.match(html, /82 %/);
-  assert.match(html, /<strong>track_grid<\/strong> \(300\.0 MB\) is too big for WITHOUT ROWID/);
+  assert.match(html, /<strong>wide_rows<\/strong> \(300\.0 MB\) is too big for WITHOUT ROWID/);
   assert.match(html, /would save about <span class="mono-num">200\.0 MB/);
   assert.match(html, /Report taken .*in 4\.2 s/);
   // Each tile says what it counts on hover.
@@ -133,7 +133,7 @@ test('restarting: the buttons wait', () => {
 });
 
 test('the last run, each outcome', () => {
-  assert.match(lastRunLine(run()).text, /2\.05 GB → 1\.76 GB \(300\.0 MB back\), rebuilt track_grid, integrity check ok\. Rollback copy library\.db\.pre-maintenance-20261217T110000Z\.db\./);
+  assert.match(lastRunLine(run()).text, /2\.05 GB → 1\.76 GB \(300\.0 MB back\), rebuilt wide_rows, integrity check ok\. Rollback copy library\.db\.pre-maintenance-20261217T110000Z\.db\./);
   const refused = lastRunLine(run({ ok: false, refused: true, error: 'not enough free disk for VACUUM: 1.0 MB free, needs 2.0 MB' }));
   assert.equal(refused.tone, 'refused');
   assert.match(refused.text, /not enough free disk.*The controller started on the database as it was/);

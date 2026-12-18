@@ -117,7 +117,7 @@ function shutdown(signal: string): void {
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
-// Fork: "vacuum on next restart" (Settings → Backup → Database maintenance).
+// "Vacuum on next restart" (Settings → Backup → Database maintenance).
 // Runs before anything opens the library for service, synchronously, and is
 // never fatal: a refusal or a failure is recorded and logged, and the boot
 // goes on with the database as it is (music/db-maintenance-state.ts).
