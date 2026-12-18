@@ -190,6 +190,22 @@ export function tagResult(s: { asked: number; tagged: number; untaggable: number
   };
 }
 
+// Asking the LLM again, after the analysis, about the new tracks it could not
+// tell before they were measured (tag-library/reask-policy.ts).
+export function reaskScope(n: number): string {
+  return `${tracks(n)} the model could not tell, now with their measured sound`;
+}
+
+export function reaskResult(s: { asked: number; tagged: number; untaggable: number; calls: number }): { summary: string; outcome: Outcome } {
+  const failed = Math.max(0, s.asked - s.tagged - s.untaggable);
+  return {
+    summary: `${fmtCount(s.tagged)} tagged, ${fmtCount(s.untaggable)} still could not tell` +
+      (failed ? `, ${fmtCount(failed)} failed` : '') +
+      ` · ${fmtCount(s.calls)} LLM call${s.calls === 1 ? '' : 's'}`,
+    outcome: outcomeOf({ done: s.tagged + s.untaggable, failed }),
+  };
+}
+
 // Spreading moods to similar tracks.
 export function spreadResult(s: { spread: number; unsure: number; rounds: number; considered: number }): string {
   return `${fmtCount(s.spread)} of ${fmtCount(s.considered)} got their moods from similar tracks, ${fmtCount(s.unsure)} still unsure` +
@@ -417,6 +433,7 @@ export const STEP_TITLE = {
   score: 'Score moods, sound descriptors and energies from the audio (CLAP)',
   grid: 'Beat grid for Hot Mix (Beat This)',
   structure: 'Phrase structure for Hot Mix',
+  reask: 'Ask the LLM again about the tracks it could not tell, with their measured sound',
   refresh: 'Refresh the similarity vectors of the analysed tracks',
   years: 'Look up original release years',
 } as const;
