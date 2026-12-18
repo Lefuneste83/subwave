@@ -6,6 +6,8 @@ import * as blocklist from '../../music/blocklist.js';
 import * as db from '../../music/library-db.js';
 import * as coverage from '../../music/library-coverage.js';
 import { exportAttentionCsv } from '../../music/library-overview.js';
+import { damagedFileRows, damagedFilesCsv, damagedFilesHtml, damagedFilesReportName, musicSourceName } from '../../music/damaged-files-report.js';
+import { currentSelection } from '../../setup/music-source.js';
 import { getTransitionReadiness } from '../../music/transition-readiness.js';
 import * as subsonic from '../../music/subsonic.js';
 import * as lastfm from '../../music/lastfm.js';
@@ -231,6 +233,30 @@ router.get('/library/attention/csv', requireAdmin, (_req, res) => {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="needs-you-tracks.csv"');
     res.send(csv);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Fork (B46a): the Damaged files report (music/damaged-files-report.ts), the
+// files the whole-track grid's decode found damaged, built from library.db
+// alone and streamed, never written: the readable page (the CSV embedded in
+// it as a download) and the CSV on its own. `npm run damaged-files` writes
+// the same pair into the state dir.
+router.get(['/library/damaged-files.html', '/library/damaged-files.csv'], requireAdmin, (req, res) => {
+  try {
+    const rows = damagedFileRows(db.requireDb(), musicSourceName(currentSelection()));
+    const at = new Date();
+    const csvName = damagedFilesReportName(at, 'csv');
+    if (req.path.endsWith('.csv')) {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${csvName}"`);
+      res.send(damagedFilesCsv(rows));
+      return;
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${damagedFilesReportName(at, 'html')}"`);
+    res.send(damagedFilesHtml(rows, { generatedAt: at, csvName, stationName: settings.get().station }));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

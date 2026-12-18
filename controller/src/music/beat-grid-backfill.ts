@@ -11,6 +11,8 @@ import { config } from '../config.js';
 import { refreshCapabilities, sidecarConcurrency } from './analyzer.js';
 import { analyzerJobActive } from './analyzer-job-slot.js';
 import { backfillLanes, bulkLaneMayStart } from './beat-grid-backfill-policy.js';
+import { DAMAGE_HOLDS_SQL } from './beat-grid-damage-policy.js';
+import { hasGridDamageTable } from './beat-grid-damage.js';
 import { RunLog, type RunLogPage } from '../broadcast/tagger-run-log.js';
 import type { TaggerEventKind } from './tagger-progress.js';
 import { backfillLine, waitLine, type BackfillLineResult } from './beat-grid-backfill-log.js';
@@ -88,6 +90,10 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
   const nonce = getDbNonce();
   const eligible = refresh ? 'g.track_id IS NOT NULL' :
     `NOT coalesce((${currentGrid}) AND g.status IN ('ready', 'sparse'), 0)`;
+  // Fork (B47): a file the analyzer judged too damaged is left out until it
+  // changes (beat-grid-damage-policy.ts); a refresh re-measures stored grids
+  // only, which such a file never has.
+  const damageHeld = !refresh && hasGridDamageTable(db) ? DAMAGE_HOLDS_SQL : '0';
   const logId = `beat-grids-${Date.now().toString(36)}`;
   const run: Backfill = {
     status: 'running', total: 0, ready: 0, sparse: 0, skipped: 0, failed: 0,
@@ -121,19 +127,22 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
   void (async () => {
     let quiet: QuietState = { quietSince: null };
     try {
-      const window = db.prepare(`SELECT t.rowid, t.id, (${eligible}) AS eligible
+      const window = db.prepare(`SELECT t.rowid, t.id, (${eligible}) AS eligible, (${damageHeld}) AS held
         ${libraryRows} WHERE t.rowid > ? ORDER BY t.rowid LIMIT 64`);
       const served = servedFilter();
       const ids: string[] = [];
+      let damaged = 0;
       let from = 0;
       while (run.status === 'running' && (limit === 0 || ids.length < limit)) {
         await yieldTurn();
         if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
-        const rows = window.all(from) as { rowid: number; id: string; eligible: number | null }[];
+        const rows = window.all(from) as { rowid: number; id: string; eligible: number | null; held: number | null }[];
         if (!rows.length) break;
         from = rows[rows.length - 1].rowid;
         for (const row of rows) {
-          if (row.eligible && (!served || served(row.id))) ids.push(row.id);
+          if (!row.eligible || (served && !served(row.id))) continue;
+          if (row.held) damaged++;
+          else ids.push(row.id);
         }
       }
       if (limit > 0) ids.length = Math.min(ids.length, limit);
@@ -141,8 +150,11 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
       // Fork: one lane per configured analyzer worker (beat-grid-backfill-policy.ts).
       await refreshCapabilities().catch(() => {});
       const lanes = backfillLanes(config.analyzer.concurrency, sidecarConcurrency());
-      logEvent('beatGrid.backfillStarted', { total: ids.length, lanes, refresh });
+      logEvent('beatGrid.backfillStarted', { total: ids.length, lanes, refresh, ...(damaged ? { damagedHeld: damaged } : {}) });
       say('info', `${ids.length.toLocaleString('en')} track${ids.length === 1 ? '' : 's'} to ${refresh ? 're-measure' : 'measure'}, ${lanes} at a time.`);
+      if (damaged) {
+        say('info', `${damaged.toLocaleString('en')} track${damaged === 1 ? '' : 's'} left out: too damaged to measure, file unchanged since (Damaged files report).`);
+      }
       // Gates every lane reads before it starts a track: pause, quiet times,
       // a running maintenance job, and (bulk lanes) on-air analyzer work.
       const gate = async (bulk: boolean): Promise<boolean> => {

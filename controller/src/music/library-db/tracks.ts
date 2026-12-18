@@ -483,6 +483,11 @@ export function clearTrackAudio(id: string, fileSize?: number | null): void {
     ).run(id);
     d.prepare('DELETE FROM track_audio_vectors WHERE id = ?').run(id);
     d.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?').run(id);
+    // Fork (B47): so is the grid's damage record (beat-grid-damage.ts), when
+    // the station has the table.
+    if (d.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'whole_track_grid_damage'`).get()) {
+      d.prepare('DELETE FROM whole_track_grid_damage WHERE track_id = ?').run(id);
+    }
     // The analysis rows (and the unmeasurable answers they carry) described the
     // old file; the year row is not an audio measurement (a failed lookup's
     // attempt count lives only there).

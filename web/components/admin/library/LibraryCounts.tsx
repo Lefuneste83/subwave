@@ -135,6 +135,29 @@ export function LibraryCounts({ overview: o, serverTotal, countedAt, scanning, o
       setDownloading(false);
     }
   };
+  // Fork (B46a): the files the whole-track beat grid's decode found damaged,
+  // as a readable page (the same list as CSV inside it), from the library's
+  // own record; paths as the music source reports them.
+  const [reporting, setReporting] = useState(false);
+  const downloadDamaged = async () => {
+    setReporting(true);
+    try {
+      // admin-query-imperative: damaged-files-report
+      const r = await adminResponse(adminFetch, '/library/damaged-files.html');
+      const url = URL.createObjectURL(await r.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'damaged-files.html';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      notify.err(e instanceof Error ? e.message : String(e));
+    } finally {
+      setReporting(false);
+    }
+  };
   const airedRef = useRef<HTMLSpanElement>(null);
   const restRef = useRef<HTMLSpanElement>(null);
   const neverRef = useRef<HTMLSpanElement>(null);
@@ -352,6 +375,18 @@ export function LibraryCounts({ overview: o, serverTotal, countedAt, scanning, o
             title={<><span className="mono-num">{plural(a.remeasure, 'track')}</span> will be re-measured automatically</>}
             action={byHand > 0 || (a.remeasureManual ?? 0) > 0 ? undefined : csvButton}>
             Analysis runs take them, a batch each run. Nothing for you to do.
+          </StatusRow>
+        )}
+        {o && (
+          <StatusRow tone="auto" title="Damaged files report"
+            action={(
+              <Btn sm onClick={downloadDamaged} disabled={reporting}
+                title="The files the beat grid scan found damaged, grouped by artist and album, with the same list as CSV inside">
+                <Download size={11} aria-hidden /> {reporting ? 'Preparing…' : 'Download report'}
+              </Btn>
+            )}>
+            Files whose decode met an error during the beat grid scan: kept (a bad last frame, or a few frames
+            filled with silence in place) or too damaged to measure, each with its path as your music server reports it.
           </StatusRow>
         )}
         {children}

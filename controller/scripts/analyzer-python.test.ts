@@ -32,6 +32,7 @@ const SUITES = [
   'analyzer_silence_test.py', // edge dead-air measurement (silence trim)
   'analyzer_beat_test.py', // main beat tracking is best-effort (#1647)
   'analyzer_downbeat_test.py', // ANALYZE_DOWNBEATS: off is today's grid, every fallback too; the real-model case skips here
+  'analyzer_grid_tolerant_test.py', // B47: a few corrupt MP3 frames filled with silence at their place; needs ffmpeg + libmp3lame, skips otherwise
   'analyzer_facets_test.py', // facet functions are pure; path wrappers = decode + facet
   'analyzer_whole_file_test.py', // loudness v2 + edges: one whole-file decode, absolute floor
   'analyzer_tail_placement_test.py', // tail v2: the window ends where the music stops (stored edges)

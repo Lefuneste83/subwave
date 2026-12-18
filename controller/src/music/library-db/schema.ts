@@ -796,7 +796,42 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
   // status above, so the table never takes a number from upstream's migration
   // sequence. Never throws, and an open with nothing to do writes nothing.
   ensureWholeTrackBeatGrids(d);
+  ensureWholeTrackGridDamage(d);
   return effectiveDim;
+}
+
+// Fork (B47): what the whole-track grid's decode found wrong with a file, one
+// row per track (music/beat-grid-damage.ts writes it, beat-grid-damage-policy.ts
+// reads the verdict): the Damaged files report's source, and the memory that
+// keeps a file too damaged to measure out of every scan until it changes.
+// Outside the user_version chain like the grids above, and never throws: a
+// station without it measures and retries as before. Orphan rows (a pruned
+// track; foreign_keys is off) are dropped on open.
+function ensureWholeTrackGridDamage(d: Database.Database): void {
+  try {
+    const table = d.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'whole_track_grid_damage'`).get();
+    if (table && !d.prepare(`SELECT 1 FROM whole_track_grid_damage g
+      WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.id = g.track_id) LIMIT 1`).get()) return;
+    d.transaction(() => {
+      d.exec(`CREATE TABLE IF NOT EXISTS whole_track_grid_damage (
+        track_id TEXT NOT NULL PRIMARY KEY,
+        verdict TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        at_ms INTEGER,
+        end_ms INTEGER,
+        lost_frames INTEGER,
+        lost_ms INTEGER,
+        positions_json TEXT,
+        source_bytes INTEGER,
+        source_sha256 TEXT,
+        recorded_at TEXT NOT NULL
+      )`);
+      d.prepare(`DELETE FROM whole_track_grid_damage
+        WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.id = whole_track_grid_damage.track_id)`).run();
+    }).immediate();
+  } catch (err) {
+    console.warn(`[library-db] whole-track grid damage table not ensured (${(err as Error).message}); the next open tries again`);
+  }
 }
 
 const WHOLE_BEAT_GRID_COLUMNS: Array<[string, string]> = [

@@ -8,6 +8,8 @@ import { beatGridSourceSchema, wholeTrackBeatGridSchema, type BeatGridSource, ty
 import { requestWholeBeatGrid, type BeatGridDevice } from './analyzer.js';
 import { analyzerJobActive, claimAnalyzerJob, releaseAnalyzerJob } from './analyzer-job-slot.js';
 import { decodeWholeBeatGrid, encodeWholeBeatGrid } from './beat-grid-codec.js';
+import { damageHolds, damageVerdictOf, decodeErrorOf, type GridDecodeError } from './beat-grid-damage-policy.js';
+import { recordGridDamage } from './beat-grid-damage.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 import { getDb, getDbNonce, requireDb } from './library-db.js';
 import * as subsonic from './subsonic.js';
@@ -19,16 +21,35 @@ type Preparation =
 
 // Fork: where the whole-track decode met a decode error (analyze_worker.py
 // whole_grid_pcm): `tail`, within a second of the end, kept; `mid`, earlier,
-// refused. Logged with the backfill's and the background's events so the
-// operator can list the damaged files and replace them.
-export interface DecodeError { kind: 'tail' | 'mid'; atMs: number; endMs: number | null }
+// refused unless the tolerant decode filled its few lost frames in place
+// (B47: `tolerated`, with the counted `lostFrames`/`lostMs`/`positionsMs`).
+// Logged with the backfill's and the background's events, and recorded per
+// track (beat-grid-damage.ts) for the Damaged files report.
+export type DecodeError = GridDecodeError;
+export { decodeErrorOf };
 
-export function decodeErrorOf(v: unknown): DecodeError | undefined {
-  if (!v || typeof v !== 'object') return undefined;
-  const o = v as Record<string, unknown>;
-  if ((o.kind !== 'tail' && o.kind !== 'mid') || typeof o.atMs !== 'number' || !Number.isFinite(o.atMs)) return undefined;
-  const endMs = typeof o.endMs === 'number' && Number.isFinite(o.endMs) ? o.endMs : null;
-  return { kind: o.kind, atMs: o.atMs, endMs };
+// The record never fails a preparation: a station whose damage table could
+// not be made measures and retries as before.
+function noteDamage(
+  db: ReturnType<typeof requireDb>, trackId: string, outcome: 'measured' | 'failed',
+  decodeError: DecodeError | undefined, source: BeatGridSource | undefined,
+): void {
+  try {
+    recordGridDamage(db, trackId, damageVerdictOf(outcome, decodeError), decodeError, source);
+  } catch {
+    // degrade silently
+  }
+}
+
+// A stored "too damaged" verdict that still holds for this file (policy).
+function damageHeld(trackId: string, fileSize: number | null): boolean {
+  try {
+    const row = requireDb().prepare(`SELECT verdict, source_bytes AS sourceBytes
+      FROM whole_track_grid_damage WHERE track_id = ?`).get(trackId) as { verdict: string | null; sourceBytes: number | null } | undefined;
+    return damageHolds(row ?? null, fileSize);
+  } catch {
+    return false;
+  }
 }
 
 // Why a preparation could not run or could not be saved. Callers branch on the
@@ -174,6 +195,8 @@ export async function prepareQueuedWholeBeatGrid(
     if (!track?.id || !track.duration || track.duration < 0 || track.duration > MAX_BACKGROUND_TRACK_SEC) continue;
     const row = snapshot(track.id);
     if (!row || (row.bytes ?? 0) > MAX_BACKGROUND_TRACK_BYTES || savedGridFor(row)) continue;
+    // Fork (B47): a file too damaged to measure is not retried until it changes.
+    if (damageHeld(track.id, row.bytes)) continue;
     const trackId = track.id;
     const retry = backgroundRetries.get(trackId);
     if (retry && retry.dbNonce === dbNonce && sameSnapshot(retry.row, row) && Date.now() < retry.after) continue;
@@ -245,6 +268,13 @@ export async function prepareWholeBeatGrid(
     }
     const decodeError = decodeErrorOf((answer?.data as Record<string, unknown> | undefined)?.decode_error);
     if (answer?.status !== 'ok') {
+      // Fork (B47): a decode refusal is remembered against the file the
+      // analyzer fingerprinted, while the library row is still the one
+      // measured (beat-grid-damage-policy.ts).
+      if (decodeError && isCurrent()) {
+        const source = beatGridSourceSchema.safeParse(answer?.data?.beat_grid_source);
+        noteDamage(requireDb(), trackId, 'failed', decodeError, source.success ? source.data : undefined);
+      }
       // The worker's own reason says why (a rejected model output, a decode
       // failure); without it every failure read alike in the logs.
       const why = typeof answer?.reason === 'string' && answer.reason.trim() ? ` (${answer.reason.trim()})` : '';
@@ -277,6 +307,7 @@ export async function prepareWholeBeatGrid(
           status = excluded.status, source_bytes = excluded.source_bytes, model = excluded.model,
           model_sha256 = excluded.model_sha256, measured_at = excluded.measured_at`)
         .run(trackId, revision, gridBlob, encoding, grid.status, grid.source.bytes, grid.model, grid.modelSha256, measuredAt);
+      noteDamage(db, trackId, 'measured', decodeError, grid.source);
       return true;
     }).immediate();
     if (savedGrid) requestBeatGridCoverageRefresh();

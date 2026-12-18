@@ -215,6 +215,13 @@ const allowed = new Map([
       method: 'GET',
       path: /^\/library\/attention\/csv$/,
     }],
+    // Fork (B46a): the Damaged files report as a one-shot page download, like
+    // needs-you-csv-export; nothing cached reads it.
+    ['damaged-files-report', {
+      callee: 'adminResponse',
+      method: 'GET',
+      path: /^\/library\/damaged-files\.html$/,
+    }],
   ])],
   ['library/useTaggerRunLog.ts', new Map([
     // One run's log file as a download, byte for byte; nothing cached reads it.
