@@ -1,7 +1,9 @@
 // Library tagger orchestrator. Phases: 0 enrich → 1 embed → 2 seed →
 // 3 KNN-propagate → 4 active-learn → 5 acoustic analyze, then a forward run
-// re-embeds the vectors phase 5's measurements marked. Each phase
-// short-circuits cleanly so partial runs make progress.
+// re-embeds the vectors phase 5's measurements marked. Between the two it asks
+// the LLM again about the new tracks it could not tell before phase 5 measured
+// them (tag-library/reask-policy.ts). Each phase short-circuits cleanly so
+// partial runs make progress.
 //
 // Run:  docker exec sub-wave-controller npx tsx src/music/tag-library.ts
 // Flags:
@@ -62,7 +64,7 @@ import {
 } from './tag-library/flags.js';
 import { llmTagInBatches, resolveTagConsumers } from './tag-library/tag.js';
 import { propagationSelfCheck, type SelfCheckResult } from './tag-library/self-check.js';
-import { rememberedUntaggable, tagPromptStamp } from './tag-library/tag-input.js';
+import { reaskAfterAnalysis, rememberedUntaggable, tagPromptStamp } from './tag-library/tag-input.js';
 import { audioEnergyOptions, runAudioEnergyPass } from './propagated-energy.js';
 
 
@@ -260,7 +262,10 @@ async function main() {
     }] : []),
     ...(plan.analyze ? analysisStepDefs({ vocalBackfill: flags.vocal ? true : flags.noVocal ? false : undefined }) : []),
     ...(plan.forwardTag && overlap ? [{ id: 'selfcheck', title: F.STEP_TITLE.selfCheck }] : []),
-    ...(plan.forwardTag && plan.analyze ? [{ id: 'refresh', title: F.STEP_TITLE.refresh }] : []),
+    ...(plan.forwardTag && plan.analyze ? [
+      { id: 'reask', title: F.STEP_TITLE.reask },
+      { id: 'refresh', title: F.STEP_TITLE.refresh },
+    ] : []),
   ];
   runlog.runLog.plan(
     flags.rescan ? 'Re-scan run' : 'Tagging run',
@@ -659,6 +664,33 @@ async function main() {
   const checked = await selfCheck;
   if (overlap && plan.forwardTag) reportSelfCheck(checked, selfCheckAt, true);
   lap('analyze');
+
+  // Mood tagging asked this run's new tracks before the analysis measured them,
+  // so a track the model knows nothing about was asked without its Sound: part
+  // and often came back "could not tell". Ask those once more now, the ones
+  // whose question the analysis changed (tag-library/reask-policy.ts, through
+  // the tagger's own staleness rule), on the same LLMs, stored by the same
+  // writer: a still-empty answer is marked under the new question, so the next
+  // run holds it back. After the self-check, which reads the moods this writes,
+  // and before the vote below, so a track the model tags now is never voted
+  // over and its tag is a voter for the tracks voted again.
+  if (plan.forwardTag && plan.analyze) {
+    const reaskStep = runlog.step('reask');
+    const reask = reaskAfterAnalysis(targetUntagged, promptHash, tagConsumers.map(c => c.label));
+    if (reask.length === 0) reaskStep.skip('nothing to ask again');
+    else {
+      reaskStep.start({ runsOn: llm.machines.join(' + '), scope: F.reaskScope(reask.length) });
+      if (llm.notice) runlog.problem('warning', llm.notice);
+      const tagged = await llmTagInBatches(reask, tagBatchSize, promptHash, 'llm', tagConsumers, { phase: 'learn' });
+      llmCalls += tagged.callCount;
+      llmTagged += tagged.tagged;
+      mergeByLeg(tagged.byLeg);
+      reaskStep.done(F.reaskResult({
+        asked: reask.length, tagged: tagged.tagged, untaggable: tagged.untaggable.length, calls: tagged.callCount,
+      }));
+    }
+    lap('learn');
+  }
 
   // Phase 5 measures the tracks phase 1 just embedded, so their Sound: words
   // land after their vectors and mark them dirty (#2236). Re-embed only the
