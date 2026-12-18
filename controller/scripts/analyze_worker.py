@@ -6548,22 +6548,282 @@ def _decoded_ms(pcm):
     return len(pcm or b"") / 4 / BT_SR * 1000
 
 
+# Fork (B47): a mid-file decode error in an MP3 is almost always a few frames
+# whose header is corrupt ("Header missing"): the demuxer resyncs past them and
+# a lenient decode comes out one frame (~26 ms) short per lost frame, which
+# shifts every later beat. ffmpeg cannot put them back at their place: its MP3
+# parser folds the corrupt bytes into a neighbouring packet and stamps the
+# packets one frame apart, so the timestamps carry no gap for
+# aresample=async to fill (measured: 3 lost frames left 52-78 ms of shift
+# with async=1:min_hard_comp=0). So the tolerant decode works on the
+# bitstream instead: it scans the frame chain, counts the frames each corrupt
+# stretch held (its bytes over the neighbours' frame length; the Xing frame
+# count settles VBR), puts that many SILENT frames of the stream's own layout
+# in its place, and decodes the copy strictly. Every later sample keeps its
+# source-relative time, and the copy must decode without a single error.
+# Accepted only while the damage is small; the grid is stamped with what was
+# filled (decodeRepair) so it stays visible. Beyond the bound, or on any other
+# kind of error (FLAC, damaged frame data behind a valid header), the strict
+# refusal stands and the note says how much was lost when it could be counted.
+WHOLE_GRID_FILL_MAX_FRAMES = 10
+WHOLE_GRID_FILL_MAX_MS = 300
+# The filled copy's decoded length may differ from the header's duration by at
+# most this many frames (encoder delay and padding move it by less than one).
+WHOLE_GRID_FILL_LENGTH_FRAMES = 2
+# The tolerant decode reads the file whole (a 2-hour 128 kbps mix is ~115 MB).
+WHOLE_GRID_FILL_MAX_BYTES = 256 * 1024 * 1024
+
+_MP3_KBPS = {
+    True: (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0),
+    False: (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0),
+}
+_MP3_RATES = {3: (44100, 48000, 32000), 2: (22050, 24000, 16000), 0: (11025, 12000, 8000)}
+
+
+def mp3_frame_header(data, i):
+    """(length, samples, rate, layout) of an MPEG Layer III frame header at
+    data[i], else None. `layout` = (version, rate index), which a stream keeps
+    in every frame. Pure."""
+    if i + 4 > len(data):
+        return None
+    h = int.from_bytes(data[i:i + 4], "big")
+    if (h >> 21) & 0x7FF != 0x7FF:
+        return None
+    version, layer, kbps_i, rate_i = (h >> 19) & 3, (h >> 17) & 3, (h >> 12) & 15, (h >> 10) & 3
+    if version == 1 or layer != 1 or kbps_i in (0, 15) or rate_i == 3:
+        return None
+    mpeg1 = version == 3
+    rate = _MP3_RATES[version][rate_i]
+    length = (144 if mpeg1 else 72) * _MP3_KBPS[mpeg1][kbps_i] * 1000 // rate + ((h >> 9) & 1)
+    return length, (1152 if mpeg1 else 576), rate, (version, rate_i)
+
+
+def _id3v2_end(head):
+    """Where a leading ID3v2 tag ends (0 without one), from its 10-byte header."""
+    if len(head) >= 10 and head[:3] == b"ID3":
+        return 10 + ((head[6] << 21) | (head[7] << 14) | (head[8] << 7) | head[9]) + (10 if head[5] & 0x10 else 0)
+    return 0
+
+
+def _mp3_audio_span(data):
+    """(start, end) of the frame data: past an ID3v2 tag, before an ID3v1 one."""
+    start = _id3v2_end(data)
+    end = len(data)
+    if end - start >= 128 and data[end - 128:end - 125] == b"TAG":
+        end -= 128
+    return min(start, end), end
+
+
+def _mp3_xing_frames(data, offset, length):
+    """The audio frame count a Xing/Info frame states, else None."""
+    head = bytes(data[offset:offset + min(length, 64)])
+    for tag in (b"Xing", b"Info"):
+        k = head.find(tag)
+        if k > 0 and k + 12 <= len(head) and int.from_bytes(head[k + 4:k + 8], "big") & 1:
+            return int.from_bytes(head[k + 8:k + 12], "big")
+    return None
+
+
+def mp3_fill_plan(data):
+    """Where an MP3's frame chain breaks and how many frames each break held.
+    Returns None when the bytes are not a Layer III stream. Otherwise a dict:
+    frames [(offset, length)] (the valid chain, Xing frame included), gaps
+    [{"start", "end", "frames", "atMs"}] (bytes between two valid frames, or
+    before the first one), samples (per frame), rate, xing (its frame count or
+    None). A header is valid when the previous frame ends exactly on it, or
+    when the next frame's header follows it on the same layout. Pure."""
+    start, end = _mp3_audio_span(data)
+    frames, gaps = [], []
+    layout = None
+    samples = rate = None
+    gap_from = None
+    i = start
+    while i < end:
+        h = mp3_frame_header(data, i)
+        ok = False
+        if h and h[0] > 4 and (layout is None or h[3] == layout):
+            nxt = i + h[0]
+            chained = gap_from is None and frames and frames[-1][0] + frames[-1][1] == i
+            if chained or nxt >= end - 3:
+                ok = nxt <= end
+            else:
+                h2 = mp3_frame_header(data, nxt)
+                ok = bool(h2) and h2[3] == h[3]
+        if ok:
+            if layout is None:
+                layout, samples, rate = h[3], h[1], h[2]
+            if gap_from is not None:
+                gaps.append({"start": gap_from, "end": i, "before": len(frames)})
+                gap_from = None
+            frames.append((i, h[0]))
+            i += h[0]
+        else:
+            if gap_from is None:
+                gap_from = i
+            i += 1
+    # Bytes after the last frame (a truncated last frame, an APE tag) are
+    # left out of the copy: what they held is the tail case, not a hole.
+    if len(frames) < 8:
+        return None
+    xing = _mp3_xing_frames(data, *frames[0])
+    audio = len(frames) - (1 if xing is not None else 0)
+    for g in gaps:
+        k = g["before"]
+        near = sorted(length for _, length in frames[max(0, k - 8):k + 8])
+        typical = near[len(near) // 2]
+        g["frames"] = max(0, round((g["end"] - g["start"]) / typical))
+    # Bytes before a Xing frame are junk (the encoder writes that frame
+    # first), never audio: dropped, not filled.
+    inner = [g for g in gaps if not (xing is not None and g["before"] == 0)]
+    for g in gaps:
+        if g not in inner:
+            g["frames"] = 0
+    if xing is not None and inner:
+        # The Xing frame count is the encoder's own: it settles a VBR
+        # stream, where the neighbours' length is only a guess.
+        missing = xing - audio
+        counted = sum(g["frames"] for g in inner)
+        if missing >= 0 and counted != missing:
+            if len(inner) == 1:
+                inner[0]["frames"] = missing
+            else:
+                total = sum(g["end"] - g["start"] for g in inner) or 1
+                shares = [missing * (g["end"] - g["start"]) / total for g in inner]
+                counts = [int(s) for s in shares]
+                for j in sorted(range(len(inner)), key=lambda j: shares[j] - counts[j], reverse=True)[:missing - sum(counts)]:
+                    counts[j] += 1
+                for g, n in zip(inner, counts):
+                    g["frames"] = n
+    first_audio = 1 if xing is not None else 0
+    filled = 0
+    for g in gaps:
+        g["atMs"] = round(max(0, g["before"] - first_audio + filled) * samples / rate * 1000)
+        filled += g["frames"]
+        del g["before"]
+    return {"frames": frames, "gaps": gaps, "samples": samples, "rate": rate, "xing": xing,
+            "start": start}
+
+
+def mp3_silent_frame(data, like_offset):
+    """A Layer III frame on the stream's own layout (version, rate, channel
+    mode) at its highest bitrate, without CRC, whose side information is all
+    zero: it decodes to one frame of silence, and its body leaves the bit
+    reservoir full for the frame after it. Pure."""
+    h = int.from_bytes(data[like_offset:like_offset + 4], "big")
+    h = (h & ~(0xF << 12)) | (14 << 12)
+    h = (h & ~(1 << 9)) | (1 << 16)
+    head = h.to_bytes(4, "big")
+    return head + bytes(mp3_frame_header(head, 0)[0] - 4)
+
+
+def mp3_filled_copy(data, plan):
+    """The MP3 with each gap replaced by its count of silent frames, the
+    trailing bytes after the last frame left out. Pure."""
+    out = bytearray(data[:plan["start"]])
+    gaps = {g["end"]: g for g in plan["gaps"]}
+    for offset, length in plan["frames"]:
+        g = gaps.get(offset)
+        if g:
+            out += mp3_silent_frame(data, offset) * g["frames"]
+        out += data[offset:offset + length]
+    return bytes(out)
+
+
+def whole_grid_fill_verdict(frames, filled_ms, decoded_ms, header_ms, frame_ms):
+    """Whether a filled decode is close enough to the source to measure a grid
+    on. Pure. The bound: at most WHOLE_GRID_FILL_MAX_FRAMES frames and
+    WHOLE_GRID_FILL_MAX_MS of silence put back, and (when the header states a
+    duration) a decoded length within WHOLE_GRID_FILL_LENGTH_FRAMES frames of
+    it, so a stretch the frame count missed cannot pass."""
+    if frames < 0 or frames > WHOLE_GRID_FILL_MAX_FRAMES or filled_ms > WHOLE_GRID_FILL_MAX_MS:
+        return False
+    if header_ms and abs(decoded_ms - header_ms) > WHOLE_GRID_FILL_LENGTH_FRAMES * frame_ms:
+        return False
+    return True
+
+
+def whole_grid_tolerant_pcm(path, header_ms, cmd, note):
+    """The B47 tolerant decode of an MP3 the strict decode refused mid-file:
+    the copy with silent frames in place of the corrupt ones, decoded with
+    the strict command. Returns the PCM when within the bound, else None.
+    Fills `note` with lostFrames / lostMs / positionsMs whenever the frames
+    could be counted, and `tolerated` with the verdict."""
+    try:
+        with open(path, "rb") as f:
+            # Only an MP3 is read whole: past an ID3v2 tag, its first 64 KiB
+            # must hold a chain of Layer III frames, and the file must fit
+            # WHOLE_GRID_FILL_MAX_BYTES.
+            f.seek(_id3v2_end(f.read(10)))
+            if mp3_fill_plan(f.read(1 << 16)) is None or os.fstat(f.fileno()).st_size > WHOLE_GRID_FILL_MAX_BYTES:
+                return None
+            f.seek(0)
+            data = f.read()
+        plan = mp3_fill_plan(data)
+    except (OSError, MemoryError):
+        return None
+    if plan is None or not plan["gaps"]:
+        return None
+    frames = sum(g["frames"] for g in plan["gaps"])
+    frame_ms = plan["samples"] / plan["rate"] * 1000
+    lost_ms = round(frames * frame_ms)
+    holes = [g for g in plan["gaps"] if g["frames"] > 0]
+    note.update(lostFrames=frames, lostMs=lost_ms, positionsMs=[g["atMs"] for g in holes][:50], tolerated=False)
+    if not whole_grid_fill_verdict(frames, lost_ms, None, None, frame_ms):
+        return None
+    fd, copy = tempfile.mkstemp(prefix="swgridfill_", suffix=".mp3")
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(mp3_filled_copy(data, plan))
+        filled_cmd = [copy if c == path else c for c in cmd]
+        try:
+            pcm = subprocess.run(filled_cmd, capture_output=True, check=True, timeout=WHOLE_FILE_TIMEOUT_S).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+    finally:
+        try:
+            os.remove(copy)
+        except OSError:
+            pass
+    if not whole_grid_fill_verdict(frames, lost_ms, _decoded_ms(pcm), header_ms, frame_ms):
+        return None
+    note["tolerated"] = True
+    return pcm
+
+
+def whole_grid_repair_stamp(note):
+    """The grid's provenance of a tolerant decode: how many frames of silence
+    were put back, how long they last and where. Pure."""
+    return {"frames": int(note.get("lostFrames") or 0), "ms": int(note.get("lostMs") or 0),
+            "positionsMs": [int(p) for p in note.get("positionsMs") or []]}
+
+
 def whole_grid_pcm(path, header_ms, note=None):
     """The strict (-xerror) mono decode for a whole-track grid. A decode that
     fails within WHOLE_GRID_TAIL_ERROR_MS of the audio's end keeps what it
-    decoded; any other failure raises as before. A decode error fills `note`
-    (a dict) with where it was: {"kind": "tail" | "mid", "atMs", "endMs"},
-    which the facet reports so the operator can list the damaged files."""
+    decoded; a mid-file failure is decoded again tolerantly (B47:
+    whole_grid_tolerant_pcm) and kept when the damage is within the bound;
+    any other failure raises as before. A decode error fills `note` (a dict)
+    with where it was: {"kind": "tail" | "mid", "atMs", "endMs"}, plus, for a
+    mid-file error whose lost frames could be counted, lostFrames, lostMs,
+    positionsMs and tolerated, which the facet reports so the operator can
+    list the damaged files."""
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", path, "-map", "0:a:0",
            "-ac", "1", "-ar", str(BT_SR), "-f", "f32le", "pipe:1"]
     note = {} if note is None else note
+
+    def mid(at_ms, end_ms, error):
+        note.update(kind="mid", atMs=at_ms, endMs=end_ms)
+        pcm = whole_grid_tolerant_pcm(path, header_ms, cmd, note)
+        if pcm is None:
+            raise error from None
+        return pcm
+
     try:
         return subprocess.run(cmd, capture_output=True, check=True, timeout=WHOLE_FILE_TIMEOUT_S).stdout
     except subprocess.CalledProcessError as e:
         decoded_ms = _decoded_ms(e.stdout)
         if decoded_ms <= 0:
-            note.update(kind="mid", atMs=0, endMs=header_ms)
-            raise
+            return mid(0, header_ms, e)
         if header_ms and header_ms - decoded_ms <= WHOLE_GRID_TAIL_ERROR_MS:
             note.update(kind="tail", atMs=round(decoded_ms), endMs=header_ms)
             return e.stdout
@@ -6574,13 +6834,11 @@ def whole_grid_pcm(path, header_ms, note=None):
         try:
             end_ms = _decoded_ms(subprocess.run(lenient, capture_output=True, timeout=WHOLE_FILE_TIMEOUT_S).stdout)
         except (OSError, subprocess.SubprocessError):
-            note.update(kind="mid", atMs=round(decoded_ms), endMs=header_ms)
-            raise e from None
+            return mid(round(decoded_ms), header_ms, e)
         if end_ms and end_ms - decoded_ms <= WHOLE_GRID_TAIL_ERROR_MS:
             note.update(kind="tail", atMs=round(decoded_ms), endMs=round(end_ms))
             return e.stdout
-        note.update(kind="mid", atMs=round(decoded_ms), endMs=round(end_ms) if end_ms else header_ms)
-        raise
+        return mid(round(decoded_ms), round(end_ms) if end_ms else header_ms, e)
 
 
 def whole_beat_grid_facet(librosa, req, name):
@@ -6593,6 +6851,7 @@ def whole_beat_grid_facet(librosa, req, name):
         return _failed("beat_grid_device must be auto, cpu or gpu")
     owned = False
     path = None
+    source = None
     started = time.monotonic()
     decode_note = {}
     try:
@@ -6651,11 +6910,16 @@ def whole_beat_grid_facet(librosa, req, name):
             "preprocessingVersion": PREPROCESSING_VERSION,
             "durationMs": duration_ms, "beatsMs": beats_ms, "downbeatsMs": downbeats_ms, "source": source,
             **({"halfBarDrop": half_bar_drop} if half_bar_drop is not None else {}),
+            # Fork (B47): the frames a tolerant decode filled with silence.
+            **({"decodeRepair": whole_grid_repair_stamp(decode_note)} if decode_note.get("tolerated") else {}),
         }})
     except Exception as e:  # noqa: BLE001 — failed measurements remain retryable
         failed = _failed(e)
         if decode_note:
-            failed["data"] = {"decode_error": decode_note}
+            # Fork (B47): the fingerprint rides with a decode refusal, so the
+            # controller can hold its verdict until the file itself changes.
+            failed["data"] = {"decode_error": decode_note,
+                              **({"beat_grid_source": source} if source else {})}
         return failed
     finally:
         _remove_owned_download(owned, path)
