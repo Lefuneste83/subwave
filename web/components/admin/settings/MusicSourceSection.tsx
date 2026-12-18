@@ -4,9 +4,8 @@
 // (music/SourceTab.tsx), shown inside Settings so the Settings section list
 // stays on the left. The page itself (Admin → Music source, /admin/music)
 // keeps the same tab beside the router's diagnostics (Channels, Signal path,
-// Service matrix), which this section links to. Fork: the section used to
-// forward to that page, and the redirect dropped Settings' section list
-// (operator, 12 Dec).
+// Service matrix), which this section links to. The section used to forward
+// to that page, and the redirect dropped Settings' section list.
 //
 // The read is the page's own (same key, same request), so a switch made here
 // or there is one cached view.

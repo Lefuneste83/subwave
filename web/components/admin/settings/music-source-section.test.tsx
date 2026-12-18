@@ -1,6 +1,5 @@
-// Settings → Music source shows the Source tab inside Settings (fork,
-// operator 12 Dec): the section used to redirect to /admin/music, which
-// dropped Settings' own section list. Pinned: it renders the source picker
+// Settings → Music source shows the Source tab inside Settings: the section
+// used to redirect to /admin/music, which dropped Settings' own section list. Pinned: it renders the source picker
 // and a link to the diagnostics in place, with the Settings page's query
 // client and no redirect.
 // Run: npm test -- music-source-section

@@ -500,7 +500,7 @@ export const DEFAULTS = {
     // (schemas/reasoning.ts). 'default' is the provider's own "on", exactly as
     // before the field existed (#2296).
     reasoningEffort: 'default' as ReasoningEffort,
-    // Fork: per-call models (schemas/llm-call-models.ts), read only while
+    // Per-call models (schemas/llm-call-models.ts), read only while
     // callRouting is on; off, every call runs on the leg's model.
     callRouting: false,
     callModels: {} as Record<string, string>,

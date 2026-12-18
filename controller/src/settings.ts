@@ -1118,7 +1118,7 @@ export async function load() {
         typeof stored.llm?.reasoning === 'boolean' ? stored.llm.reasoning : DEFAULTS.llm.reasoning,
       // Absent or unknown → 'default', today's "On" (#2296).
       reasoningEffort: normalizeReasoningEffort(stored.llm?.reasoningEffort),
-      // Fork: per-call models; malformed reads as none.
+      // Per-call models; malformed reads as none.
       callRouting: stored.llm?.callRouting === true,
       callModels: normalizeCallModels(stored.llm?.callModels),
       // Only 'auto' downgrades the forced tool_choice; anything else (incl. a

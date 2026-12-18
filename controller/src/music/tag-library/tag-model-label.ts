@@ -1,4 +1,4 @@
-// Fork: the label a tag answer is stamped with when the primary answers: the
+// The label a tag answer is stamped with when the primary answers: the
 // tagging row's per-call model (schemas/llm-call-models.ts) when it names one,
 // else the primary's own, as activeModelLabel() reads it.
 import { activeModelLabel, primaryLeg } from '../../llm/provider.js';

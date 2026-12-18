@@ -1195,7 +1195,7 @@ export function eraOverrideSchema() {
 
 // ─── from controller/src/schemas/llm-call-models.ts ──────────────────────
 
-// Fork: a per-call model on an LLM leg. Each kind of call the station makes
+// A per-call model on an LLM leg. Each kind of call the station makes
 // (the `kind` every djText / djObject / djAgent call carries, shown in the
 // telemetry as `[djAgentPick] provider:model`) can name its own model on the
 // primary and on the backup leg, served by that leg's provider, while that
@@ -1274,6 +1274,12 @@ export function callRouteOf(kind: string | undefined): string | undefined {
   return kind ? ROUTE_OF.get(kind) : undefined;
 }
 
+/** The call kind a track pick runs as on a Music selection route: what the
+ *  status surfaces (Doctor, /stats) read to name the model picks run on. */
+export function pickCallKind(trackSelection: unknown): string {
+  return trackSelection === 'shortlist' ? 'djShortlistPick' : 'djAgentPick';
+}
+
 /** The tagging row: the tagger's probes and row stamps read its model. */
 export const TAG_CALL_KIND = 'tag-library';
 export const LLM_CALL_MODEL_MAX = 200;
@@ -1282,15 +1288,31 @@ export function isLlmCallKind(v: unknown): v is string {
   return typeof v === 'string' && KIND_IDS.has(v);
 }
 
+// One row of a map: its model id, trimmed ('' clears the row), or the
+// problem with it. The one rule both readers below apply: the normaliser drops
+// a row with a problem, the validator refuses it with the problem's message.
+type CallModelRow = { model: string; problem?: undefined } | { model?: undefined; problem: (label: string) => string };
+
+function callModelRow(kind: string, model: unknown): CallModelRow {
+  if (!isLlmCallKind(kind)) return { problem: (label) => `${label}: unknown call kind "${kind}"` };
+  if (typeof model !== 'string') return { problem: (label) => `${label}.${kind} must be a model id` };
+  const id = model.trim();
+  if (id.length > LLM_CALL_MODEL_MAX) return { problem: (label) => `${label}.${kind} is longer than ${LLM_CALL_MODEL_MAX} characters` };
+  return { model: id };
+}
+
+function isCallModelMap(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
 /** Stored value → the map: known kinds with a non-empty model id, trimmed.
  *  Anything else is dropped, so a malformed file reads as "no overrides". */
 export function normalizeCallModels(v: unknown): Record<string, string> {
   const out: Record<string, string> = {};
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
-  for (const [k, m] of Object.entries(v as Record<string, unknown>)) {
-    if (!isLlmCallKind(k) || typeof m !== 'string') continue;
-    const id = m.trim();
-    if (id && id.length <= LLM_CALL_MODEL_MAX) out[k] = id;
+  if (!isCallModelMap(v)) return out;
+  for (const [k, m] of Object.entries(v)) {
+    const row = callModelRow(k, m);
+    if (row.model) out[k] = row.model;
   }
   return out;
 }
@@ -1298,23 +1320,22 @@ export function normalizeCallModels(v: unknown): Record<string, string> {
 /** A PATCH value → the map, or the first problem as a message. An empty
  *  string clears that kind; the editor always sends the whole map. */
 export function validateCallModels(v: unknown, label: string): Record<string, string> {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${label} must be an object of call kind → model id`);
+  if (!isCallModelMap(v)) throw new Error(`${label} must be an object of call kind → model id`);
   const out: Record<string, string> = {};
-  for (const [k, m] of Object.entries(v as Record<string, unknown>)) {
-    if (!isLlmCallKind(k)) throw new Error(`${label}: unknown call kind "${k}"`);
-    if (typeof m !== 'string') throw new Error(`${label}.${k} must be a model id`);
-    const id = m.trim();
-    if (id.length > LLM_CALL_MODEL_MAX) throw new Error(`${label}.${k} is longer than ${LLM_CALL_MODEL_MAX} characters`);
-    if (id) out[k] = id;
+  for (const [k, m] of Object.entries(v)) {
+    const row = callModelRow(k, m);
+    if (row.problem) throw new Error(row.problem(label));
+    if (row.model) out[k] = row.model;
   }
   return out;
 }
 
-/** The model a call of `kind` runs on, given the leg's own model and map. */
-export function callModelFor(legModel: string, callModels: Record<string, string> | undefined, kind: string | undefined): string {
+/** The model the leg's map names for a call of `kind`, or undefined when
+ *  the call keeps the leg's own model. */
+export function callModelFor(callModels: Record<string, string> | undefined, kind: string | undefined): string | undefined {
   const route = callRouteOf(kind);
   const m = route ? callModels?.[route] : undefined;
-  return m && m.trim() ? m.trim() : legModel;
+  return m && m.trim() ? m.trim() : undefined;
 }
 
 // ─── from controller/src/schemas/lyrics.ts ───────────────────────────────

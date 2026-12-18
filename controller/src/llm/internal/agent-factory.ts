@@ -21,12 +21,15 @@ export interface AgentDefinition<TArgs = Record<string, any>, TExtras = any> {
   // Called once per failover leg, so a backup rerun starts from fresh tools
   // and its own extras (the leg that answers is the one whose extras return).
   buildTools?: (args: TArgs) => { tools: any; extras?: TExtras };
-  // Caller-owned state the tools WRITE (not their own closure): returns a
-  // restore function, run before a backup leg rebuilds the tools, so the rerun
-  // starts where the primary did. The segment director needs it: the web
-  // search and track-dig skills stamp the subject they looked up, and a
-  // stamped subject reads to the backup as "already covered".
-  snapshotToolState?: (args: TArgs) => () => void;
+  // Caller-owned state the tools WRITE (not their own closure), isolated per
+  // failover leg: called before each leg builds its tools, it returns the args
+  // to build them from (the state behind a view that records this leg's
+  // writes) and an undo, run before the next leg builds, that reverts only
+  // this leg's writes and drops any it makes later. The segment director needs
+  // it: the web search and track-dig skills stamp the subject they looked up,
+  // and a stamped subject reads to the backup as "already covered", while a
+  // segment that aired meanwhile keeps what it wrote (skills/segment-state-journal.ts).
+  legToolState?: (args: TArgs) => { args: TArgs; undo: () => void };
   maxSteps?: number;
   // A function form is resolved at each run, so the deadline can follow a
   // live setting (settings.llm.agentTimeoutMs) instead of being frozen at
@@ -38,6 +41,9 @@ export interface AgentDefinition<TArgs = Record<string, any>, TExtras = any> {
   // extras (the picker checks its chosen id against the `seen` map). A miss
   // falls the run through to the done-tool harness — see djAgent's validate.
   validateObject?: (object: any, extras: TExtras) => boolean;
+  // A native answer this agent accepts without any tool call (the director's
+  // "stay silent"). Off by default: a pick's id must come from a tool result.
+  settledWithoutTools?: (object: any) => boolean;
   // Follow the leg's per-provider discovery budget instead of the single
   // historical step — see DjAgentOptions.providerDiscoveryBudget in
   // strategy/agent.ts for why this is opt-in per agent.
@@ -59,7 +65,9 @@ export interface DjAgentInstance<TArgs = Record<string, any>, TExtras = any> {
   readonly temperature: number | undefined;
   readonly maxOutputTokens: number | undefined;
   readonly providerDiscoveryBudget: boolean;
-  run(args: TArgs & { messages: any[]; telemetry?: Record<string, unknown>; abortSignal?: AbortSignal }): Promise<AgentRunResult<TExtras>>;
+  // `timeLeftMs`: the caller's own ceiling for the call (djAgent's option of
+  // that name); the listener request route passes it.
+  run(args: TArgs & { messages: any[]; telemetry?: Record<string, unknown>; abortSignal?: AbortSignal; timeLeftMs?: () => number }): Promise<AgentRunResult<TExtras>>;
 }
 
 function resolveTimeout(t: number | (() => number) | undefined): number | undefined {
@@ -90,19 +98,22 @@ export function defineAgent<TArgs = Record<string, any>, TExtras = any>(
     temperature: def.temperature,
     maxOutputTokens: def.maxOutputTokens,
     providerDiscoveryBudget: def.providerDiscoveryBudget === true,
-    async run({ messages, telemetry, abortSignal, ...rest }) {
+    async run({ messages, telemetry, abortSignal, timeLeftMs, ...rest }) {
       const toolArgs = rest as TArgs;
       const system = timePhase(`${def.kind}.buildSystem`, () => def.buildSystem(toolArgs));
       // An agent with no buildTools has no extras. `extras` stays typed as
       // TExtras on the result rather than TExtras | undefined, because the only
       // agents that read it are the ones that build tools — widening it would
       // push a null check into every call site to describe a case they can't hit.
-      const restoreToolState = def.buildTools && def.snapshotToolState ? def.snapshotToolState(toolArgs) : null;
-      let legs = 0;
+      // The leg before this one failed (only a failed leg is followed by
+      // another): its writes are undone before the next leg builds.
+      let undoPreviousLeg: (() => void) | null = null;
       const buildTools = def.buildTools
         ? () => {
-          if (legs++ > 0) restoreToolState?.();
-          return timePhase(`${def.kind}.buildTools`, () => def.buildTools!(toolArgs));
+          undoPreviousLeg?.();
+          const leg = def.legToolState ? def.legToolState(toolArgs) : { args: toolArgs, undo: null };
+          undoPreviousLeg = leg.undo;
+          return timePhase(`${def.kind}.buildTools`, () => def.buildTools!(leg.args));
         }
         : undefined;
       const result = await djAgent({
@@ -117,7 +128,9 @@ export function defineAgent<TArgs = Record<string, any>, TExtras = any>(
         kind: def.kind,
         ...(telemetry ? { telemetry } : {}),
         ...(abortSignal ? { abortSignal } : {}),
+        ...(timeLeftMs ? { timeLeftMs } : {}),
         providerDiscoveryBudget: def.providerDiscoveryBudget === true,
+        ...(def.settledWithoutTools ? { settledWithoutTools: def.settledWithoutTools } : {}),
         ...(def.validateObject
           ? { validate: (object: any, extras: unknown) => def.validateObject!(object, extras as TExtras) }
           : {}),

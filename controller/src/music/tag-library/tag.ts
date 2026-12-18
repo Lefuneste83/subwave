@@ -286,7 +286,6 @@ function logUntaggable(untaggable: TagState['untaggable']): void {
 // `machines` names the LLMs the run uses, for its banner; `notice` says why a
 // configured fallback sits this run out, for the mood-tagging step.
 export async function resolveTagConsumers(): Promise<{ consumers: TagConsumer[]; machines: string[]; notice: string | null }> {
-  // Fork: the tagging row's per-call model, when it names one.
   const primary = primaryLeg(TAG_CALL_KIND);
   const fb = fallbackLeg(TAG_CALL_KIND);
   const single = (notice: string | null) => ({ consumers: [{ label: primary.label }], machines: [llmWhere(primary)], notice });

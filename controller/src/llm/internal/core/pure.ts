@@ -447,7 +447,9 @@ export function isTransient(err: ErrorLike | null | undefined): boolean {
 }
 
 // Host down, not merely busy. withDeadline's AgentDeadlineError deliberately
-// does NOT match — a model that overthinks is not a host that is down.
+// does NOT match — a model that overthinks is not a host that is down. The
+// failover path reads the deadline on its own (isCallTimeout below), and only
+// a primary silent for its whole budget is marked down for it (failover.ts).
 const UNREACHABLE_CODE = new Set([
   'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT',
 ]);
@@ -504,8 +506,8 @@ export function isServerExhausted(err: ErrorLike | null | undefined): boolean {
 // its route is gone, and every retry re-pays the 10 s. The SDK's three
 // attempts under withTransientRetry's three cost ~114 s per leg in a live
 // outage before the backup was tried; each attempt fails at 10 s, under
-// SLOW_FAILURE_MS, so the slow-failure rule never caught it. A bare ETIMEDOUT
-// (a socket that stalled after connecting) stays retryable.
+// SLOW_FAILURE_MS, so the fork's slow-failure rule never caught it. A bare
+// ETIMEDOUT (a socket that stalled after connecting) stays retryable.
 const CONNECTION_REFUSED_CODE = new Set(['ECONNREFUSED', 'ENOTFOUND', 'UND_ERR_CONNECT_TIMEOUT']);
 
 export function isConnectionRefused(err: ErrorLike | null | undefined): boolean {
@@ -604,6 +606,42 @@ export function isQuotaOrAuthError(err: ErrorLike | null | undefined): boolean {
   return false;
 }
 
+// A quota refusal that names the model it counts (Gemini's per-model free
+// tier: "Quota exceeded for metric: …, limit: 50, model: gemini-2.5-pro"). It
+// is that model's, not the key's: another model on the same key still
+// answers, so hold.ts holds only the model (failureScope). Money is never a
+// model's: an account out of credit or balance, or a 402, is refused on every
+// model whichever one the message happens to name ("Insufficient credits for
+// model: …").
+const MODEL_QUOTA_RE = /\bmodel\s*[:=]|\bper[ _-]?model\b/i;
+const ACCOUNT_FUNDS_RE = /\bcredits?\b|\bbalance\b|\bfunds\b|\bpayment\b|\bafford\b/i;
+
+export function isModelQuota(err: ErrorLike | null | undefined): boolean {
+  if (!err) return false;
+  err = unwrapSdkError(err);
+  const status = err.statusCode ?? err.status ?? err.cause?.statusCode ?? err.cause?.status;
+  if (status === 401 || status === 402 || status === 403) return false;
+  const msg = providerMessage(err);
+  return QUOTA_RE.test(msg) && MODEL_QUOTA_RE.test(msg) && !ACCOUNT_FUNDS_RE.test(msg);
+}
+
+// A refusal of the key itself, which every model it reaches meets alike: a
+// rejected key (401, or auth wording), an account that must pay (402), a
+// quota that does not name its model, or the DJ Brain's monthly cap. A 403
+// with none of that wording is not one: it is the model's or the request's
+// (a moderation flag, a region-locked or gated model), so hold.ts holds only
+// that model (failureScope) and a backup on the same key still takes the call.
+export function isKeyRefusal(err: ErrorLike | null | undefined): boolean {
+  if (!err) return false;
+  err = unwrapSdkError(err);
+  const status = err.statusCode ?? err.status ?? err.cause?.statusCode ?? err.cause?.status;
+  if (status === 401 || status === 402) return true;
+  const msg = providerMessage(err);
+  if (AUTH_RE.test(msg)) return true;
+  if (upstreamErrorCode(err) === BRAIN_CAP_CODE || BRAIN_CAP_RE.test(msg)) return true;
+  return QUOTA_RE.test(msg) && !isModelQuota(err);
+}
+
 // A reachable gateway relayed a SATURATED upstream (#671). Kept tight so it
 // can't steal plain rate-limit 429s: an explicit overload phrase or a 529 only.
 const UPSTREAM_OVERLOAD_RE = /upstream error|resource[ _]?exhausted|overloaded|no instances?\b.*\bavailable|worker local total request limit/i;
@@ -635,9 +673,10 @@ export function isRateLimited(err: ErrorLike | null | undefined): boolean {
   return hasRetryAfter || RATE_LIMIT_RE.test(msg);
 }
 
-// The provider failures withFailover hands to the backup leg, as one list so
-// the same-leg retry policy (retry-policy.ts) can ask the same question. Caller
-// cancellation and the call timeouts below are decided separately.
+// Fork: the provider failures withFailover hands to the backup leg, as one
+// list so the same-leg slow-failure rule (retry-policy.ts) can ask the same
+// question. Caller cancellation and the call timeouts below are decided
+// separately.
 export function isFailoverError(err: ErrorLike | null | undefined): boolean {
   return isUnreachable(err) || isQuotaOrAuthError(err) || isUpstreamOverloaded(err)
     || isRateLimited(err) || isModelUnavailable(err) || isServerExhausted(err);
@@ -646,6 +685,22 @@ export function isFailoverError(err: ErrorLike | null | undefined): boolean {
 // The agent's own wall-clock budget ran out (withDeadline in retry.ts).
 export function isAgentDeadline(err: ErrorLike | null | undefined): boolean {
   return unwrapSdkError(err)?.name === 'AgentDeadlineError';
+}
+
+// An agent deadline that ended a leg early because it had not answered once by
+// its first-answer share (failover-policy.ts FIRST_ANSWER_SHARE): the leg
+// stopped being waited for, which is not proof that it was silent for its whole
+// budget, so it moves only this call (no 'hung' window, failover.ts). Set by
+// withDeadline's first-answer timer and by the agent strategy's native cut on
+// an unanswered leg of a two-leg call (strategy/agent.ts), the same moment.
+export function markFirstAnswerCut<E>(err: E): E {
+  if (err && typeof err === 'object') (err as { firstAnswerCut?: boolean }).firstAnswerCut = true;
+  return err;
+}
+
+export function isFirstAnswerCut(err: ErrorLike | null | undefined): boolean {
+  const inner = unwrapSdkError(err) as { firstAnswerCut?: unknown } | null | undefined;
+  return isAgentDeadline(err) && inner?.firstAnswerCut === true;
 }
 
 // The call ran out of time: the provider request timeout or the agent deadline.
@@ -1145,8 +1200,9 @@ export function retryAfterMs(err: any): number | null {
 // saying "come back much later", and the right move is to throw immediately so
 // withFailover can try the configured backup leg NOW (issue #738). Kept well
 // under the 45s default agent deadline (settings.llm.agentTimeoutMs) so an
-// honoured wait can't blow the deadline and surface as AgentDeadlineError,
-// which matches no failover classifier (PR #751 review). The same budget
-// retry-policy.ts reads as "too slow to repeat on this leg" (SLOW_FAILURE_MS,
-// kept equal: pure.ts cannot import retry-policy.ts, which imports it).
+// honoured wait can't blow the deadline: the backup should get the call while
+// its budget is fresh, not after the primary slept through it (PR #751 review).
+// The same budget the fork's retry-policy.ts reads as "too slow to repeat on
+// this leg" (SLOW_FAILURE_MS, kept equal: pure.ts cannot import
+// retry-policy.ts, which imports it).
 export const MAX_RETRY_AFTER_MS = 15_000;

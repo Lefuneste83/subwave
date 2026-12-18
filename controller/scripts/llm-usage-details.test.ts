@@ -25,7 +25,7 @@ after(async () => { await removeTempDir(stateRoot); });
 const { usageDetailsOf, usageOf, createUsageMeter, failureDiagnostics } = await import('../src/llm/internal/core/pure.js');
 const store = await import('../src/settings/store.js');
 const settings = await import('../src/settings.js');
-const { primaryLeg } = await import('../src/llm/internal/provider/legs.js');
+const { primaryLeg, fallbackLeg } = await import('../src/llm/internal/provider/legs.js');
 const { djObject } = await import('../src/llm/sdk.js');
 const { recentCalls } = await import('../src/llm/log.js');
 const { resetFailoverStickyForTest } = await import('../src/llm/internal/core/failover.js');
@@ -63,9 +63,17 @@ test('OpenAI-compatible (vLLM, llama.cpp with a prompt cache, OpenRouter): promp
   assert.deepEqual(usageDetailsOf(sdkUsage(900, 80, responses)), { cachedInput: 512, reasoning: 64 });
 });
 
-test('Anthropic: cache reads and cache writes', () => {
+test('Anthropic: cache reads, cache writes and thinking tokens', () => {
   const raw = { input_tokens: 120, output_tokens: 90, cache_read_input_tokens: 3_000, cache_creation_input_tokens: 250 };
   assert.deepEqual(usageDetailsOf(sdkUsage(3_370, 90, raw)), { cachedInput: 3_000, cacheWriteInput: 250 });
+  const thinking = { ...raw, output_tokens_details: { thinking_tokens: 70 } };
+  assert.deepEqual(usageDetailsOf(sdkUsage(3_370, 90, thinking)), { cachedInput: 3_000, cacheWriteInput: 250, reasoning: 70 });
+});
+
+test('a count that is not a non-negative number is dropped, not recorded', () => {
+  const raw = { prompt_tokens: 100, prompt_tokens_details: { cached_tokens: -1 }, completion_tokens_details: { reasoning_tokens: Number.NaN } };
+  assert.deepEqual(usageDetailsOf(sdkUsage(100, 5, raw)), {});
+  assert.deepEqual(usageDetailsOf({ inputTokens: 100, cachedInputTokens: -3, reasoningTokens: '7' as any }), {});
 });
 
 test('Google: cached content and thoughts', () => {
@@ -106,16 +114,23 @@ test('the meter counts calls, keeps each call input, and carries the details ont
   meter.attachTo(err);
   assert.deepEqual(failureDiagnostics(err as any).usage, { input: 19_156, output: 167, total: 19_323, cachedInput: 14_000, reasoning: 0 });
 
+  // Anthropic cache writes survive onto a failure as well.
+  const writes = createUsageMeter();
+  writes.onLanguageModelCallEnd({ usage: sdkUsage(3_370, 90, { cache_read_input_tokens: 3_000, cache_creation_input_tokens: 250 }) });
+  const err2 = new Error('deadline');
+  writes.attachTo(err2);
+  assert.deepEqual(failureDiagnostics(err2 as any).usage, { input: 3_370, output: 90, total: 3_460, cachedInput: 3_000, cacheWriteInput: 250 });
+
   const one = createUsageMeter();
   one.onLanguageModelCallEnd({ usage: sdkUsage(900, 10, { prompt_tokens: 900, completion_tokens: 10 }) });
   assert.deepEqual(one.usage(), { input: 900, output: 10, total: 910, calls: 1 }, 'one call: no per-call list, no invented details');
 });
 
-function configure(t: TestContext) {
+function configure(t: TestContext, backup = false) {
   const defaults = settings.getDefaults();
   store.setCache({ ...defaults, llm: {
     ...defaults.llm, provider: 'openai', model: 'usage-primary',
-    fallback: { ...defaults.llm.fallback, enabled: false },
+    fallback: { ...defaults.llm.fallback, enabled: backup, provider: 'openai', model: 'usage-backup' },
   } });
   recentCalls.length = 0;
   resetFailoverStickyForTest();
@@ -123,6 +138,45 @@ function configure(t: TestContext) {
   t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected provider traffic'); });
   return primaryLeg();
 }
+
+// A mock model reply billed with an OpenAI-shaped raw usage block.
+function billed(text: string, input: number, cached: number): Awaited<ReturnType<MockLanguageModelV3['doGenerate']>> {
+  return {
+    content: [{ type: 'text', text }],
+    finishReason: { unified: 'stop', raw: 'stop' },
+    usage: {
+      inputTokens: { total: input, noCache: input - cached, cacheRead: cached, cacheWrite: undefined },
+      outputTokens: { total: 5, text: 5, reasoning: 0 },
+      raw: { prompt_tokens: input, completion_tokens: 5, prompt_tokens_details: { cached_tokens: cached } },
+    },
+    warnings: [],
+  };
+}
+
+test('a failed-over call keeps the counts on both records: the primary failure and the backup success', async (t) => {
+  const primary = configure(t, true);
+  const backup = fallbackLeg()!;
+  let primaryCalls = 0;
+  // The first answer is billed but unusable; the recovery finds the model
+  // retired, so the call fails over with the first answer's spend attached.
+  for (const model of new Set([primary.model, primary.noThinkModel])) t.mock.method(model, 'doGenerate', async () => {
+    primaryCalls++;
+    if (primaryCalls === 1) return billed('not json', 3_000, 2_048);
+    throw Object.assign(new Error('model usage-primary has been retired'), { statusCode: 503, data: { error: { code: 'model_terminated' } } });
+  });
+  for (const model of new Set([backup.model, backup.noThinkModel])) {
+    t.mock.method(model, 'doGenerate', async () => billed(JSON.stringify({ name: 'ok' }), 1_200, 1_024));
+  }
+  const out = await djObject({ kind: 'usageFailover', system: 's', prompt: 'p', schema: z.object({ name: z.string() }) });
+  assert.deepEqual(out, { name: 'ok' });
+  const failed = recentCalls.find(c => c.kind === 'usageFailover' && !c.ok);
+  const answered = recentCalls.find(c => c.kind === 'usageFailover' && c.ok);
+  assert.ok(failed && answered, 'one failure record and one success record');
+  assert.match(failed.via, /failover/);
+  assert.deepEqual(failed.usage, { input: 3_000, output: 5, total: 3_005, cachedInput: 2_048 }, 'the failure carries the billed counts');
+  assert.equal(answered.model, backup.label);
+  assert.deepEqual(answered.usage, { input: 1_200, output: 5, total: 1_205, cachedInput: 1_024, calls: 1 }, 'the backup records only its own call');
+});
 
 test('a real djObject call records the counts on its llm event', async (t) => {
   const leg = configure(t);
