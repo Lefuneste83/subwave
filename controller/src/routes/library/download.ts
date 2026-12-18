@@ -1,6 +1,6 @@
-// The admin Library download: the operator takes tracks home from the station
-// library (he prepares live DJ sets from it, on another computer), through the
-// browser. Two routes, the same shape as the preview player (preview.ts):
+// The admin Library download: the operator takes tracks out of the station
+// library through the browser (to prepare live DJ sets on another computer,
+// say). Two routes, the same shape as the preview player (preview.ts):
 //
 // - `POST /library/download` (admin) names a selection: the ticked rows
 //   (`ids`), the Browse list's own filter (`filter`: every page of the list on
@@ -10,9 +10,9 @@
 //   means the whole library: an unnarrowed Browse filter is refused, and so is
 //   any list above LIBRARY_DOWNLOAD_LIST_MAX tracks (400 `{ error, count, cap }`,
 //   music/download-policy.ts); ticked ids keep their own limit. The selection is
-//   resolved to track ids now and kept in memory
-//   under a random token; the answer is a short-lived signed link to it, plus
-//   the count and the estimated size (the walk's `file_size`) for the confirm.
+//   resolved to track ids now and kept in memory under a random token; the
+//   answer is a short-lived signed link to it, plus the count and the
+//   estimated size (the walk's `file_size`) for the confirm.
 // - `GET /library/download/:token?exp=&sig=` streams it. The browser navigates
 //   to the link, so a many-GB body goes straight to disk and never through
 //   fetch() into memory, and the link carries its own proof, because a
@@ -28,11 +28,17 @@
 // includes a heart left on an id a re-import retired: the likes store keeps
 // it, the mirror and the music server do not, so its name comes from the
 // heart's own snapshot. A selection of one such track is answered 404 before
-// any link is minted, since a browser navigating to a bare 404 shows nothing. A failure
-// after a track's first byte cannot be finished into a valid archive, so the
-// connection is dropped and the browser shows the download as failed. When the
-// browser goes away, the current upstream request is aborted and no further
-// track is fetched.
+// any link is minted, since a browser navigating to a bare 404 shows nothing.
+// A failure after a track's first byte cannot be finished into a valid
+// archive, so the connection is dropped and the browser shows the download as
+// failed. A music server that stops sending mid-track for
+// `upstreamStallMs` (60 s) is such a failure too, for one track as for a zip,
+// rather than a download that hangs open forever. When the browser goes away,
+// the current upstream request is aborted and no further track is fetched.
+// A HEAD (a download manager or a link checker probing first) is answered from
+// the selection alone and opens nothing upstream: Express hands it to the GET,
+// and Node drops a HEAD's body, so it would otherwise pull every track from the
+// music server only to throw the bytes away.
 //
 // Neither endpoint scrobbles, so nothing moves the play counts the smart
 // playlists read. The blocklist governs airplay, not the operator's own
@@ -66,6 +72,13 @@ export const DOWNLOAD_SELECTIONS_MAX = 16;
 // Navidrome's answer must start within this; the body then streams for as long
 // as the browser keeps reading.
 const UPSTREAM_HEADERS_TIMEOUT_MS = 15_000;
+// Once a zip entry's body is flowing, the music server may go this long
+// without a byte before the entry is given up (a stalled NFS mount, a hung
+// transcoder). Only time spent waiting on the server counts: while the browser
+// is slow to read, the next chunk is not being asked for.
+let upstreamStallMs = 60_000;
+/** Test hook: set the mid-track stall limit. */
+export function _setUpstreamStallMs(ms: number): void { upstreamStallMs = ms; }
 const TOKEN_RE = /^[\w-]{16,64}$/;
 
 // `hints`: names for ids the mirror does not hold (a liked id a re-import
@@ -241,6 +254,40 @@ async function openWithDeadline(id: string, outer: AbortController, range?: stri
 
 const bodyOf = (r: Response) => Readable.fromWeb(r.body as import('node:stream/web').ReadableStream);
 
+// Yields `src`'s chunks, but gives up when the next one takes longer than `ms`
+// to arrive: `onStall` aborts the upstream request, and the iteration throws,
+// so the caller treats a stall like any other mid-track failure. The clock runs
+// only while a chunk is being waited for, never while the consumer is busy.
+export async function* stallGuarded(
+  src: AsyncIterable<Uint8Array>, ms: number, onStall: () => void,
+): AsyncGenerator<Uint8Array> {
+  const it = src[Symbol.asyncIterator]();
+  let finished = false;
+  try {
+    for (;;) {
+      let timer: NodeJS.Timeout | undefined;
+      const stalled = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          onStall();
+          reject(new Error(`the music server sent nothing for ${Math.round(ms / 1000)} s`));
+        }, ms);
+      });
+      let next: IteratorResult<Uint8Array>;
+      try {
+        next = await Promise.race([it.next(), stalled]);
+      } finally {
+        clearTimeout(timer);
+      }
+      if (next.done) { finished = true; return; }
+      yield next.value;
+    }
+  } finally {
+    // Not awaited: after a stall the source's own next() may still be pending,
+    // and a return() queued behind it would hold this generator open with it.
+    if (!finished) void it.return?.()?.catch(() => {});
+  }
+}
+
 // Resolves once `chunk` is handed to the socket, waiting for drain; rejects
 // when the browser has gone.
 function sinkFor(res: express.Response) {
@@ -268,6 +315,17 @@ router.get('/library/download/:token', async (req, res) => {
   const sel = selections.get(token);
   if (!sel || sel.expMs <= Date.now()) return res.status(404).end();
 
+  // Headers only, from what the selection already knows: the name minted with
+  // it, and for a zip its type. A single file's type and length are the music
+  // server's, which a HEAD never asks for.
+  if (req.method === 'HEAD') {
+    res.status(200);
+    if (sel.ids.length > 1) res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', attachmentDisposition(sel.name));
+    res.setHeader('Cache-Control', 'private, max-age=0, no-store');
+    return res.end();
+  }
+
   const client = new AbortController();
   res.on('close', () => client.abort());
   try {
@@ -279,27 +337,34 @@ router.get('/library/download/:token', async (req, res) => {
   if (sel.ids.length === 1) {
     const id = sel.ids[0];
     const range = typeof req.headers.range === 'string' ? req.headers.range : undefined;
-    const { opened, release } = await openWithDeadline(id, client, range);
+    const { opened, upstream, release } = await openWithDeadline(id, client, range);
     if (!opened.ok) {
       release();
       if (!res.headersSent && !res.destroyed) res.status(opened.status).end();
       return;
     }
     const r = opened.r;
+    // The name before any header goes out: a mirror that cannot be read falls
+    // back to the selection's hints, then to the id, never to a half-sent answer.
+    let row: db.DownloadRow | undefined;
+    try { row = db.downloadRowsByIds([id]).get(id); } catch { row = undefined; }
+    const name = trackFileName({ id, ...(row ?? sel.hints.get(id)) }, {
+      contentType: r.headers.get('content-type'), disposition: r.headers.get('content-disposition'),
+    });
     res.status(r.status);
     for (const h of PASS_HEADERS) {
       const v = r.headers.get(h);
       if (v) res.setHeader(h, v);
     }
-    const name = trackFileName({ id, ...(db.downloadRowsByIds([id]).get(id) ?? sel.hints.get(id)) }, {
-      contentType: r.headers.get('content-type'), disposition: r.headers.get('content-disposition'),
-    });
     res.setHeader('Content-Disposition', attachmentDisposition(name));
     // The link is a private capability: never cache it in a shared cache.
     res.setHeader('Cache-Control', 'private, max-age=0, no-store');
     if (!r.body) { release(); return res.end(); }
-    const body = bodyOf(r);
-    body.on('error', () => res.destroy());
+    // The zip's stall rule: a server that goes `upstreamStallMs` without a byte
+    // ends the download (the browser marks it failed and can resume it with
+    // Range) instead of holding the connection open.
+    const body = Readable.from(stallGuarded(bodyOf(r), upstreamStallMs, () => upstream.abort()), { objectMode: false });
+    body.on('error', () => { release(); res.destroy(); });
     body.on('end', release);
     body.pipe(res);
     return;
@@ -321,7 +386,7 @@ router.get('/library/download/:token', async (req, res) => {
       const meta = db.downloadRowsByIds(chunk);
       for (const id of chunk) {
         if (client.signal.aborted) return;
-        const { opened, release } = await openWithDeadline(id, client);
+        const { opened, upstream, release } = await openWithDeadline(id, client);
         if (client.signal.aborted) {
           if (opened.ok) await opened.r.body?.cancel().catch(() => {});
           return;
@@ -337,7 +402,9 @@ router.get('/library/download/:token', async (req, res) => {
         const len = Number(r.headers.get('content-length'));
         const lastModified = Date.parse(r.headers.get('last-modified') || '');
         try {
-          await zip.add(name, r.body ? bodyOf(r) : [], {
+          // A stall mid-track is a mid-entry failure: the header is out, so the
+          // connection drops (the catch below), as for any other broken body.
+          await zip.add(name, r.body ? stallGuarded(bodyOf(r), upstreamStallMs, () => upstream.abort()) : [], {
             size: Number.isFinite(len) && len >= 0 && r.headers.has('content-length') ? len : null,
             mtime: Number.isFinite(lastModified) ? new Date(lastModified) : new Date(),
           });

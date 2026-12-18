@@ -13,6 +13,7 @@ import { PreviewBar, PreviewButton, usePreviewControls } from './PreviewControls
 import { BlockMenu, HeartButton, likeStateFor } from './row-actions';
 import { historySeamLine } from '../../../lib/transitionStats';
 import { CHECK_HIT } from './bits';
+import { historyPageTracks } from './history-selection';
 import { HistoryPathLine, useShowPaths } from './historyPaths';
 
 function playDayLabel(iso: string): string {
@@ -175,10 +176,7 @@ function HistoryRows({
   // operator pressed, not under every play of that track.
   const [previewPlay, setPreviewPlay] = useState<PlayEntry['id'] | null>(null);
   // The page's tickable tracks, once each (a track can air twice on a page).
-  const pageTracks: Track[] = [];
-  for (const p of rows) {
-    if (p.trackId && !pageTracks.some(t => t.id === p.trackId)) pageTracks.push(historyTrack(p));
-  }
+  const pageTracks = historyPageTracks(rows, historyTrack);
   const allSelected = pageTracks.length > 0 && pageTracks.every(t => selected.has(t.id));
   return (
     <div className={cn(loading && 'opacity-60 transition-opacity')}>

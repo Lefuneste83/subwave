@@ -26,8 +26,8 @@ const IS_VOCAL_SQL = `CASE is_instrumental(vocal_ranges_json, NULL) WHEN 0 THEN 
   ELSE ${TWO_WINDOW_VERDICT_SQL} END = 0`;
 
 // Which tracks a browse request names: the WHERE that filter() pages,
-// bpmHistogram() counts and the Library download's whole-selection read
-// (filterAll) takes, so none of them can disagree about a filter.
+// bpmHistogram() counts and filterAll() hands the Library download, so the
+// three cannot disagree about a filter.
 // `reindexing` (set only for a query search): the stored search keys are still
 // being rebuilt after a bulk change, so the answer may be missing tracks.
 function browseWhere(opts: FilterOpts): { whereSql: string; params: unknown[]; reindexing?: boolean } {
@@ -83,7 +83,7 @@ function browseWhere(opts: FilterOpts): { whereSql: string; params: unknown[]; r
   return { whereSql, params, ...(reindexing !== undefined && { reindexing }) };
 }
 
-// The browse WHERE plus its ORDER BY, shared by the paged list and the
+// The browse list's WHERE and ORDER BY, shared by the paged list and by the
 // whole-selection read behind the Library download, so "every track the list
 // shows" is the list's own query and never a second copy of it.
 function browseQuery(opts: FilterOpts): {

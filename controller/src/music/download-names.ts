@@ -1,12 +1,15 @@
 // File names for the Library download (routes/library/download.ts): one rule
 // for a single track's attachment name and a zip's entry names, so the same
-// track saves under the same name either way. Pure.
+// track saves under the same name either way. Pure, apart from the zip's day,
+// which is the station's (time.ts).
 //
 // A name is `Artist - Title.ext`, made safe on every desktop system the operator
 // may unpack on: no path separators or characters Windows refuses, no control
 // characters, no trailing dot or space, no DOS device name, and short enough for
 // a deep target folder. The extension is the file's own (the library walk's
 // suffix), else the music server's file name, else its content type.
+
+import { zonedISODate } from '../time.js';
 
 const TYPE_EXT: Record<string, string> = {
   'audio/mpeg': 'mp3', 'audio/mp3': 'mp3',
@@ -117,8 +120,10 @@ export function attachmentDisposition(name: string): string {
   return `attachment; filename="${ascii}"; filename*=UTF-8''${star}`;
 }
 
+// The day is the station's, like every other day the station names: a UTC
+// date is a day off for part of the evening or the morning.
 export function zipFileName(count: number, now = new Date()): string {
-  const day = now.toISOString().slice(0, 10);
+  const day = zonedISODate(now);
   return `library-${count}-tracks-${day}.zip`;
 }
 

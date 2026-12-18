@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +12,8 @@ import {
 } from './download-policy';
 import { DownloadControl, ListDownloadView } from './DownloadButton';
 import { AddToPlaylistBar } from './AddToPlaylistBar';
+import { historyPageTracks } from './history-selection';
+import type { PlayEntry } from './types';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const NONE: BrowseFilterState = {
@@ -51,6 +53,11 @@ test('a Browse list is narrowed by any search or filter, never by its sort alone
   assert.equal(browseNarrowed(NONE), false);
   assert.equal(browseNarrowed({ ...NONE, sort: 'year' }), false);
   assert.equal(browseNarrowed({ ...NONE, q: '   ' }), false);
+  // A year box the controller cannot read as a year (parseInt) narrows nothing
+  // there, so it narrows nothing here: no button the controller would refuse.
+  assert.equal(browseNarrowed({ ...NONE, yearFrom: 'abc' }), false);
+  assert.equal(browseNarrowed({ ...NONE, yearTo: '-' }), false);
+  assert.equal(browseNarrowed({ ...NONE, yearFrom: '1990s' }), true, 'parseInt reads 1990s as 1990, as the controller does');
   for (const f of [{ moods: ['calm'] }, { energy: 'low' }, { vocal: 'vocal' }, { genre: 'Jazz' },
     { yearFrom: '1990' }, { yearTo: '1999' }, { q: 'artist:Ane' }] as Partial<BrowseFilterState>[]) {
     assert.equal(browseNarrowed({ ...NONE, ...f }), true, JSON.stringify(f));
@@ -163,4 +170,56 @@ test('both list headers use the one shared component; ticked rows download from 
   }
   assert.match(src('../LibraryPanel.tsx'), /download=\{<SelectionDownload ids=\{/);
   assert.doesNotMatch(src('BrowseFilters.tsx'), /actions/);
+});
+
+test('the selection bar sits directly above the list it acts on, on every tab that ticks rows', () => {
+  const src = (p: string) => readFileSync(join(HERE, p), 'utf8');
+  const panel = src('../LibraryPanel.tsx');
+  // Built once in the panel, handed to each tab; never placed at a fixed spot in the shell.
+  assert.equal((panel.match(/<AddToPlaylistBar\b/g) || []).length, 1);
+  for (const tab of ['BrowseTab', 'SearchTab', 'HistoryTabContainer', 'CatalogueTab']) {
+    assert.match(panel, new RegExp(`<${tab}[\\s\\S]*?selectionBar=\\{selectionBar\\}`), tab);
+  }
+  assert.match(panel, /\{tab === 'tracks' && selectionBar\}\s*\{tab === 'tracks' && \(/);
+  // In each tab: after its filters or search box, right before its list card.
+  for (const [file, card] of [['tabs/BrowseTab.tsx', 'title="Tracks"'], ['tabs/SearchTab.tsx', 'title="Search results"'], ['HistoryTab.tsx', 'title="Play history"']] as const) {
+    const s = src(file);
+    assert.match(s, new RegExp(`\\{selectionBar\\}\\s*<Card\\s+${card}`), file);
+  }
+  // Albums and Artists: an album's page and an artist's page each tick rows in
+  // their Tracks card, so each gets the bar right before it, one per table.
+  const catalogue = src('tabs/CatalogueTab.tsx');
+  for (const view of ['AlbumView', 'ArtistView']) {
+    assert.match(catalogue, new RegExp(`<${view}\\b[^>]*selectionBar=\\{selectionBar\\}`), view);
+  }
+  assert.equal(
+    (catalogue.match(/\{selectionBar\}\s*<Card title="Tracks"/g) || []).length,
+    (catalogue.match(/<RowsTable\b/g) || []).length,
+  );
+});
+
+test('every tab whose rows tick gets the selection bar', () => {
+  // RowsTable always draws a box per row, so a tab that renders it and never
+  // places the bar ticks rows nobody can act on. Tracks takes its bar from the panel.
+  const dir = join(HERE, 'tabs');
+  for (const file of readdirSync(dir).filter(f => f.endsWith('.tsx'))) {
+    const s = readFileSync(join(dir, file), 'utf8');
+    if (!/<RowsTable\b/.test(s) || file === 'TracksTab.tsx') continue;
+    assert.match(s, /\{selectionBar\}/, file);
+  }
+});
+
+test('History ticks plays by track: a track aired twice is one track, a play with no track id has none', () => {
+  const play = (id: number, trackId: string | null, title: string): PlayEntry => ({
+    id, trackId, title, artist: 'Artist', album: 'Album', playedAt: `2026-11-24T20:0${id}:00Z`,
+    source: 'ai', requestedBy: null, showId: null, showName: null,
+  });
+  const rows = [play(1, 'a', 'Twice'), play(2, 'b', 'Once'), play(3, 'a', 'Twice'), play(4, null, 'Station ident')];
+  assert.deepEqual(historyPageTracks(rows, p => `${p.trackId}:${p.id}`), ['a:1', 'b:2']);
+  assert.deepEqual(historyPageTracks(null, p => p.id), []);
+  // Each row's box is keyed by its track id, so both plays of a track tick
+  // together; an id-less play gets a spacer instead of a box.
+  const s = readFileSync(join(HERE, 'HistoryTab.tsx'), 'utf8');
+  assert.match(s, /\{p\.trackId \? \([\s\S]*?checked=\{selected\.has\(p\.trackId\)\}[\s\S]*?\) : \([\s\S]*?aria-hidden/);
+  assert.match(s, /onChange=\{\(\) => onToggleAll\(pageTracks\)\}/);
 });
