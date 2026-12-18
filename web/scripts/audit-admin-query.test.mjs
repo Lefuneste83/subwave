@@ -62,7 +62,9 @@ const validImperativeFixtures = {
 }\n`,
   'library/LibraryCounts.tsx': `export async function run(adminFetch) {
   // admin-query-imperative: needs-you-csv-export
-  return adminResponse(adminFetch, '/library/attention/csv');
+  await adminResponse(adminFetch, '/library/attention/csv');
+  // admin-query-imperative: damaged-files-report
+  return adminResponse(adminFetch, '/library/damaged-files.html');
 }\n`,
   'library/useTaggerRunLog.ts': `export async function run(adminFetch, id) {
   // admin-query-imperative: tagger-log-download

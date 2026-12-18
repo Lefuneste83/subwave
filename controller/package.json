@@ -12,6 +12,7 @@
     "facets": "tsx src/music/facets-cli.ts",
     "curve-ab": "tsx src/music/curve-ending-ab.ts",
     "grid-report": "tsx src/music/grid-report-cli.ts",
+    "damaged-files": "tsx src/music/damaged-files-cli.ts",
     "structure-report": "tsx src/music/structure-report-cli.ts",
     "grid-apply": "tsx src/music/grid-apply-cli.ts",
     "beat-grid-encoding": "tsx src/music/beat-grid-encoding-cli.ts",

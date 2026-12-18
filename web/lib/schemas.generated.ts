@@ -125,6 +125,14 @@ export const wholeTrackBeatGridSchema = z.object({
     beatMs: z.number().int().nonnegative().nullable(),
     jumpDb: z.number().finite().nullable(),
   }).optional(),
+  // Fork (B47): the frames a tolerant decode filled with silence at their
+  // place (analyze_worker.py whole_grid_tolerant_pcm): how many, how long,
+  // and where in the track. Absent on every grid decoded cleanly.
+  decodeRepair: z.object({
+    frames: z.number().int().nonnegative(),
+    ms: z.number().int().nonnegative(),
+    positionsMs: z.array(z.number().int().nonnegative()),
+  }).optional(),
 }).refine(grid => {
   const beats = new Set(grid.beatsMs);
   const ready = grid.beatsMs.length >= 4 && grid.downbeatsMs.length >= 2;
