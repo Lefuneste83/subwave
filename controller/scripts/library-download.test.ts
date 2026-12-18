@@ -1,22 +1,21 @@
 // The admin Library download (routes/library/download.ts): an admin names a
 // selection (ticked ids, the Browse list's filter, or the Liked list), gets a
-// signed link, and
-// the link streams one original file or a STORED zip built as it goes, from a
-// fake Subsonic server on a real socket. The archives are checked by Python's
-// zipfile (CRCs included) and, when installed, `unzip -t`.
+// signed link, and the link streams one original file or a STORED zip built as
+// it goes, from a fake Subsonic server on a real socket. The archives are
+// checked by Python's zipfile (CRCs included) and, when installed, `unzip -t`.
 //
 // Run: npm test -- library-download
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after, beforeEach } from 'node:test';
-import { removeTempDir } from './test-utils/temp-dir.js';
+import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 import { listen } from './test-utils/http.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'subwave-library-download-'));
+const dir = createTempDir(join(tmpdir(), 'subwave-library-download-'));
 process.env.STATE_DIR = dir;
 process.env.ADMIN_USER = 'download-admin';
 process.env.ADMIN_PASS = 'download-pass';
@@ -46,7 +45,7 @@ const express = (await import('express')).default;
 const library = await import('../src/music/library.js');
 const db = await import('../src/music/library-db.js');
 const { router: browseRoutes } = await import('../src/routes/library/browse.js');
-const { router: downloadRoutes, _setListDownloadCap } = await import('../src/routes/library/download.js');
+const { router: downloadRoutes, _setListDownloadCap, _setUpstreamStallMs, stallGuarded } = await import('../src/routes/library/download.js');
 const { LIBRARY_DOWNLOAD_LIST_MAX } = await import('../src/schemas/library-download.js');
 const { browseListNarrowed, listDownloadRefusal } = await import('../src/music/download-policy.js');
 const { signLink } = await import('../src/util/signed-link.js');
@@ -58,6 +57,7 @@ const audio = (id: string, n = 3000) => Buffer.from(Array.from({ length: n }, (_
 const fake = {
   requests: [] as Array<{ path: string; id: string | null; range: string | undefined }>,
   slowClosed: false,
+  stallClosed: false,
 };
 const errorDoc = (res: import('node:http').ServerResponse, code: number) => {
   res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -83,6 +83,13 @@ const nd = await listen((req, res) => {
     res.writeHead(200, { 'Content-Type': 'audio/flac' });
     const t = setInterval(() => res.write(Buffer.alloc(4096, 1)), 10);
     res.on('close', () => { clearInterval(t); fake.slowClosed = true; });
+    return;
+  }
+  // Sends a little, then nothing, holding the connection open (a hung mount).
+  if (id === 'stall') {
+    res.writeHead(200, { 'Content-Type': 'audio/flac', 'Content-Length': '100000' });
+    res.write(Buffer.alloc(5000, 3));
+    res.on('close', () => { fake.stallClosed = true; });
     return;
   }
   if (id === 'broken') {
@@ -126,6 +133,7 @@ const SEEDS: Seed[] = [
   { id: 'gone', artist: 'Hai', title: 'Gone', moods: ['dreamy'], suffix: 'flac', size: 1000 },
   { id: 'slow', artist: 'Zed', title: 'Slow', moods: ['dreamy'], suffix: 'flac', size: 1000 },
   { id: 'broken', artist: 'Zed', title: 'Broken', moods: ['dreamy'], suffix: 'flac', size: 1000 },
+  { id: 'stall', artist: 'Zed', title: 'Stall', moods: ['dreamy'], suffix: 'flac', size: 1000 },
   { id: 'nosuffix', artist: 'Ida', title: 'No Suffix', moods: ['dreamy'], suffix: null, size: null },
   // An hour of the station's own archive an old tagger wrote (#273): the list hides it.
   { id: 'archive', artist: '', title: '13-00', album: '', moods: ['calm'], suffix: 'mp3', size: 1000 },
@@ -327,6 +335,88 @@ test('a track failing after its first byte drops the connection, and no later tr
   await assert.rejects(r.arrayBuffer());
   await new Promise(res => setTimeout(res, 100));
   assert.deepEqual(fake.requests.map(q => q.id), ['a2', 'broken']);
+});
+
+test('a track that stalls mid-body drops the connection, aborts the upstream, and no later track is fetched', async () => {
+  fake.stallClosed = false;
+  _setUpstreamStallMs(300);
+  try {
+    const { path } = await linkFor({ ids: ['a2', 'stall', 'a4'] });
+    const r = await fetch(`${base}${path}`);
+    assert.equal(r.status, 200);
+    await assert.rejects(r.arrayBuffer());
+    for (let i = 0; i < 50 && !fake.stallClosed; i++) await new Promise(res => setTimeout(res, 20));
+    assert.equal(fake.stallClosed, true, 'the stalled upstream request was aborted');
+    await new Promise(res => setTimeout(res, 100));
+    assert.deepEqual(fake.requests.map(q => q.id), ['a2', 'stall']);
+  } finally {
+    _setUpstreamStallMs(60_000);
+  }
+});
+
+test('one track that stalls mid-body drops the connection and aborts the upstream, as a zip entry does', async () => {
+  fake.stallClosed = false;
+  _setUpstreamStallMs(300);
+  try {
+    const { path } = await linkFor({ ids: ['stall'] });
+    // The client's own deadline is far past the stall limit (300 ms), so only the
+    // controller ending the body can make it fail in time; a fetch that gives up
+    // on its own (a TimeoutError) means nothing guarded the stall.
+    const r = await fetch(`${base}${path}`, { signal: AbortSignal.timeout(5_000) });
+    assert.equal(r.status, 200);
+    await assert.rejects(r.arrayBuffer(), (err: Error) => err.name !== 'TimeoutError' && err.name !== 'AbortError');
+    for (let i = 0; i < 50 && !fake.stallClosed; i++) await new Promise(res => setTimeout(res, 20));
+    assert.equal(fake.stallClosed, true, 'the stalled upstream request was aborted');
+    assert.deepEqual(fake.requests.map(q => q.id), ['stall']);
+  } finally {
+    _setUpstreamStallMs(60_000);
+  }
+});
+
+test('a HEAD answers the headers from the selection alone and opens nothing upstream', async () => {
+  const zip = await linkFor({ ids: ['a1', 'a2', 'a3'] });
+  const one = await linkFor({ ids: ['a1'] });
+  fake.requests = [];
+  const z = await fetch(`${base}${zip.path}`, { method: 'HEAD' });
+  assert.equal(z.status, 200);
+  assert.equal(z.headers.get('content-type'), 'application/zip');
+  assert.match(String(z.headers.get('content-disposition')), new RegExp(`filename="${zip.name}"`));
+  assert.match(String(z.headers.get('cache-control')), /no-store/);
+  const s = await fetch(`${base}${one.path}`, { method: 'HEAD' });
+  assert.equal(s.status, 200);
+  assert.equal(s.headers.get('content-disposition'),
+    `attachment; filename="Ane - Calm One.flac"; filename*=UTF-8''Ane%20-%20Calm%20One.flac`);
+  // Still signed: a HEAD with a bad signature is refused like a GET.
+  assert.equal((await fetch(`${base}${one.path.replace(/sig=[\w-]+/, 'sig=xx')}`, { method: 'HEAD' })).status, 403);
+  await new Promise(res => setTimeout(res, 50));
+  assert.equal(fake.requests.length, 0, 'a HEAD fetched nothing from the music server');
+  // The link still works for the real download afterwards.
+  assert.deepEqual(Buffer.from(await (await fetch(`${base}${one.path}`)).arrayBuffer()), audio('a1'));
+});
+
+test('stall guard: the clock runs only while the next chunk is awaited, never while the consumer is busy', async () => {
+  async function* steady() {
+    for (let i = 0; i < 3; i++) {
+      await new Promise(res => setTimeout(res, 20));
+      yield Buffer.from([i]);
+    }
+  }
+  let stalls = 0;
+  const got: number[] = [];
+  // A consumer far slower than the limit: no stall, every chunk arrives.
+  for await (const c of stallGuarded(steady(), 100, () => { stalls++; })) {
+    got.push(c[0]);
+    await new Promise(res => setTimeout(res, 250));
+  }
+  assert.deepEqual(got, [0, 1, 2]);
+  assert.equal(stalls, 0);
+
+  async function* hangs() {
+    yield Buffer.from([9]);
+    await new Promise(() => {});
+  }
+  await assert.rejects(async () => { for await (const _ of stallGuarded(hangs(), 50, () => { stalls++; })) { /* drain */ } }, /sent nothing/);
+  assert.equal(stalls, 1);
 });
 
 test('the browser going away aborts the track being fetched and fetches no other', async () => {
@@ -551,6 +641,20 @@ test('names: safe on every desktop, extension from the file, then the server', (
   assert.equal(names.safeSegment('CON'), '_CON');
   assert.equal(names.safeSegment('dots...  '), 'dots');
   assert.equal(Array.from(names.safeSegment('é'.repeat(300))).length, 120);
+});
+
+test('names: the zip is named for the station\'s day, not the UTC one', async () => {
+  const { setStationTimezone } = await import('../src/time.js');
+  // 23:30 UTC on the 24th: already the 25th in Paris, still the 24th in New York.
+  const at = new Date('2026-11-24T23:30:00Z');
+  try {
+    setStationTimezone('Europe/Paris');
+    assert.equal(names.zipFileName(3, at), 'library-3-tracks-2026-11-25.zip');
+    setStationTimezone('America/New_York');
+    assert.equal(names.zipFileName(3, at), 'library-3-tracks-2026-11-24.zip');
+  } finally {
+    setStationTimezone('');
+  }
 });
 
 test('names: copies get (2), (3) whatever their case; the header carries the exact UTF-8 name', () => {
