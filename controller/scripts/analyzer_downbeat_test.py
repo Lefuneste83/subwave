@@ -612,7 +612,8 @@ def t_whole_grid_decode_keeps_a_last_frame_error():
             aw.whole_grid_pcm("x", None, note)
         except subprocess.CalledProcessError:
             pass
-        assert note == {"kind": "mid", "atMs": 4000, "endMs": 10_000}, note
+        # (B47 follow-up: "x" is no MP3 the repair can read, and says so.)
+        assert note == {"kind": "mid", "atMs": 4000, "endMs": 10_000, "reason": "unsupported"}, note
         aw.subprocess.run = _with_run((b"\0" * 4 * sr * 10, 0))
         note = {}
         aw.whole_grid_pcm("x", 10_000, note)

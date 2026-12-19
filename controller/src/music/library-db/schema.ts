@@ -806,11 +806,14 @@ export async function migrate(embeddingDim: number, reseed = false, adoptStoredD
 // keeps a file too damaged to measure out of every scan until it changes.
 // Outside the user_version chain like the grids above, and never throws: a
 // station without it measures and retries as before. Orphan rows (a pruned
-// track; foreign_keys is off) are dropped on open.
+// track; foreign_keys is off) are dropped on open. `reason` (why a refusal
+// was refused, B47 follow-up) is added to a table made before it.
 function ensureWholeTrackGridDamage(d: Database.Database): void {
   try {
     const table = d.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'whole_track_grid_damage'`).get();
-    if (table && !d.prepare(`SELECT 1 FROM whole_track_grid_damage g
+    const hasReason = () => (d.prepare('PRAGMA table_info(whole_track_grid_damage)').all() as Array<{ name: string }>)
+      .some((c) => c.name === 'reason');
+    if (table && hasReason() && !d.prepare(`SELECT 1 FROM whole_track_grid_damage g
       WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.id = g.track_id) LIMIT 1`).get()) return;
     d.transaction(() => {
       d.exec(`CREATE TABLE IF NOT EXISTS whole_track_grid_damage (
@@ -824,8 +827,10 @@ function ensureWholeTrackGridDamage(d: Database.Database): void {
         positions_json TEXT,
         source_bytes INTEGER,
         source_sha256 TEXT,
-        recorded_at TEXT NOT NULL
+        recorded_at TEXT NOT NULL,
+        reason TEXT
       )`);
+      if (!hasReason()) d.exec('ALTER TABLE whole_track_grid_damage ADD COLUMN reason TEXT');
       d.prepare(`DELETE FROM whole_track_grid_damage
         WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.id = whole_track_grid_damage.track_id)`).run();
     }).immediate();

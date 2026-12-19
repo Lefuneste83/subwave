@@ -24,7 +24,7 @@ process.env.LIQUIDSOAP_PORT = '1';
 delete process.env.ANALYZE_DOWNBEATS;
 
 const SHA = 'b'.repeat(64);
-type Answer = 'clean' | 'tolerated' | 'refused' | 'refused-unfingerprinted';
+type Answer = 'clean' | 'tolerated' | 'refused' | 'refused-unfingerprinted' | `why:${string}`;
 const answers = new Map<string, Answer>();
 const requests: string[] = [];
 // The size the analyzer fingerprints, per track (default: the id's suffix).
@@ -37,6 +37,21 @@ const grid = (bytes: number, extra: object = {}) => ({
 });
 const tolerantNote = { kind: 'mid', atMs: 10_423, endMs: 30_000, lostFrames: 3, lostMs: 78, positionsMs: [10_423, 18_286], tolerated: true };
 const refusedNote = { kind: 'mid', atMs: 2_612, endMs: 30_000, lostFrames: 12, lostMs: 313, positionsMs: [2_612, 4_180], tolerated: false };
+// B47 follow-up: each refusal the analyzer makes, as it now answers it (the
+// note names its reason; the fingerprint rides beside it).
+const REFUSALS: Record<string, { reason: string; note: object; workerReason: string }> = {
+  truncated: { reason: 'the recording decoded short of its header duration', workerReason: 'truncated',
+    note: { kind: 'tail', atMs: 309_551, endMs: 321_466, lostMs: 11_915, lostFrames: 457, positionsMs: [309_551], tolerated: false, reason: 'truncated' } },
+  'truncated-no-count': { reason: 'the recording decoded short of its header duration', workerReason: 'truncated',
+    note: { kind: 'tail', atMs: 20_000, endMs: 30_000, lostMs: 10_000, positionsMs: [20_000], tolerated: false, reason: 'truncated' } },
+  'too-damaged': { reason: 'ffmpeg failed', workerReason: 'too-damaged', note: { ...refusedNote, reason: 'too-damaged' } },
+  'still-errors': { reason: 'ffmpeg failed', workerReason: 'still-errors',
+    note: { kind: 'mid', atMs: 5_000, endMs: 30_000, lostFrames: 2, lostMs: 52, positionsMs: [5_000], tolerated: false, reason: 'still-errors' } },
+  'length-off': { reason: 'ffmpeg failed', workerReason: 'length-off',
+    note: { kind: 'mid', atMs: 5_000, endMs: 30_000, lostFrames: 2, lostMs: 52, positionsMs: [5_000], tolerated: false, reason: 'length-off' } },
+  uncounted: { reason: 'ffmpeg failed', workerReason: 'uncounted', note: { kind: 'mid', atMs: 7_000, endMs: 30_000, reason: 'uncounted' } },
+  unsupported: { reason: 'ffmpeg failed', workerReason: 'unsupported', note: { kind: 'mid', atMs: 90_000, endMs: 190_000, reason: 'unsupported' } },
+};
 
 const sidecar = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
@@ -54,6 +69,11 @@ const sidecar = createServer(async (req, res) => {
   if (kind === 'clean') return ok({ whole_beat_grid: grid(bytes) });
   if (kind === 'tolerated') {
     return ok({ decode_error: tolerantNote, whole_beat_grid: grid(bytes, { decodeRepair: { frames: 3, ms: 78, positionsMs: [10_423, 18_286] } }) });
+  }
+  if (kind.startsWith('why:')) {
+    const r = REFUSALS[kind.slice(4)]!;
+    return send({ ok: true, facets: { [facet]: { status: 'failed', reason: r.reason,
+      data: { decode_error: r.note, beat_grid_source: { sha256: SHA, bytes, complete: true } } } } });
   }
   const source = kind === 'refused' ? { beat_grid_source: { sha256: SHA, bytes, complete: true } } : {};
   return send({ ok: true, facets: { [facet]: { status: 'failed', reason: 'ffmpeg failed', data: { decode_error: refusedNote, ...source } } } });
@@ -103,6 +123,18 @@ test('policy: the verdict of each outcome, and when a refusal holds (JS and SQL 
   assert.equal(policy.damageVerdictOf('failed', mid), 'refused');
   assert.equal(policy.damageVerdictOf('failed', tail), null, 'a failure after a kept tail says nothing about the file');
   assert.equal(policy.damageVerdictOf('failed', undefined), null);
+  // B47 follow-up: a note that names a reason is a refusal, whatever its
+  // kind (a truncated file is a `tail`); a mid-file fill the decode KEPT
+  // says nothing when a later step fails.
+  for (const reason of Object.keys(policy.GRID_DAMAGE_REASONS) as Array<keyof typeof policy.GRID_DAMAGE_REASONS>) {
+    assert.equal(policy.damageVerdictOf('failed', { ...tail, reason }), 'refused', reason);
+    assert.equal(policy.damageVerdictOf('failed', { ...mid, reason, tolerated: false }), 'refused', reason);
+  }
+  assert.equal(policy.damageVerdictOf('failed', { ...mid, tolerated: true }), null, 'a kept fill, a later failure');
+  assert.equal(policy.damageVerdictOf('failed', { ...mid, tolerated: false }), 'refused', 'an older analyzer\'s refusal');
+  assert.deepEqual(Object.keys(policy.GRID_DAMAGE_REASONS).sort(),
+    ['length-off', 'still-errors', 'too-damaged', 'truncated', 'uncounted', 'unsupported'],
+    'the analyzer\'s WHOLE_GRID_REFUSAL_REASONS, each worded');
 
   const d = new Database(':memory:');
   d.exec(`CREATE TABLE tracks (id TEXT PRIMARY KEY, file_size INTEGER);
@@ -135,6 +167,13 @@ test('policy: the decode note is read leniently', () => {
     { kind: 'mid', atMs: 5, endMs: null, lostFrames: 2, positionsMs: [1, 3] });
   assert.equal(policy.decodeErrorOf({ kind: 'end', atMs: 5 }), undefined);
   assert.equal(policy.decodeErrorOf({ kind: 'mid' }), undefined);
+  // The reason is kept when it is one the report can word; a truncation's
+  // loss stands in milliseconds when no frame count was available.
+  assert.deepEqual(policy.decodeErrorOf(REFUSALS.truncated!.note), REFUSALS.truncated!.note);
+  assert.deepEqual(policy.decodeErrorOf({ kind: 'tail', atMs: 20, endMs: 30, lostMs: 10, positionsMs: [20], reason: 'truncated' }),
+    { kind: 'tail', atMs: 20, endMs: 30, lostMs: 10, positionsMs: [20], reason: 'truncated' });
+  assert.deepEqual(policy.decodeErrorOf({ kind: 'mid', atMs: 5, endMs: 9, reason: 'gremlins' }), { kind: 'mid', atMs: 5, endMs: 9 });
+  assert.deepEqual(policy.decodeErrorOf({ kind: 'mid', atMs: 5, endMs: 9, reason: 'toString' }), { kind: 'mid', atMs: 5, endMs: 9 });
 });
 
 test('a tolerated file keeps its grid, stamped, and is recorded as tolerated', async () => {
@@ -223,4 +262,48 @@ test('a station whose damage table is missing measures and retries as before', a
   } finally {
     db.requireDb().exec('ALTER TABLE zz_damage_aside RENAME TO whole_track_grid_damage');
   }
+});
+
+test('every refusal is recorded with its reason, held, and counted for the Library page', async () => {
+  const { gridDamageCounts } = await import('../src/music/beat-grid-damage.js');
+  await runBackfill(); // settle what earlier tests left due
+  const before = gridDamageCounts(db.requireDb());
+  let size = 500;
+  for (const [name, r] of Object.entries(REFUSALS)) {
+    const id = `why-${name}-${++size}`;
+    track(id, size);
+    answers.set(id, `why:${name}`);
+    const out = await grids.prepareWholeBeatGrid(id, 'gpu');
+    assert.equal(out.outcome, 'failed', name);
+    const note = r.note as Record<string, unknown>;
+    assert.partialDeepStrictEqual(damage(id), {
+      verdict: 'refused', kind: note.kind, reason: r.workerReason, at_ms: note.atMs, end_ms: note.endMs,
+      lost_frames: note.lostFrames ?? null, lost_ms: note.lostMs ?? null, source_bytes: size, source_sha256: SHA,
+    }, name);
+  }
+  const seen = await runBackfill();
+  const held = Object.keys(REFUSALS).filter((name, i) => seen.includes(`why-${name}-${501 + i}`));
+  assert.deepEqual(held, [], 'every refusal kind is held from the Backfill');
+  const after = gridDamageCounts(db.requireDb());
+  assert.equal(after.refused - before.refused, Object.keys(REFUSALS).length);
+  assert.equal(after.tolerated, before.tolerated);
+  // A refused file measured cleanly later has no reason left over; a kept one
+  // never carries one.
+  answers.set('why-truncated-501', 'clean');
+  await grids.prepareWholeBeatGrid('why-truncated-501', 'gpu', true);
+  assert.equal(damage('why-truncated-501'), undefined);
+  answers.set('why-uncounted-506', 'tolerated');
+  await grids.prepareWholeBeatGrid('why-uncounted-506', 'gpu', true);
+  assert.partialDeepStrictEqual(damage('why-uncounted-506'), { verdict: 'tolerated', reason: null });
+});
+
+test('a damage table made before reasons gains the column on open, rows kept', async () => {
+  const d = db.requireDb();
+  d.exec('ALTER TABLE whole_track_grid_damage DROP COLUMN reason');
+  const rows = (d.prepare('SELECT COUNT(*) AS n FROM whole_track_grid_damage').get() as { n: number }).n;
+  db.close();
+  await db.open({ embeddingDim: 8 });
+  const cols = (db.requireDb().prepare('PRAGMA table_info(whole_track_grid_damage)').all() as Array<{ name: string }>).map(c => c.name);
+  assert.ok(cols.includes('reason'), cols.join(', '));
+  assert.equal((db.requireDb().prepare('SELECT COUNT(*) AS n FROM whole_track_grid_damage').get() as { n: number }).n, rows);
 });

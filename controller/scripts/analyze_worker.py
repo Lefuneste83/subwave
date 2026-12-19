@@ -6742,26 +6742,84 @@ def whole_grid_fill_verdict(frames, filled_ms, decoded_ms, header_ms, frame_ms):
     return True
 
 
+# Fork (B47 follow-up): why a whole-track grid refused a damaged file, as a
+# code the controller records with the damage (beat-grid-damage-policy.ts
+# GRID_DAMAGE_REASONS words it for the report). Every refusal carries one, so
+# every refusal is recorded, held and reported.
+#   unsupported  not an MP3 the tolerant decode can read (FLAC, too large)
+#   uncounted    an MP3 whose frame chain shows no break to fill (bad frame
+#                data behind a valid header)
+#   too-damaged  more frames lost than the bound puts back
+#   still-errors the filled copy still fails the strict decode
+#   length-off   the filled copy is not the length the header states
+#   truncated    the audio ends well before the header's duration (a cut-off
+#                file: nothing is missing in the middle, the end is gone)
+WHOLE_GRID_REFUSAL_REASONS = ("unsupported", "uncounted", "too-damaged", "still-errors", "length-off", "truncated")
+
+
+def _read_whole_mp3(path):
+    """The bytes of an MP3 the tolerant decode may read whole, else None:
+    past an ID3v2 tag, its first 64 KiB must hold a chain of Layer III frames,
+    and the file must fit WHOLE_GRID_FILL_MAX_BYTES."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(_id3v2_end(f.read(10)))
+            if mp3_fill_plan(f.read(1 << 16)) is None or os.fstat(f.fileno()).st_size > WHOLE_GRID_FILL_MAX_BYTES:
+                return None
+            f.seek(0)
+            return f.read()
+    except (OSError, MemoryError):
+        return None
+
+
+def mp3_frames_missing(path):
+    """How many audio frames an MP3's Xing/Info count states beyond the frames
+    the file holds (a truncated file's loss), else None (not an MP3 read
+    whole, no frame count, none missing)."""
+    data = _read_whole_mp3(path)
+    plan = mp3_fill_plan(data) if data else None
+    if not plan or plan["xing"] is None:
+        return None
+    missing = plan["xing"] - (len(plan["frames"]) - 1) - sum(g["frames"] for g in plan["gaps"])
+    return missing if missing > 0 else None
+
+
+def whole_grid_short_note(note, path, decoded_ms, header_ms):
+    """The decode note of a recording that decoded well short of its header's
+    duration (decoded_short_of): the end of the audio is missing, so it is a
+    refusal like any other, recorded with where the audio stops and how much
+    is gone. Mutates `note`."""
+    frames = mp3_frames_missing(path)
+    note.update(kind=note.get("kind") if note.get("kind") == "mid" else "tail",
+                atMs=round(decoded_ms), endMs=round(header_ms), lostMs=max(0, round(header_ms - decoded_ms)),
+                positionsMs=[round(decoded_ms)], tolerated=False, reason="truncated")
+    if frames is not None:
+        note["lostFrames"] = frames
+    else:
+        note.pop("lostFrames", None)
+
+
+class WholeGridRefused(Exception):
+    """A whole-track grid refused after the decode (its note says why)."""
+
+
 def whole_grid_tolerant_pcm(path, header_ms, cmd, note):
     """The B47 tolerant decode of an MP3 the strict decode refused mid-file:
     the copy with silent frames in place of the corrupt ones, decoded with
     the strict command. Returns the PCM when within the bound, else None.
     Fills `note` with lostFrames / lostMs / positionsMs whenever the frames
-    could be counted, and `tolerated` with the verdict."""
-    try:
-        with open(path, "rb") as f:
-            # Only an MP3 is read whole: past an ID3v2 tag, its first 64 KiB
-            # must hold a chain of Layer III frames, and the file must fit
-            # WHOLE_GRID_FILL_MAX_BYTES.
-            f.seek(_id3v2_end(f.read(10)))
-            if mp3_fill_plan(f.read(1 << 16)) is None or os.fstat(f.fileno()).st_size > WHOLE_GRID_FILL_MAX_BYTES:
-                return None
-            f.seek(0)
-            data = f.read()
-        plan = mp3_fill_plan(data)
-    except (OSError, MemoryError):
+    could be counted, `tolerated` with the verdict, and on a refusal the
+    `reason` (WHOLE_GRID_REFUSAL_REASONS)."""
+    data = _read_whole_mp3(path)
+    if data is None:
+        note["reason"] = "unsupported"
         return None
+    try:
+        plan = mp3_fill_plan(data)
+    except MemoryError:
+        plan = None
     if plan is None or not plan["gaps"]:
+        note["reason"] = "uncounted"
         return None
     frames = sum(g["frames"] for g in plan["gaps"])
     frame_ms = plan["samples"] / plan["rate"] * 1000
@@ -6769,6 +6827,7 @@ def whole_grid_tolerant_pcm(path, header_ms, cmd, note):
     holes = [g for g in plan["gaps"] if g["frames"] > 0]
     note.update(lostFrames=frames, lostMs=lost_ms, positionsMs=[g["atMs"] for g in holes][:50], tolerated=False)
     if not whole_grid_fill_verdict(frames, lost_ms, None, None, frame_ms):
+        note["reason"] = "too-damaged"
         return None
     fd, copy = tempfile.mkstemp(prefix="swgridfill_", suffix=".mp3")
     try:
@@ -6778,6 +6837,7 @@ def whole_grid_tolerant_pcm(path, header_ms, cmd, note):
         try:
             pcm = subprocess.run(filled_cmd, capture_output=True, check=True, timeout=WHOLE_FILE_TIMEOUT_S).stdout
         except (OSError, subprocess.SubprocessError):
+            note["reason"] = "still-errors"
             return None
     finally:
         try:
@@ -6785,6 +6845,7 @@ def whole_grid_tolerant_pcm(path, header_ms, cmd, note):
         except OSError:
             pass
     if not whole_grid_fill_verdict(frames, lost_ms, _decoded_ms(pcm), header_ms, frame_ms):
+        note["reason"] = "length-off"
         return None
     note["tolerated"] = True
     return pcm
@@ -6883,7 +6944,10 @@ def whole_beat_grid_facet(librosa, req, name):
         if duration_ms <= 0 or not np.all(np.isfinite(audio)):
             return _failed("no decodable audio")
         if decoded_short_of(header_ms, duration_ms):
-            return _failed("the recording decoded short of its header duration")
+            # Fork (B47 follow-up): a refusal like any other, so it carries
+            # its note and the fingerprint (the except below) and is recorded.
+            whole_grid_short_note(decode_note, path, duration_ms, header_ms)
+            raise WholeGridRefused("the recording decoded short of its header duration")
         grid_started = time.monotonic()
         beats, downbeats, measured_device, fallback_reason = track_whole_grid(tracker, audio, librosa, device)
         grid_finished = time.monotonic()

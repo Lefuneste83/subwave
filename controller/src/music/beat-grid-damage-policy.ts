@@ -11,8 +11,13 @@
 // whole_grid_tolerant_pcm: at most 10 frames and 300 ms). The verdicts:
 //   tolerated  a grid was stored past a decode error: the last frame (`tail`)
 //              or a few frames filled in place (`mid`, stamped decodeRepair);
-//   refused    a mid-file error the tolerant decode would not take: too many
-//              lost frames, or damage it cannot count (FLAC, bad frame data);
+//   refused    a decode the grid would not take: a mid-file error the
+//              tolerant decode would not fill (too many lost frames, or
+//              damage it cannot count: FLAC, bad frame data), or a recording
+//              that decodes well short of its header's duration (`tail`,
+//              reason `truncated`: the end of the file is gone). Every
+//              refusal the analyzer makes carries a `reason`
+//              (GRID_DAMAGE_REASONS), and any note with one is a refusal;
 //   pending    imported from the events of a run older than the tolerant
 //              decode (damaged-files-cli --seed-events): judged by the next
 //              scan, held by nothing.
@@ -27,6 +32,21 @@
 
 export type GridDamageVerdict = 'tolerated' | 'refused' | 'pending';
 
+// Why the analyzer refused (analyze_worker.py WHOLE_GRID_REFUSAL_REASONS),
+// worded for the Damaged files report.
+export const GRID_DAMAGE_REASONS = {
+  unsupported: 'a format the repair cannot read (only MP3 frames are filled)',
+  uncounted: 'an error the frame walk cannot place (damaged audio behind a valid frame header)',
+  'too-damaged': 'more lost frames than a repair puts back (10 frames, 300 ms)',
+  'still-errors': 'the repaired copy still fails to decode',
+  'length-off': 'the repaired copy is not the length the file\'s header states',
+  truncated: 'the audio stops well before the length the file\'s header states: its end is missing',
+} as const;
+export type GridDamageReason = keyof typeof GRID_DAMAGE_REASONS;
+
+export const isGridDamageReason = (v: unknown): v is GridDamageReason =>
+  typeof v === 'string' && Object.prototype.hasOwnProperty.call(GRID_DAMAGE_REASONS, v);
+
 export interface GridDecodeError {
   kind: 'tail' | 'mid';
   atMs: number;
@@ -35,6 +55,7 @@ export interface GridDecodeError {
   lostMs?: number;
   positionsMs?: number[];
   tolerated?: boolean;
+  reason?: GridDamageReason;
 }
 
 const finiteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -47,24 +68,37 @@ export function decodeErrorOf(v: unknown): GridDecodeError | undefined {
   const o = v as Record<string, unknown>;
   if ((o.kind !== 'tail' && o.kind !== 'mid') || !finiteNumber(o.atMs)) return undefined;
   const endMs = finiteNumber(o.endMs) ? o.endMs : null;
-  const counted = finiteNumber(o.lostFrames) && o.lostFrames >= 0 ? {
-    lostFrames: o.lostFrames,
-    ...(finiteNumber(o.lostMs) ? { lostMs: o.lostMs } : {}),
+  // A truncated file's loss can be timed without a frame count (no Xing
+  // frame), so the duration stands on its own.
+  const frames = finiteNumber(o.lostFrames) && o.lostFrames >= 0 ? o.lostFrames : undefined;
+  const lostMs = finiteNumber(o.lostMs) && o.lostMs >= 0 ? o.lostMs : undefined;
+  const counted = frames != null || lostMs != null ? {
+    ...(frames != null ? { lostFrames: frames } : {}),
+    ...(lostMs != null ? { lostMs } : {}),
     positionsMs: Array.isArray(o.positionsMs) ? o.positionsMs.filter(finiteNumber) : [],
   } : {};
-  return { kind: o.kind, atMs: o.atMs, endMs, ...counted, ...(typeof o.tolerated === 'boolean' ? { tolerated: o.tolerated } : {}) };
+  return {
+    kind: o.kind, atMs: o.atMs, endMs, ...counted,
+    ...(typeof o.tolerated === 'boolean' ? { tolerated: o.tolerated } : {}),
+    ...(isGridDamageReason(o.reason) ? { reason: o.reason } : {}),
+  };
 }
 
 // The verdict a preparation's outcome leaves, 'clear' when it shows the file
 // clean (its record goes), null when it says nothing about the file (a
-// failure with no decode error, or a tail note on a failure that came after
-// the decode).
+// failure with no decode error, or a note the decode KEPT — a tail, or a
+// mid-file fill — on a failure that came after the decode). A failure is a
+// refusal when its note names a reason (every refusal the analyzer makes),
+// or, from an analyzer older than the reasons, when it is a mid-file error
+// the tolerant decode did not keep.
 export function damageVerdictOf(
   outcome: 'measured' | 'failed',
   decodeError: GridDecodeError | null | undefined,
 ): GridDamageVerdict | 'clear' | null {
   if (outcome === 'measured') return decodeError ? 'tolerated' : 'clear';
-  return decodeError?.kind === 'mid' ? 'refused' : null;
+  if (!decodeError) return null;
+  if (decodeError.reason) return 'refused';
+  return decodeError.kind === 'mid' && decodeError.tolerated !== true ? 'refused' : null;
 }
 
 export interface StoredDamage {
