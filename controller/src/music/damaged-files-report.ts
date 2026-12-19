@@ -17,7 +17,7 @@
 import type Database from 'better-sqlite3';
 import type { MusicSelection } from '../schemas/music-source.js';
 import { hasGridDamageTable, parsePositions } from './beat-grid-damage.js';
-import type { GridDamageVerdict } from './beat-grid-damage-policy.js';
+import { GRID_DAMAGE_REASONS, isGridDamageReason, type GridDamageReason, type GridDamageVerdict } from './beat-grid-damage-policy.js';
 
 export interface DamagedFileRow {
   trackId: string;
@@ -36,6 +36,9 @@ export interface DamagedFileRow {
   lostFrames: number | null;
   lostMs: number | null;
   positionsMs: number[];
+  // Why a refused file was refused (analyzer WHOLE_GRID_REFUSAL_REASONS);
+  // null for a kept one, or a refusal recorded before reasons existed.
+  reason: GridDamageReason | null;
   path: string;
   recordedAt: string;
 }
@@ -58,6 +61,7 @@ export function damagedFileRows(db: Database.Database, sourceName: string): Dama
   if (!hasGridDamageTable(db)) return [];
   const rows = db.prepare(`SELECT d.track_id AS trackId, d.verdict, d.kind, d.at_ms AS atMs, d.end_ms AS endMs,
       d.lost_frames AS lostFrames, d.lost_ms AS lostMs, d.positions_json AS positions, d.recorded_at AS recordedAt,
+      d.reason AS reason,
       t.artist, t.album_artist AS albumArtist, t.album, t.title, t.duration_sec AS durationSec,
       t.file_suffix AS format, t.bit_rate AS bitRate, t.file_path AS path
     FROM whole_track_grid_damage d JOIN tracks t ON t.id = d.track_id`).all() as Array<Record<string, unknown>>;
@@ -78,6 +82,7 @@ export function damagedFileRows(db: Database.Database, sourceName: string): Dama
     lostFrames: num(r.lostFrames),
     lostMs: num(r.lostMs),
     positionsMs: parsePositions(typeof r.positions === 'string' ? r.positions : null),
+    reason: isGridDamageReason(r.reason) ? r.reason : null,
     // Verbatim: whatever the source reported, untouched; blank for none.
     path: typeof r.path === 'string' ? r.path : '',
     recordedAt: text(r.recordedAt),
@@ -110,6 +115,11 @@ export function clock(ms: number | null): string {
 
 // The damage in words, for the readable copy and the CSV's `damage` column.
 export function damageText(r: DamagedFileRow): string {
+  if (r.reason === 'truncated') {
+    const gone = r.lostMs != null ? `${(r.lostMs / 1000).toFixed(1)} s` : 'the rest';
+    const frames = r.lostFrames != null ? ` (${r.lostFrames} frame${r.lostFrames === 1 ? '' : 's'})` : '';
+    return `audio ends at ${clock(r.atMs)}${r.endMs != null ? ` of ${clock(r.endMs)}` : ''}: ${gone}${frames} missing at the end`;
+  }
   if (r.kind === 'tail') return `last frame, at ${clock(r.atMs)}`;
   const where = r.positionsMs.length ? r.positionsMs.map(clock).join(', ') : clock(r.atMs);
   if (r.lostFrames != null) {
@@ -124,10 +134,15 @@ export function summarise(rows: readonly DamagedFileRow[]) {
   return { total: rows.length, tolerated: count('tolerated'), refused: count('refused'), pending: count('pending') };
 }
 
+// The refusal's reason in words (blank for a kept file, or a refusal
+// recorded before reasons were).
+export const reasonText = (r: DamagedFileRow): string => (r.reason ? GRID_DAMAGE_REASONS[r.reason] : '');
+
+// `reason` came last (B47 follow-up), so every earlier column keeps its place.
 export const CSV_COLUMNS = [
   'status', 'error_kind', 'damage', 'first_error_s', 'positions_s', 'lost_frames', 'lost_ms',
   'artist', 'album_artist', 'album', 'title', 'duration_s', 'format', 'bitrate_kbps',
-  'source', 'path', 'track_id', 'recorded_at',
+  'source', 'path', 'track_id', 'recorded_at', 'reason',
 ] as const;
 
 // A spreadsheet runs a cell that opens with = + - @ as a formula: text is
@@ -149,6 +164,7 @@ export function damagedFilesCsv(rows: readonly DamagedFileRow[]): string {
       cell(r.positionsMs.map((p) => seconds(p)).join(';')), cell(r.lostFrames ?? ''), cell(r.lostMs ?? ''),
       cell(r.artist), cell(r.albumArtist), cell(r.album), cell(r.title), cell(r.durationSec ?? ''),
       cell(r.format), cell(r.bitRate ?? ''), cell(r.sourceName), cell(r.path, true), cell(r.trackId), cell(r.recordedAt),
+      cell(reasonText(r)),
     ].join(','));
   }
   return `\uFEFF${lines.join('\r\n')}\r\n`;
@@ -156,8 +172,36 @@ export function damagedFilesCsv(rows: readonly DamagedFileRow[]): string {
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-// The readable copy: a standalone page (no script, inline style) grouped by
-// artist then album, counts first, the CSV embedded as a download link.
+// The readable copy: a standalone page grouped by artist then album, counts
+// first, the CSV embedded as a download link. Every group's table has the
+// same columns at the same widths (one <colgroup>, table-layout: fixed), the
+// status first, so the statuses line up from group to group. The counts are
+// toggle filters (B47 follow-up): each hides or shows its status's files,
+// a heading goes when all its files are hidden, and a line says how many
+// show. Inline style and script only, so it works opened from disk; without
+// the script every file shows.
+export const HTML_COLUMNS = ['Status', 'Title', 'Damage', 'Length', 'Format', 'Path'] as const;
+const COLGROUP = '<colgroup><col class="c-status"><col class="c-title"><col class="c-damage">'
+  + '<col class="c-length"><col class="c-format"><col class="c-path"></colgroup>';
+
+const FILTER_SCRIPT = `(function(){
+var shown={tolerated:true,refused:true,pending:true};
+var rows=[].slice.call(document.querySelectorAll('tr[data-verdict]'));
+var boxes=[].slice.call(document.querySelectorAll('button[data-filter]'));
+function apply(){
+var n=0;
+rows.forEach(function(r){var on=shown[r.getAttribute('data-verdict')]!==false;r.hidden=!on;if(on)n++;});
+[].slice.call(document.querySelectorAll('[data-group]')).forEach(function(g){g.hidden=!g.querySelector('tr[data-verdict]:not([hidden])');});
+boxes.forEach(function(b){b.setAttribute('aria-pressed',String(shown[b.getAttribute('data-filter')]!==false));});
+var c=document.getElementById('shown-count');if(c)c.textContent=n+' of '+rows.length+' file'+(rows.length===1?'':'s')+' shown';
+var all=document.getElementById('show-all');if(all)all.hidden=n===rows.length;
+}
+boxes.forEach(function(b){b.addEventListener('click',function(){var k=b.getAttribute('data-filter');shown[k]=shown[k]===false;apply();});});
+var all=document.getElementById('show-all');
+if(all)all.addEventListener('click',function(){Object.keys(shown).forEach(function(k){shown[k]=true;});apply();});
+apply();
+})();`;
+
 export function damagedFilesHtml(rows: readonly DamagedFileRow[], opts: { generatedAt: Date; csvName: string; stationName?: string }): string {
   const s = summarise(rows);
   const csvHref = `data:text/csv;charset=utf-8;base64,${Buffer.from(damagedFilesCsv(rows), 'utf8').toString('base64')}`;
@@ -169,22 +213,29 @@ export function damagedFilesHtml(rows: readonly DamagedFileRow[], opts: { genera
     albums.set(album, [...(albums.get(album) ?? []), r]);
     byArtist.set(a, albums);
   }
+  const head = `<thead><tr>${HTML_COLUMNS.map((c) => `<th scope="col">${c}</th>`).join('')}</tr></thead>`;
   const body: string[] = [];
   for (const [artist, albums] of byArtist) {
-    body.push(`<h2>${esc(artist)}</h2>`);
+    body.push(`<section class="artist" data-group="artist"><h2>${esc(artist)}</h2>`);
     for (const [album, list] of albums) {
-      body.push(`<h3>${esc(album)} <span class="n">${list.length} file${list.length === 1 ? '' : 's'}</span></h3>`);
-      body.push('<table><thead><tr><th>Title</th><th>Status</th><th>Damage</th><th>Length</th><th>Format</th><th>Path</th></tr></thead><tbody>');
+      body.push(`<section class="album" data-group="album"><h3>${esc(album)} <span class="n">${list.length} file${list.length === 1 ? '' : 's'}</span></h3>`);
+      body.push(`<table>${COLGROUP}${head}<tbody>`);
       for (const r of list) {
         const format = [r.format, r.bitRate ? `${r.bitRate} kbps` : ''].filter(Boolean).join(' ');
-        body.push(`<tr class="${r.verdict}"><td>${esc(r.title || r.trackId)}${r.artist && r.artist !== artist ? `<div class="sub">${esc(r.artist)}</div>` : ''}</td>`
-          + `<td><span class="pill ${r.verdict}">${esc(VERDICT_LABEL[r.verdict])}</span></td><td>${esc(damageText(r))}</td>`
+        const why = reasonText(r);
+        body.push(`<tr class="${r.verdict}" data-verdict="${r.verdict}">`
+          + `<td class="status"><span class="pill ${r.verdict}">${esc(VERDICT_LABEL[r.verdict])}</span></td>`
+          + `<td>${esc(r.title || r.trackId)}${r.artist && r.artist !== artist ? `<div class="sub">${esc(r.artist)}</div>` : ''}</td>`
+          + `<td>${esc(damageText(r))}${why ? `<div class="sub">${esc(why)}</div>` : ''}</td>`
           + `<td>${esc(clock(r.durationSec == null ? null : r.durationSec * 1000))}</td><td>${esc(format)}</td>`
           + `<td class="path">${r.path ? esc(r.path) : '<span class="sub">not reported by the source</span>'}<div class="sub">${esc(r.sourceName)} · ${esc(r.trackId)}</div></td></tr>`);
       }
-      body.push('</tbody></table>');
+      body.push('</tbody></table></section>');
     }
+    body.push('</section>');
   }
+  const box = (v: GridDamageVerdict, n: number, words: string) =>
+    `<button type="button" class="count ${v}" data-filter="${v}" aria-pressed="true" title="Show or hide these files"><b>${n}</b>${words}</button>`;
   const when = opts.generatedAt.toISOString().replace('T', ' ').slice(0, 16);
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Damaged files${opts.stationName ? ` · ${esc(opts.stationName)}` : ''}</title>
@@ -195,9 +246,18 @@ export function damagedFilesHtml(rows: readonly DamagedFileRow[], opts: { genera
 body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg);margin:2rem auto;max-width:1200px;padding:0 1rem}
 h1{font-size:1.5rem;margin:0 0 .25rem}h2{font-size:1.15rem;margin:2rem 0 .25rem;border-bottom:1px solid var(--line);padding-bottom:.25rem}
 h3{font-size:1rem;margin:1rem 0 .4rem}.n,.sub,.meta{color:var(--muted);font-weight:normal;font-size:.85em}
-.counts{display:flex;gap:1rem;flex-wrap:wrap;margin:1rem 0}.count{border:1px solid var(--line);border-radius:8px;padding:.6rem 1rem;min-width:9rem}
-.count b{display:block;font-size:1.6rem}table{border-collapse:collapse;width:100%;margin-bottom:.5rem}
-th,td{text-align:left;vertical-align:top;padding:.35rem .5rem;border-bottom:1px solid var(--line)}th{font-size:.8em;color:var(--muted);font-weight:600}
+.counts{display:flex;gap:1rem;flex-wrap:wrap;margin:1rem 0 .5rem}
+.count{font:inherit;color:inherit;text-align:left;background:transparent;cursor:pointer;border:2px solid var(--line);border-radius:8px;padding:.6rem 1rem;min-width:9rem;max-width:22rem}
+.count b{display:block;font-size:1.6rem}
+.count[aria-pressed="true"].tolerated{border-color:var(--ok)}.count[aria-pressed="true"].refused{border-color:var(--bad)}.count[aria-pressed="true"].pending{border-color:var(--wait)}
+.count[aria-pressed="false"]{opacity:.5;border-style:dashed}.count[aria-pressed="false"] b{text-decoration:line-through}
+.count:focus-visible,.reset:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+.filterline{display:flex;gap:1rem;align-items:baseline;color:var(--muted);font-size:.9em;margin-bottom:.5rem}
+.reset{font:inherit;font-size:.9em;background:transparent;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:.1rem .6rem;cursor:pointer}
+[hidden]{display:none!important}
+table{border-collapse:collapse;width:100%;margin-bottom:.5rem;table-layout:fixed}
+col.c-status{width:10rem}col.c-title{width:22%}col.c-damage{width:28%}col.c-length{width:4.5rem}col.c-format{width:7.5rem}
+th,td{text-align:left;vertical-align:top;padding:.35rem .5rem;border-bottom:1px solid var(--line);overflow-wrap:anywhere}th{font-size:.8em;color:var(--muted);font-weight:600}
 td.path{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.8em;word-break:break-all}
 .pill{white-space:nowrap;border-radius:999px;padding:.05rem .5rem;font-size:.8em;border:1px solid currentColor}
 .pill.tolerated,.count.tolerated b{color:var(--ok)}.pill.refused,.count.refused b{color:var(--bad)}.pill.pending,.count.pending b{color:var(--wait)}
@@ -205,13 +265,16 @@ a.csv{display:inline-block;margin-top:.25rem}
 </style></head><body>
 <h1>Damaged files${opts.stationName ? ` · ${esc(opts.stationName)}` : ''}</h1>
 <div class="meta">${esc(when)} UTC · ${s.total} file${s.total === 1 ? '' : 's'} where the whole-track beat grid met a decode error · paths as the music source reports them</div>
-<div class="counts">
-<div class="count tolerated"><b>${s.tolerated}</b>tolerated: grid kept (last frame, or a few frames filled with silence in place)</div>
-<div class="count refused"><b>${s.refused}</b>too damaged: no grid until the file changes</div>
-${s.pending ? `<div class="count pending"><b>${s.pending}</b>not judged yet: the next beat grid scan decides</div>` : ''}
+<div class="counts" role="group" aria-label="Show or hide files by status">
+${box('tolerated', s.tolerated, 'tolerated: grid kept (last frame, or a few frames filled with silence in place)')}
+${box('refused', s.refused, 'too damaged: no grid until the file changes')}
+${s.pending ? box('pending', s.pending, 'not judged yet: the next beat grid scan decides') : ''}
 </div>
+<div class="filterline"><span id="shown-count" aria-live="polite">${s.total} of ${s.total} file${s.total === 1 ? '' : 's'} shown</span>
+<button type="button" class="reset" id="show-all" hidden>Show all</button><span>Click a count to hide or show its files.</span></div>
 <a class="csv" download="${esc(opts.csvName)}" href="${csvHref}">Download the same list as CSV</a>
 ${s.total ? body.join('\n') : '<p>No damaged file recorded. A beat grid scan records every file whose decode meets an error.</p>'}
+<script>${FILTER_SCRIPT}</script>
 </body></html>
 `;
 }
