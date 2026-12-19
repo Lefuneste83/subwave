@@ -151,6 +151,8 @@ test('HTML: the status is the first column of every group, same columns and widt
   assert.equal(colgroups.size, 1, 'the same <colgroup> in every table');
   assert.ok([...colgroups][0]!.startsWith('<colgroup><col class="c-status">'));
   assert.match(html, /table\{[^}]*table-layout:fixed/, 'fixed layout, so the widths hold');
+  assert.match(html, /section\.artist\{content-visibility:auto;contain-intrinsic-size:auto [^}]+\}/,
+    'each artist section lays out only on screen, so showing a status again is not a whole-report re-layout');
   for (const t of tables) {
     const heads = [...t.matchAll(/<th scope="col">([^<]*)<\/th>/g)].map(m => m[1]);
     assert.deepEqual(heads, [...report.HTML_COLUMNS]);
