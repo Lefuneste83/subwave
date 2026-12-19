@@ -33,6 +33,9 @@ export interface LibraryOverview {
   attention: {
     eraAlbums: number; unmeasurable: number; remeasure: number; remeasureManual?: number;
     yearFailed: number; analysisFailed: number; damaged: number; total: number;
+    // The Damaged files report's counts per verdict (fork, B47); absent from
+    // a controller that predates it.
+    gridDamage?: { refused: number; tolerated: number; pending: number };
   };
   computedAt: string;
 }
@@ -96,6 +99,42 @@ function Tile({ tone, icon, label, value, sub, tip, onOpen, openLabel, href }: {
         {tip}
       </TooltipContent>
     </Tooltip>
+  );
+}
+
+// Fork (B47 follow-up): the Damaged files report's row. It waits on the
+// operator, as the "to look at by hand" row does (the same To do tone), while
+// at least one file is too damaged to measure; otherwise it stays the plain
+// automatic row it always was. The count is the controller's own (the damage
+// table, read with the attention counts), never the report itself.
+export function DamagedFilesRow({ gridDamage, reporting, onDownload }: {
+  gridDamage: { refused: number; tolerated: number; pending: number } | null | undefined;
+  reporting: boolean;
+  onDownload: () => void;
+}) {
+  const refused = gridDamage?.refused ?? 0;
+  const action = (
+    <Btn sm onClick={onDownload} disabled={reporting}
+      title="The files the beat grid scan found damaged, grouped by artist and album, with the same list as CSV inside">
+      <Download size={11} aria-hidden /> {reporting ? 'Preparing…' : 'Download report'}
+    </Btn>
+  );
+  if (refused > 0) {
+    return (
+      <StatusRow tone="todo"
+        title={<><span className="mono-num">{plural(refused, 'file')}</span> too damaged</>}
+        action={action}>
+        The beat grid scan refused {refused === 1 ? 'this file' : 'these files'} (lost frames it could not put back,
+        or audio cut short) and leaves {refused === 1 ? 'it' : 'them'} out of every scan until the file changes. The
+        Damaged files report lists each one with what is wrong and its path as your music server reports it.
+      </StatusRow>
+    );
+  }
+  return (
+    <StatusRow tone="auto" title="Damaged files report" action={action}>
+      Files whose decode met an error during the beat grid scan: kept (a bad last frame, or a few frames
+      filled with silence in place) or too damaged to measure, each with its path as your music server reports it.
+    </StatusRow>
   );
 }
 
@@ -377,18 +416,7 @@ export function LibraryCounts({ overview: o, serverTotal, countedAt, scanning, o
             Analysis runs take them, a batch each run. Nothing for you to do.
           </StatusRow>
         )}
-        {o && (
-          <StatusRow tone="auto" title="Damaged files report"
-            action={(
-              <Btn sm onClick={downloadDamaged} disabled={reporting}
-                title="The files the beat grid scan found damaged, grouped by artist and album, with the same list as CSV inside">
-                <Download size={11} aria-hidden /> {reporting ? 'Preparing…' : 'Download report'}
-              </Btn>
-            )}>
-            Files whose decode met an error during the beat grid scan: kept (a bad last frame, or a few frames
-            filled with silence in place) or too damaged to measure, each with its path as your music server reports it.
-          </StatusRow>
-        )}
+        {o && <DamagedFilesRow gridDamage={a?.gridDamage} reporting={reporting} onDownload={downloadDamaged} />}
         {children}
       </StatusList>
     </TooltipProvider>

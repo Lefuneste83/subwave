@@ -207,6 +207,7 @@ def _case(encode, name, frames, tolerated):
             pass
         assert note["kind"] == "mid" and note["tolerated"] is False, note
         assert note["lostFrames"] == len(frames), note
+        assert note["reason"] == "too-damaged", note
         return None
     pcm = aw.whole_grid_pcm(bad, header_ms, note)
     ref = clean_pcm(clean)
@@ -275,13 +276,180 @@ def t_beyond_the_bound():
 
 
 def t_unreadable_file_keeps_the_old_note():
+    # Nothing counted, nothing claimed: only the reason, so the refusal is
+    # still recorded (FLAC and other formats land here).
     note = {}
     assert aw.whole_grid_tolerant_pcm("/nonexistent/x.mp3", None, [], note) is None
-    assert note == {}, "nothing counted, nothing claimed"
+    assert note == {"reason": "unsupported"}, note
     path = os.path.join(TMP, "not-mp3.bin")
     with open(path, "wb") as f:
         f.write(os.urandom(64 * 1024))
-    assert aw.whole_grid_tolerant_pcm(path, None, [], note) is None and note == {}
+    note = {}
+    assert aw.whole_grid_tolerant_pcm(path, None, [], note) is None and note == {"reason": "unsupported"}, note
+
+
+# --- B47 follow-up: every refusal says why, the real failure shapes ---------
+
+STRICT = ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", "IN", "-map", "0:a:0",
+          "-ac", "1", "-ar", str(SR), "-f", "f32le", "pipe:1"]
+
+
+def _strict(path):
+    return [path if c == "IN" else c for c in STRICT]
+
+
+def t_each_refusal_names_its_reason():
+    if not HAVE_FFMPEG:
+        return "skip"
+    clean = make_mp3("clean-why.mp3", "-b:a", "128k")
+    # A clean chain: nothing to fill, so the strict error stays unexplained.
+    note = {}
+    assert aw.whole_grid_tolerant_pcm(clean, None, _strict(clean), note) is None
+    assert note == {"reason": "uncounted"}, note
+    bad = corrupt(clean, "bad-why.mp3", [400])
+    header_ms = aw.probe_audio_format(bad).duration_ms
+    # The filled copy decodes, but not to the header's length.
+    note = {}
+    assert aw.whole_grid_tolerant_pcm(bad, header_ms + 10_000, _strict(bad), note) is None
+    assert note["reason"] == "length-off" and note["lostFrames"] == 1 and note["tolerated"] is False, note
+    # The filled copy still fails the strict decode.
+    note = {}
+    failing = _strict(bad)[:-1] + ["/nonexistent-dir/out.raw"]
+    assert aw.whole_grid_tolerant_pcm(bad, header_ms, failing, note) is None
+    assert note["reason"] == "still-errors", note
+    # Within the bound and the length: kept, no reason.
+    note = {}
+    assert aw.whole_grid_tolerant_pcm(bad, header_ms, _strict(bad), note) is not None
+    assert note.get("tolerated") is True and "reason" not in note, note
+
+
+class _Tracker:
+    model_sha256 = "stub"
+
+
+def _facet(path):
+    """The grid facet on `path`, the model stubbed out: what it answers
+    about the decode is the subject here."""
+    saved = (aw.get_downbeat_tracker, aw.model_name_for_sha256, aw.DOWNBEATS, aw.track_whole_grid,
+             aw.whole_grid_half_bar_drop)
+    aw.get_downbeat_tracker = lambda **_: _Tracker()
+    aw.model_name_for_sha256 = lambda _s: "stub"
+    aw.DOWNBEATS = "beat-this"
+    aw.track_whole_grid = lambda _t, _a, _l, _d: ([0.5, 1.0, 1.5, 2.0], [0.5, 2.0], "cpu", None)
+    aw.whole_grid_half_bar_drop = lambda *_: None
+    try:
+        return aw.whole_beat_grid_facet(None, {"path": path, "complete": True}, "beat_grid")
+    finally:
+        (aw.get_downbeat_tracker, aw.model_name_for_sha256, aw.DOWNBEATS, aw.track_whole_grid,
+         aw.whole_grid_half_bar_drop) = saved
+
+
+def _ape_tag():
+    """An APEv2 tag (header, a 64 KiB cover-art item, footer), as a tagger
+    appends it. The cover's bytes hold stray frame syncs, which is what the
+    parser trips on ("Header missing")."""
+    import random
+    rnd = random.Random(47)
+    blob = bytes(rnd.getrandbits(8) for _ in range(64 * 1024))
+    item = len(blob).to_bytes(4, "little") + (2).to_bytes(4, "little") + b"Cover Art (Front)\0" + blob
+    def part(flags):
+        return b"APETAGEX" + (2000).to_bytes(4, "little") + (len(item) + 32).to_bytes(4, "little") \
+            + (1).to_bytes(4, "little") + flags.to_bytes(4, "little") + bytes(8)
+    return part(0xA0000000) + item + part(0x80000000)
+
+
+def _truncated(name, keep_frames, cut_bytes, tags):
+    """A 30 s 320 kbps MP3 (Info frame counting every frame) cut inside frame
+    `keep_frames`, as the operator's test files are: the Info count and the
+    header duration still say 30 s. With `tags`, an APEv2 and an ID3v1 tag
+    follow the cut, and an ID3v2 tag with 13.5 kB of zero padding leads."""
+    clean = make_mp3(f"clean-{name}.mp3", "-b:a", "320k")
+    data = open(clean, "rb").read()
+    plan = aw.mp3_fill_plan(data)
+    offset, length = plan["frames"][keep_frames]
+    body = data[:offset + cut_bytes]
+    if tags:
+        pad = 13_551
+        syncsafe = bytes([(pad >> 21) & 0x7F, (pad >> 14) & 0x7F, (pad >> 7) & 0x7F, pad & 0x7F])
+        body = b"ID3\x04\x00\x00" + syncsafe + bytes(pad) + body[aw._mp3_audio_span(body)[0]:]
+        body += _ape_tag() + b"TAG" + bytes(125)
+    path = os.path.join(TMP, f"trunc-{name}.mp3")
+    with open(path, "wb") as f:
+        f.write(body)
+    return clean, path, plan
+
+
+def _truncation_case(name, tags):
+    if not HAVE_FFMPEG:
+        return "skip"
+    keep = 760  # of 1,150 audio frames: ~19.8 s of 30 s
+    # The bytes of the cut frame left: as in the operator's two files (451
+    # before the tags; a short stub alone gives the reservoir error).
+    clean, bad, plan = _truncated(name, keep, 451 if tags else 100, tags)
+    strict = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", bad, "-f", "null", "-"],
+                            capture_output=True, text=True, timeout=60)
+    if tags:
+        # The 68DH shape: the strict decode stops on "Header missing" at the cut.
+        assert strict.returncode != 0 and "Header missing" in strict.stderr, strict.stderr
+    else:
+        # The 6QMW shape: the cut frame's bit reservoir breaks ("invalid new
+        # backstep") and the strict decode still exits 0.
+        assert strict.returncode == 0 and "backstep" in strict.stderr, strict.stderr
+    answer = _facet(bad)
+    assert answer["status"] == "failed" and "short of its header" in answer["reason"], answer
+    note = answer["data"]["decode_error"]
+    header_ms = aw.probe_audio_format(bad).duration_ms
+    assert note["kind"] == "tail" and note["reason"] == "truncated" and note["tolerated"] is False, note
+    assert note["endMs"] == header_ms and abs(header_ms - 30_000) < 100, (note, header_ms)
+    # Where the audio stops, and what is gone, to one frame.
+    assert abs(note["atMs"] - keep * FRAME_MS) <= FRAME_MS, note
+    assert abs(note["lostMs"] - (header_ms - note["atMs"])) <= 1, note
+    assert abs(note["lostFrames"] - (plan["xing"] - keep)) <= 1, (note, plan["xing"])
+    assert note["positionsMs"] == [note["atMs"]], note
+    # The fingerprint rides with it, so the controller can hold the file.
+    assert answer["data"]["beat_grid_source"]["bytes"] == os.path.getsize(bad), answer["data"]
+    # What decoded is the clean file's start, sample for sample: nothing is
+    # missing in the middle, only the end is gone.
+    import array
+    a, b = array.array("f"), array.array("f")
+    a.frombytes(clean_pcm(clean))
+    b.frombytes(subprocess.run([c for c in _strict(bad) if c != "-xerror"], capture_output=True, timeout=60).stdout)
+    n = int((keep - 2) * FRAME_MS / 1000 * SR)
+    assert max(abs(x - y) for x, y in zip(a[:n], b[:n])) < 1e-4, "the audio before the cut moved"
+    return None
+
+
+def t_truncated_with_tags_after_the_cut():
+    return _truncation_case("tags", True)
+
+
+def t_truncated_inside_a_frame_backstep():
+    return _truncation_case("bare", False)
+
+
+def t_small_zero_patch_across_a_header():
+    # A 600-byte run of zeros from inside one frame across the next header
+    # ("Header missing"): one frame lost, filled at its place.
+    if not HAVE_FFMPEG:
+        return "skip"
+    clean = make_mp3("clean-patch.mp3", "-b:a", "320k")
+    data = bytearray(open(clean, "rb").read())
+    plan = aw.mp3_fill_plan(bytes(data))
+    at = plan["frames"][501][0] - 300
+    data[at:at + 600] = bytes(600)
+    bad = os.path.join(TMP, "bad-patch.mp3")
+    with open(bad, "wb") as f:
+        f.write(data)
+    note = {}
+    pcm = aw.whole_grid_pcm(bad, aw.probe_audio_format(bad).duration_ms, note)
+    assert note["kind"] == "mid" and note["tolerated"] is True and note["lostFrames"] == 1, note
+    ref = clean_pcm(clean)
+    assert abs(len(pcm) - len(ref)) <= 4 * SR * FRAME_MS / 1000, (len(pcm), len(ref))
+    after = offsets_after(onsets_ms(ref), onsets_ms(pcm), 500 * FRAME_MS + 500)
+    assert len(after) >= 10 and max(abs(x) for x in after) <= 2.0, after
+    answer = _facet(bad)
+    assert answer["status"] == "ok", answer
+    assert answer["data"]["whole_beat_grid"]["decodeRepair"]["frames"] == 1, answer["data"]
 
 
 try:
@@ -297,6 +465,12 @@ try:
     test("behind a 200 kB ID3v2 tag: found and filled in place", t_behind_a_large_id3_tag)
     test("twelve corrupt frames: refused, the loss counted", t_beyond_the_bound)
     test("an unreadable or non-MP3 file: refused as before, no counts", t_unreadable_file_keeps_the_old_note)
+    test("each refusal of the tolerant decode names its reason", t_each_refusal_names_its_reason)
+    test("cut inside a frame, APE + ID3v1 after (Header missing): refused as truncated, counted",
+         t_truncated_with_tags_after_the_cut)
+    test("cut inside a frame, nothing after (invalid backstep, exit 0): refused as truncated, counted",
+         t_truncated_inside_a_frame_backstep)
+    test("a 600-byte zero patch across a header: one frame filled in place", t_small_zero_patch_across_a_header)
 finally:
     for name in os.listdir(TMP):
         os.remove(os.path.join(TMP, name))

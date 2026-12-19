@@ -178,6 +178,23 @@ test('the needs-you sum adds analysis failures, settled unmeasurable facets (not
   assert.ok(!body.some(l => l.includes(',y,')), 'a year nobody knows is the Era tab\'s, not this list\'s');
 });
 
+test('the Damaged files counts ride with the attention counts, outside the sum (B47 follow-up)', async () => {
+  const { recordGridDamage } = await import('../src/music/beat-grid-damage.js');
+  d().exec('DELETE FROM track_facet_status; DELETE FROM whole_track_grid_damage');
+  track('cut'); track('cut2'); track('kept');
+  const tail = { kind: 'tail' as const, atMs: 20_000, endMs: 30_000, reason: 'truncated' as const };
+  recordGridDamage(d(), 'cut', 'refused', tail, { bytes: 1 });
+  recordGridDamage(d(), 'cut2', 'refused', tail, { bytes: 2 });
+  recordGridDamage(d(), 'kept', 'tolerated', { kind: 'tail', atMs: 239_990, endMs: 240_000 }, { bytes: 3 });
+  // A record whose track is gone is not counted.
+  recordGridDamage(d(), 'gone', 'refused', tail, { bytes: 4 });
+  const a = ov.computeOverview(NOW).attention;
+  assert.deepEqual(a.gridDamage, { refused: 2, tolerated: 1, pending: 0 });
+  assert.equal(a.total, 0, 'shown on its own row, never summed into Needs you');
+  d().exec('DELETE FROM whole_track_grid_damage');
+  assert.deepEqual(ov.computeOverview(NOW).attention.gridDamage, { refused: 0, tolerated: 0, pending: 0 });
+});
+
 test('only re-measures due is all clear: the tile is not raised for what a run takes by itself', () => {
   track('z');
   d().exec('DELETE FROM track_facet_status');

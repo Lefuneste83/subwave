@@ -13,6 +13,7 @@
 
 import * as db from './library-db.js';
 import * as blocklist from './blocklist.js';
+import { gridDamageCounts } from './beat-grid-damage.js';
 import { countEraToReview, csvField } from './era-review.js';
 import { sqlTailRetakeDue } from './acoustics-plan.js';
 import { tailLoudnessCurveAvailable, tailRetakeSupport, wholeFileAvailable } from './analyzer.js';
@@ -52,10 +53,14 @@ export interface LibraryOverview {
    * its own (`remeasure`), and the ones no run takes until the operator acts
    * (`remeasureManual`: a tail with no edges to place it, or another facet's
    * stale row); both outside `total`, both only rows the source serves now.
+   * `gridDamage` (fork, B47 follow-up): the Damaged files report's own counts
+   * per verdict (beat-grid-damage.ts), outside `total`: the Library page's
+   * report row lights up on `refused`.
    */
   attention: {
     eraAlbums: number; unmeasurable: number; remeasure: number; remeasureManual: number;
     yearFailed: number; analysisFailed: number; damaged: number; total: number;
+    gridDamage: { refused: number; tolerated: number; pending: number };
   };
   computedAt: string;
 }
@@ -368,6 +373,12 @@ function readAttention(eraAlbums: number): LibraryOverview['attention'] {
   ).get() as { n: number }).n);
   const analysisFailed = safeCount(() => db.analysisFailedCount());
   const damaged = safeCount(() => db.damagedDecodeCount());
+  let gridDamage = { refused: 0, tolerated: 0, pending: 0 };
+  try {
+    gridDamage = gridDamageCounts(d);
+  } catch {
+    // a station without the table reads none
+  }
   // `remeasure` is shown but left out of `total`: the runs take those tracks
   // again and the operator has nothing to do, so a healthy library between
   // runs is not flagged. `remeasureManual` is shown and left out too: with
@@ -376,6 +387,7 @@ function readAttention(eraAlbums: number): LibraryOverview['attention'] {
   return {
     eraAlbums, unmeasurable, remeasure, remeasureManual, yearFailed, analysisFailed, damaged,
     total: eraAlbums + unmeasurable + yearFailed + analysisFailed + damaged,
+    gridDamage,
   };
 }
 
