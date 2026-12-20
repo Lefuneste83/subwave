@@ -33,7 +33,7 @@ export const CORRECTION_LANGUAGE_MAX = 60;
 /** The base code a line or rule language compares as ('' is English), or null when unknown. */
 export function correctionLanguageOf(language: unknown): string | null {
   const raw = String(language ?? '').trim();
-  if (ENGLISH_RE.test(raw)) return 'en';
+  if (!raw || ENGLISH_RE.test(raw)) return 'en';
   const locale = languageLocale(raw);
   return locale ? locale.split('-')[0].toLowerCase() : null;
 }
@@ -42,7 +42,7 @@ export function correctionLanguageOf(language: unknown): string | null {
 export function correctionApplies(rule: { language?: unknown }, lineKey: string | null): boolean {
   const lang = typeof rule?.language === 'string' ? rule.language : '';
   if (!lang) return true;
-  return lineKey === null || lang === lineKey;
+  return lineKey !== null && lang === lineKey;
 }
 
 /** Load path: absent or blank is no language; a recognised one its code; anything else kept as written. */
@@ -50,7 +50,7 @@ export function normalizeCorrectionLanguage(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const t = raw.trim();
   if (!t) return undefined;
-  return correctionLanguageOf(t) ?? undefined;
+  return correctionLanguageOf(t) ?? t.slice(0, CORRECTION_LANGUAGE_MAX);
 }
 
 /** Save path: absent or blank is no language; a recognised one its code; anything else throws. */

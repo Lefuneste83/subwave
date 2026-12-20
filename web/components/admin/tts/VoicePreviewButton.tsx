@@ -35,7 +35,7 @@ interface VoicePreviewButtonProps {
   // Explicit sample text (overrides the default/localized sentence).
   text?: string;
   // Unsaved corrections override — tests rules that haven't been saved yet.
-  corrections?: { from: string; to: string }[];
+  corrections?: { from: string; to: string; language?: string }[];
   // Unsaved ElevenLabs sliders (issue #696), so the sample auditions the CURRENT
   // positions. Only meaningful for cloud + elevenlabs; ignored server-side otherwise.
   voiceSettings?: {
