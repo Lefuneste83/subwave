@@ -10,6 +10,7 @@ import * as speech from '../../llm/speech.js';
 import { withHoldBypass } from '../../llm/sdk.js';
 import { requireAdmin } from '../../middleware/auth.js';
 import { ensureFacets, listLibraryVoices } from '../../audio/gemini-library.js';
+import { correctionLanguageChange, correctionLanguagesOnAir } from '../../audio/correction-language.js';
 
 // Mounted onto the parent settings router in ../settings.ts.
 export const router = express.Router();
@@ -70,6 +71,19 @@ router.post('/settings/tts/preview', requireAdmin, async (req, res) => {
     res.off('close', abortOnDisconnect);
     if (filePath) unlink(filePath).catch(() => {});
   }
+});
+
+// The languages a speech correction can be limited to (Moods > Speech
+// corrections), and, given `from` and `to`, what changing a persona's language
+// does to the saved rules (the persona editor's notice). Both read only saved
+// settings; the rules themselves live in audio/correction-language.ts.
+router.get('/settings/tts/correction-languages', requireAdmin, (req, res) => {
+  const s = settings.get();
+  const body: Record<string, unknown> = { languages: correctionLanguagesOnAir(s.personas || []) };
+  if (typeof req.query.from === 'string' && typeof req.query.to === 'string') {
+    body.change = correctionLanguageChange(req.query.from, req.query.to, s.tts?.corrections || []);
+  }
+  res.json(body);
 });
 
 // Discovers the voices a cloud TTS provider offers. `baseUrl` rides in on the

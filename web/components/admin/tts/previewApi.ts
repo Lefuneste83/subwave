@@ -24,7 +24,7 @@ export interface PreviewParams {
   text?: string;
   // Unsaved corrections override (admin "Test corrections" button, Moods →
   // Speech tab) — tests the tab's CURRENT rows, saved or not.
-  corrections?: { from: string; to: string }[];
+  corrections?: { from: string; to: string; language?: string }[];
   // Unsaved ElevenLabs sliders (issue #696), so the sample auditions the CURRENT
   // positions rather than the last-saved values.
   voiceSettings?: {

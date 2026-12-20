@@ -37,8 +37,10 @@ import { defaultEngineVoice } from './tts/defaultVoice';
 import { ENGINE_META } from './tts/engineMeta';
 import {
   settingsKeys,
+  useCorrectionLanguagesQuery,
   useSettingsMutation,
   useSettingsQuery,
+  type CorrectionLanguage,
 } from './settings/queries';
 
 interface MoodEntry {
@@ -48,6 +50,9 @@ interface MoodEntry {
 interface Correction {
   from: string;
   to: string;
+  // A language code ('el'): the rule applies only to lines voiced in it.
+  // Absent applies to every line (controller audio/correction-language.ts).
+  language?: string;
 }
 interface MoodsFormValues {
   moods: MoodEntry[];
@@ -117,11 +122,75 @@ const MOODS_LIMIT = SETTINGS_MOODS_LIMIT;
 const CORRECTION_FROM_MAX = 80;
 const CORRECTION_TO_MAX = 160;
 const CORRECTIONS_LIMIT = 500;
+const CORRECTION_LANGUAGE_MAX = 60;
+// Radix Select forbids an empty item value: "All languages" rides a sentinel.
+const ALL_LANGUAGES = '__all__';
+
+function languageName(code: string): string {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' }).of(code) || code;
+  } catch {
+    return code;
+  }
+}
+
+/** A rule's language options: All, the languages lines are voiced in, and the
+ *  rule's own when nobody speaks it any more (kept, never widened to All). */
+function languageOptions(onAir: CorrectionLanguage[], own: string | undefined): Option[] {
+  const opts: Option[] = [{ value: ALL_LANGUAGES, label: 'All languages' }];
+  for (const l of onAir) opts.push({ value: l.code, label: l.label });
+  if (own && !onAir.some(l => l.code === own)) {
+    opts.push({ value: own, label: `${languageName(own)} (not spoken on air)` });
+  }
+  return opts;
+}
+
+/** The trimmed rules the controller is sent, language included only when set. */
+function effectiveCorrections(rows: Partial<Correction>[]): Correction[] {
+  return rows
+    .map(c => {
+      const from = (c.from ?? '').trim();
+      const to = (c.to ?? '').trim();
+      return c.language ? { from, to, language: c.language } : { from, to };
+    })
+    .filter(c => c.from);
+}
+
+// The one per-row control that maps a sentinel in and out of the field.
+function CorrectionLanguageSelect({
+  control, index, onAir, fieldId,
+}: {
+  control: Control<MoodsFormValues>;
+  index: number;
+  onAir: CorrectionLanguage[];
+  fieldId: string;
+}) {
+  const { field, fieldState } = useController({ control, name: `corrections.${index}.language` });
+  const aria = fieldAria(`${fieldId}-corr-lang-${index}`, fieldState.error);
+  const value = typeof field.value === 'string' && field.value ? field.value : undefined;
+  return (
+    <Field data-invalid={aria.invalid || undefined} className="sm:row-span-4 sm:grid sm:grid-rows-subgrid sm:content-start">
+      <FieldLabel {...aria.labelProps}>Language</FieldLabel>
+      <Select value={value ?? ALL_LANGUAGES} onValueChange={v => field.onChange(v === ALL_LANGUAGES ? undefined : v)}>
+        <SelectTrigger {...aria.controlProps} onBlur={field.onBlur} ref={field.ref}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {languageOptions(onAir, value).map(o => (
+            <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <FieldError {...aria.errorProps} errors={fieldState.error ? [fieldState.error] : undefined} />
+    </Field>
+  );
+}
 const correctionsSchema = z
   .array(
     z.object({
       from: z.string().max(CORRECTION_FROM_MAX),
       to: z.string().max(CORRECTION_TO_MAX),
+      language: z.string().max(CORRECTION_LANGUAGE_MAX).optional(),
     }),
   )
   .max(CORRECTIONS_LIMIT);
@@ -192,6 +261,8 @@ export default function MoodsPanel() {
   // The station's default voice, used to speak the "Test corrections" sample.
   const [previewVoice, setPreviewVoice] = useState<TestVoiceDefaults>({ engine: 'piper', voice: '' });
   const [testText, setTestText] = useState('');
+  // The language the test line is voiced in: its rules apply, others don't.
+  const [testLanguage, setTestLanguage] = useState('en');
 
   // The PERSISTED mood list, deliberately not the live Vocabulary tab value.
   // `saveSchedule`/`saveWeather` post their own key alone, so the server judges
@@ -239,6 +310,8 @@ export default function MoodsPanel() {
   const liveCorrections = useWatch({ control: arrayControl, name: 'corrections' }) ?? [];
 
   const saveMutation = useSettingsMutation<MoodSettingsData>({ adminFetch });
+  const languagesQuery = useCorrectionLanguagesQuery({ adminFetch, enabled: hydrated && !needsAuth });
+  const onAirLanguages = useMemo(() => languagesQuery.data?.languages ?? [], [languagesQuery.data]);
 
   // Swapping the resolver doesn't re-run it against already-computed error
   // state, so re-validate whenever the schema is rebuilt.
@@ -397,7 +470,7 @@ export default function MoodsPanel() {
     const ok = await form.trigger('corrections');
     if (!ok) return;
     const raw = getFormValue('corrections');
-    const effective = raw.map(c => ({ from: c.from.trim(), to: c.to.trim() })).filter(c => c.from);
+    const effective = effectiveCorrections(raw);
     // The new default is the RAW value (blank scratch rows included) so the
     // dirty comparison stays structural; only the POSTED payload is filtered.
     await persistPatch('corrections', 'corrections', { tts: { corrections: effective } }, raw, 'Speech corrections saved');
@@ -425,9 +498,11 @@ export default function MoodsPanel() {
   const scheduleCard = cardState('schedule');
   const weatherCard = cardState('weather');
   const correctionsCard = cardState('corrections');
-  const effectiveCorr = liveCorrections
-    .map(c => ({ from: (c.from ?? '').trim(), to: (c.to ?? '').trim() }))
-    .filter(c => c.from);
+  const effectiveCorr = effectiveCorrections(liveCorrections);
+  const testLanguageOptions = languageOptions(onAirLanguages, undefined).filter(o => o.value !== ALL_LANGUAGES);
+  if (!testLanguageOptions.length) testLanguageOptions.push({ value: 'en', label: 'English' });
+  // The preview is told the language by name ("Greek"), as a persona's is; English stays ''.
+  const testLanguageName = testLanguage === 'en' ? '' : languageName(testLanguage);
 
   return (
     <div className="grid gap-4">
@@ -585,8 +660,11 @@ export default function MoodsPanel() {
                 Find-and-replace rules we apply to every line before it’s spoken, for names and
                 words the voice tends to get wrong (<em>GHz</em> →<em> gigahertz</em>, <em>Hozier</em>{' '}
                 → <em>Ho-zeer</em>). Case doesn’t matter, and it matches whole words and phrases;
-                leave the spoken form empty to drop a word entirely. New rules kick in from the next
-                line — no restart needed. Up to {CORRECTIONS_LIMIT} rules.
+                leave the spoken form empty to drop a word entirely. Set a language and the rule only
+                applies to lines spoken in it, so a respelling for one voice never reaches another:
+                it follows what each DJ speaks, and a rule for a language no DJ speaks any more waits,
+                unchanged, until one does. New rules kick in from the next line — no restart needed.
+                Up to {CORRECTIONS_LIMIT} rules.
               </div>
               <ScrollArea className="max-h-[360px]">
                 <div className="flex flex-col gap-3 pr-2">
@@ -598,7 +676,7 @@ export default function MoodsPanel() {
                     // both inputs and the remove button sit on one line.
                     <div
                       key={field._rhfKey}
-                      className="flex flex-col gap-2 border-b border-ink/10 pb-3 last:border-0 sm:grid sm:grid-cols-[1fr_1fr_auto] sm:gap-x-3"
+                      className="flex flex-col gap-2 border-b border-ink/10 pb-3 last:border-0 sm:grid sm:grid-cols-[1fr_1fr_11rem_auto] sm:gap-x-3"
                     >
                       <TextField
                         control={arrayControl}
@@ -617,10 +695,16 @@ export default function MoodsPanel() {
                         maxLength={CORRECTION_TO_MAX}
                         className="sm:row-span-4 sm:grid sm:grid-rows-subgrid sm:content-start"
                       />
+                      <CorrectionLanguageSelect
+                        control={arrayControl}
+                        index={idx}
+                        onAir={onAirLanguages}
+                        fieldId={fieldId}
+                      />
                       <Btn
                         sm
                         title="Remove correction"
-                        className="size-9 shrink-0 self-start sm:col-start-3 sm:row-start-2 sm:self-center"
+                        className="size-9 shrink-0 self-start sm:col-start-4 sm:row-start-2 sm:self-center"
                         onClick={() => removeCorr(idx)}
                       >
                         <Trash2 size={12} />
@@ -654,8 +738,22 @@ export default function MoodsPanel() {
               <div className="field-hint">
                 Uses the corrections list above exactly as it stands right now, unsaved
                 changes included, spoken by the station&apos;s default voice
-                ({ENGINE_META[previewVoice.engine]?.label || previewVoice.engine}).
+                ({ENGINE_META[previewVoice.engine]?.label || previewVoice.engine}) as a line in the
+                language you pick: rules for every language and for that one apply.
               </div>
+              <Field className="mb-3 max-w-56">
+                <FieldLabel htmlFor={`${fieldId}-test-lang`}>Line language</FieldLabel>
+                <Select value={testLanguage} onValueChange={setTestLanguage}>
+                  <SelectTrigger id={`${fieldId}-test-lang`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {testLanguageOptions.map(o => (
+                      <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
               <Input
                 aria-label="Test sentence"
                 value={testText}
@@ -671,6 +769,7 @@ export default function MoodsPanel() {
                 cloudModel={previewVoice.cloudModel}
                 speed={previewVoice.speed}
                 lang={previewVoice.lang}
+                language={testLanguageName}
                 text={testText}
                 corrections={effectiveCorr}
                 disabled={!testText.trim()}
