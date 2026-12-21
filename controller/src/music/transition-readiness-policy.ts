@@ -17,6 +17,10 @@
 //           trustedSegments: a downbeat, 8+ beats, its period the tempo's).
 //   safe    a Hot Mix tempo but no trusted segment: the planner refuses every
 //           seam with it and the safe transition airs (safe-out-policy.ts).
+//           With `audio.hotMixTrustedBarsOnly` on, also a bar line the grid
+//           policy holds; with `audio.hotMixFourBeatBarsOnly` on, one read as
+//           other than four beats a bar (hot-mix-bars-policy.ts sideBarsOf,
+//           the planner's own question).
 //   out     no Hot Mix tempo (hot-mix-policy.ts mixTempoOf null): never picked
 //           by a Hot Mix show; it airs only in other shows.
 // A seam needs both sides: a phrase mix takes two phrase tracks, so a tier is
@@ -39,6 +43,7 @@ import { trustedSegments } from './hot-mix-seam.js';
 import { canEnterOnPhrase, canExitOnPhrase, canLeaveOnPhrase, phraseStructureOf, type StoredStructure } from './phrase-mix-policy.js';
 import { GRID_WRITE_GATE, halfbarTrusted, headTempoOf, structureLineOf, type GridPolicyOptions } from './grid-policy.js';
 import { structureGridOf } from './library-db/structure.js';
+import { NO_BARS_RULES, sideBarsOf, type BarsRules } from './hot-mix-bars-policy.js';
 import type { GridApplied, GridPhaseSource, GridSegment, GridStatus } from './library-db/grid.js';
 import type { TransitionPartId, TransitionTierId } from '../schemas/transition-readiness.js';
 
@@ -92,17 +97,20 @@ function gridOutPart(g: ReadinessGrid | null): TransitionPartId {
   return g.applied === -1 ? 'grid-reverted' : 'grid-held';
 }
 
+// A held bar line's part: the half-bar case held for want of a clear drop; a
+// half-bar grid whose drop is clear but still held is held for its coverage,
+// like the rest.
+function heldBarsPart(g: ReadinessGrid): TransitionPartId {
+  const half = g.downbeatHalfbar;
+  const halfBar = half != null && Number.isFinite(half) && half >= GRID_WRITE_GATE.minHalfbar && !halfbarTrusted(g);
+  return halfBar ? 'bars-half-bar' : 'bars-held';
+}
+
 // Why a beat-tier track's structure gives no phrase (header, last paragraph).
 function noPhrasePart(f: ReadinessFacts, g: ReadinessGrid, opts: GridPolicyOptions): Pick<Readiness, 'part' | 'reason'> {
   const sg = structureGridOf(g, headTempoOf(g, f.bpm), opts);
   // A provisional structure grid (the kick case) is still bars held.
-  if (!sg || sg.provisional) {
-    // The half-bar case held for want of a clear drop; a half-bar grid whose
-    // drop is clear but still held is held for its coverage, like the rest.
-    const half = g.downbeatHalfbar;
-    const halfBar = half != null && Number.isFinite(half) && half >= GRID_WRITE_GATE.minHalfbar && !halfbarTrusted(g);
-    return { part: halfBar ? 'bars-half-bar' : 'bars-held' };
-  }
+  if (!sg || sg.provisional) return { part: heldBarsPart(g) };
   const st = f.structure;
   if (!st) return { part: 'structure-not-measured' };
   if (st.gridAt !== sg.gridAt) return { part: 'structure-older-grid' };
@@ -111,7 +119,9 @@ function noPhrasePart(f: ReadinessFacts, g: ReadinessGrid, opts: GridPolicyOptio
 }
 
 // `opts`: the grid policy's switches (grid-policy-options.ts), off when absent.
-export function readinessOf(f: ReadinessFacts, opts: GridPolicyOptions = {}): Readiness {
+// `barsRules`: `audio.hotMixTrustedBarsOnly` / `audio.hotMixFourBeatBarsOnly`
+// (hot-mix-bars-policy.ts barsRulesOf), both off when absent.
+export function readinessOf(f: ReadinessFacts, opts: GridPolicyOptions = {}, barsRules: BarsRules = NO_BARS_RULES): Readiness {
   const g = f.grid;
   const mixBpm = mixTempoOf({ bpm: f.bpm, grid: g ? { status: g.status, applied: g.applied } : null });
   if (mixBpm == null || !g) return { tier: 'out', part: gridOutPart(g), mixBpm: null };
@@ -119,6 +129,9 @@ export function readinessOf(f: ReadinessFacts, opts: GridPolicyOptions = {}): Re
   if (!trustedSegments({ segments: g.segments, beatsPerBar: g.beatsPerBar, bpm: g.bpm, residualMs: g.residualMs }).length) {
     return { tier: 'safe', part: 'no-trusted-bars', mixBpm };
   }
+  // The seam planner refuses a bar line it does not trust the same way.
+  const bars = sideBarsOf(g, headTempoOf(g, f.bpm), barsRules, opts);
+  if (!bars.trusted) return { tier: 'safe', part: bars.kind === 'not-four' ? 'bars-not-four' : heldBarsPart(g), mixBpm };
   // The structure is read only on the line the grid policy trusts, as the
   // queue reads it (grid-policy.ts structureLineOf: none on bars the
   // main-segment case's switch revoked, on a provisional grid or one its

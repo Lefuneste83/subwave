@@ -32,6 +32,7 @@ import { gridDecision, structureLineOf } from '../music/grid-policy.js';
 import { gridPolicyOptions } from '../music/grid-policy-options.js';
 import * as bassPots from '../music/bass-pot-policy.js';
 import * as safeOutPolicy from '../music/safe-out-policy.js';
+import * as hotMixBars from '../music/hot-mix-bars-policy.js';
 import * as percussionPhase from '../music/percussion-phase.js';
 import * as percPhasePolicy from '../music/percussion-phase-policy.js';
 import { hotMixOf } from '../music/hot-mix-policy.js';
@@ -2684,6 +2685,15 @@ class Queue {
       return safe('the mixer has not built the tempo stretch: restart the mixer');
     }
     if (aGrid?.status !== 'ok' || bGrid?.status !== 'ok') return safe('no beat grid measured');
+    // A side whose bar line the grid policy holds (`hotMixTrustedBarsOnly`),
+    // or read as other than four beats a bar (`hotMixFourBeatBarsOnly`), is
+    // never beat-mixed on its stored downbeats: the safe transition plays it
+    // (music/hot-mix-bars-policy.ts decides, phrase mix and beat mix alike).
+    const barsRules = hotMixBars.barsRulesOf(settings.get()?.audio);
+    const untrustedBars = hotMixBars.seamBarsRefusal(
+      hotMixBars.sideBarsOf(aGrid, headTempoFor(item.track.id), barsRules, gridPolicyOptions()),
+      hotMixBars.sideBarsOf(bGrid, headTempoFor(successor.track.id), barsRules, gridPolicyOptions()));
+    if (untrustedBars) return safe(untrustedBars);
     const seamInput: hotMixSeam.SeamInput = {
       stepPct: mixCfg.maxStepPct,
       overlapBeats: mixCfg.phraseBars * 4,

@@ -1387,6 +1387,14 @@ export async function load() {
       // Likewise: absent or malformed is off, every seam's beat phase the
       // live check's alone (music/percussion-phase-policy.ts).
       percussionPhaseStored: stored.audio?.percussionPhaseStored === true,
+      // On unless a stored false turns it off (music/hot-mix-bars-policy.ts):
+      // absent or malformed is the default.
+      hotMixTrustedBarsOnly: typeof stored.audio?.hotMixTrustedBarsOnly === 'boolean'
+        ? stored.audio.hotMixTrustedBarsOnly
+        : DEFAULTS.audio.hotMixTrustedBarsOnly,
+      // Off unless a stored true turns it on (music/hot-mix-bars-policy.ts):
+      // absent or malformed is off.
+      hotMixFourBeatBarsOnly: stored.audio?.hotMixFourBeatBarsOnly === true,
     },
     transitions: {
       stemsEnabled: typeof stored.transitions?.stemsEnabled === 'boolean' ? stored.transitions.stemsEnabled : DEFAULTS.transitions.stemsEnabled,
@@ -2707,6 +2715,8 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       'beatThisTempo',
       'unknownTempoTiming',
       'percussionPhaseStored',
+      'hotMixTrustedBarsOnly',
+      'hotMixFourBeatBarsOnly',
     ] as const) {
       if (au[k] !== undefined) (next.audio as Record<string, unknown>)[k] = au[k];
     }

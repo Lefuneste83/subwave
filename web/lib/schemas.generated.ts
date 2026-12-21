@@ -5496,6 +5496,12 @@ export const audioPatchSchema = settingsBlockOf({
   // The Hot Mix seam's stored percussion phase (controller
   // music/percussion-phase-policy.ts): off by default.
   percussionPhaseStored: settingsBoolLike(),
+  // Hot Mix seams only on bar lines the grid policy trusts (controller
+  // music/hot-mix-bars-policy.ts): on by default.
+  hotMixTrustedBarsOnly: settingsBoolLike(),
+  // Hot Mix seams only on grids read as four beats a bar (same module): off
+  // by default.
+  hotMixFourBeatBarsOnly: settingsBoolLike(),
 });
 
 // Track-selection windows that are neither LLM config nor stream config, and
@@ -7935,6 +7941,9 @@ export const TRANSITION_PART_IDS = [
   'bars-held',               // the grid policy does not trust the bar line
   // safe
   'no-trusted-bars',         // no grid segment with a downbeat the seam trusts
+  // (with audio.hotMixTrustedBarsOnly on, bars-half-bar and bars-held sit
+  // here too, beside, with audio.hotMixFourBeatBarsOnly on:)
+  'bars-not-four',           // the grid reads other than four beats a bar
   // out: why no Hot Mix tempo
   'grid-held',               // grid measured but not applied (held by its gate)
   'grid-reverted',           // the operator reverted the grid
