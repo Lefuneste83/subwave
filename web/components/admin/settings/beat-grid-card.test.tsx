@@ -150,9 +150,10 @@ test('a toggle dirties Beat grids only, and its save posts exactly the six switc
   // Switching one off posts false (the controller's patch registry takes a boolean).
   assert.equal(beatGridsSavePayload(withBeatGridSwitch(baseline, 'barsFromKicks', false)).patch.audio.barsFromKicks, false);
   // Neither other page's save carries them: Broadcast & mixer posts no audio
-  // at all, Stems only its own two keys.
+  // at all, Stems only its own keys (the cache pair, and since #2598 the
+  // pick-time Beat Grid device).
   assert.equal('audio' in dangerSavePayload(form).patch, false);
-  assert.deepEqual(Object.keys(stemsSavePayload(form).patch.audio).sort(), ['stemCache', 'stemCacheGb']);
+  assert.deepEqual(Object.keys(stemsSavePayload(form).patch.audio).sort(), ['beatGridPickTimeDevice', 'stemCache', 'stemCacheGb']);
   // After the save the baseline adopts the switch, so the page is clean again
   // and an unsaved Stems edit beside it stays unsaved.
   const withStemEdit: FormState = { ...form, transitions: { ...form.transitions, stemCacheGb: '30' } };

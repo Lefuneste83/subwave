@@ -3,6 +3,7 @@
 // The DSP lives in music/analyzer.ts; with no backend this is a clean no-op.
 
 import { randomUUID } from 'node:crypto';
+import { claimStemCacheGate } from './stem-cache-gate.js';
 import { readFile, rm } from 'node:fs/promises';
 import * as db from './library-db.js';
 import * as analyzer from './analyzer.js';
@@ -37,6 +38,7 @@ import {
 import { hotMixStretchWanted } from '../settings/liquidsoap.js';
 import { beatGridRunDecision, newTracksFirst } from './beat-grid-run-policy.js';
 import { stageKeep, stageKey, type StageStep } from './stage-policy.js';
+import { regularStemWorkingMode, stemsEnabled } from '../broadcast/regular-stem-mode.js';
 import { servedFilter } from './held-rows.js';
 
 // An opt-in facet (the beat grid, the structure) failed and nothing else was
@@ -507,6 +509,16 @@ export function sharedStateNotice(tracks: number, stateRoot: string): string {
 }
 
 export async function runAnalysisPass(opts: AnalyzeOptions = {}): Promise<AnalyzeStats> {
+  const release = claimStemCacheGate();
+  if (!release) throw new Error('Stem cache cleanup is running. Retry analysis after it finishes.');
+  try {
+    return await runAnalysisPassWithGate(opts);
+  } finally {
+    release();
+  }
+}
+
+async function runAnalysisPassWithGate(opts: AnalyzeOptions): Promise<AnalyzeStats> {
   if (opts.plan) return runAnalysisPassOnce(opts);
   // One scope engine (B24): where the whole-file lane is on and the analyzer
   // speaks the facet protocol, a regular run plans from the facet table like
@@ -844,7 +856,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
   // disk, LRU-swept below. Same three-way capability question as audio/vocal.
   const stemDecision = backfillDecision({
     dimension: 'stem',
-    wanted: settings.get()?.audio?.stemCache === true,
+    wanted: stemsEnabled() && !regularStemWorkingMode() && settings.get()?.audio?.stemCache === true,
     capable: analyzer.vocalActivityAvailable(),
     error: analyzer.vocalActivityError(),
     backend,

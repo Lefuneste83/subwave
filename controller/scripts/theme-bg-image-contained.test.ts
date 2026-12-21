@@ -1,8 +1,8 @@
 // The background image must not leak into a contained showcase (#1745 review).
 //
 // A showcase player stands in for ANOTHER station, but theme tokens live on
-// <html> and belong to this one. Platter (.stage) and Subamp (.shell) paint
-// var(--bg-image) on their own roots, so without a reset they showed this
+// <html> and belong to this one. Platter (.stage) paints var(--bg-image) on
+// its own root (Subamp's .shell did too, until Glass replaced Subamp, #2646), so without a reset they showed this
 // station's background in the other station's frame. The fix is one reset of
 // the token on the contained shell root; it holds for a skin only while that
 // skin reads the image through the token and never sets it itself. Pinned:
@@ -10,7 +10,7 @@
 //  - shellClass() resets --bg-image when contained, and leaves the full-page
 //    shell alone (the theme's own value must apply there);
 //  - PlayerShell puts that class on the root every skin renders inside;
-//  - Platter and Subamp paint the image only via var(--bg-image) with no
+//  - Platter paints the image only via var(--bg-image) with no
 //    `background` shorthand on that rule, and no skin stylesheet sets the token.
 
 import assert from 'node:assert/strict';
@@ -51,7 +51,6 @@ function ruleBody(css: string, selector: string): string {
 
 for (const [skin, file, selector] of [
   ['Platter', 'components/skins/platter/Platter.module.css', '.stage'],
-  ['Subamp', 'components/skins/subamp/Subamp.module.css', '.shell'],
 ] as const) {
   test(`${skin} paints its root image only through var(--bg-image)`, () => {
     const body = ruleBody(stripComments(read(file)), selector);

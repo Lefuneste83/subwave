@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {
   remainingSec, drainAction, shouldDeadlinePick, introRenderBudgetSec, cueProbeBudgetMs, mountCheckBudgetMs,
   seamOverlapSec, seamWindowSec, unknownLandingAction,
-  DRAIN_DEADLINE_SEC, HARD_DEADLINE_SEC, DEADLINE_PICK_COOLDOWN_SEC,
+  DRAIN_DEADLINE_SEC, HARD_DEADLINE_SEC, DEADLINE_PICK_COOLDOWN_SEC, STEM_BEATS_PICK_LEAD_SEC,
   DRAIN_COMMIT_RESERVE_SEC, MIN_PRERENDER_BUDGET_SEC, CUE_PROBE_TIMEOUT_MS, MOUNT_CHECK_TIMEOUT_MS,
   MIXER_SEAM_SLACK_SEC, SEAM_HANDOFF_MARGIN_SEC,
 } from '../src/broadcast/drain-policy.js';
@@ -101,6 +101,9 @@ assert.equal(shouldDeadlinePick(DRAIN_DEADLINE_SEC - 1), true, 'inside the windo
 assert.equal(shouldDeadlinePick(HARD_DEADLINE_SEC), true, 'window includes the hard boundary');
 assert.equal(shouldDeadlinePick(HARD_DEADLINE_SEC - 1), false, 'past hard deadline → no pick');
 assert.equal(shouldDeadlinePick(-5), false, 'expired → no pick');
+assert.equal(shouldDeadlinePick(200, STEM_BEATS_PICK_LEAD_SEC), true, 'Stem Beats has time to prepare before the ordinary window');
+assert.equal(shouldDeadlinePick(240, STEM_BEATS_PICK_LEAD_SEC), false, 'the earlier window starts below 240 seconds');
+assert.equal(shouldDeadlinePick(HARD_DEADLINE_SEC - 1, STEM_BEATS_PICK_LEAD_SEC), false, 'Stem Beats respects the same hard cutoff');
 
 // The two deadlines must leave a real pick+render window between them.
 assert.ok(DRAIN_DEADLINE_SEC - HARD_DEADLINE_SEC >= 60, 'pick window is at least a minute');

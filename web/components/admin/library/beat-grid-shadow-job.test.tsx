@@ -46,7 +46,7 @@ test('a shadow station can start a beat grid job, and is told nothing airs from 
 test('with whole-track grids neither on air nor in shadow, the job stays off', () => {
   const html = renderAdvanced({ enabled: false, shadow: false });
   assert.equal(startDisabled(html), true);
-  assert.match(html, /Choose Whole-track to opt in/);
+  assert.match(html, /Enable whole-track grids in .*Advanced settings.* before starting a batch/);
 });
 
 test('on air, the job can start as before', () => {

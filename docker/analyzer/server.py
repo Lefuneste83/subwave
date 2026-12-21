@@ -1048,6 +1048,7 @@ class AnalyzeRequest(BaseModel):
     # persists the Demucs stems it already computes as FLAC into this dir —
     # implies the separation pass even when `vocal` wasn't requested.
     stems_dir: str | None = None
+    stem_cache_gate: str | None = None
     # Write stems only when the stems root (stems_dir's parent) carries the
     # .subwave-stems marker, so an unmounted share on this machine is not
     # written to as if it were the cache.
@@ -1069,6 +1070,10 @@ class AnalyzeRequest(BaseModel):
     beat_grid_source: dict[str, Any] | None = None
     beat_grid_device: Literal["auto", "cpu", "gpu"] | None = None
     whole_beat_grid_opt_in: bool = False
+    stem_beats_grid: dict[str, Any] | None = None
+    stem_beats_window: dict[str, Any] | None = None
+    # Render or audition from already extracted stem windows.
+    stem_beats_audition: dict[str, Any] | None = None
     # Facet requests only: the grid facet also returns the raw Beat This!
     # beat and downbeat times it fitted (`raw_beats_s`, `raw_downbeats_s`), for
     # the controller fit's parity check (fork plan I45). Off: the answer is
@@ -1091,6 +1096,7 @@ class AnalyzeRequest(BaseModel):
     # Untyped here: the worker's parse_stems_windows judges it, and a malformed
     # value separates both windows there rather than a 422 refusing the request.
     stems_windows: Any = None
+    stems_device: Literal["cpu"] | None = None
     # With stems_dir: the library's size for the file, which the worker stamps
     # on the stem windows it writes (#2238). Untyped like stems_windows: the
     # worker judges it, and a bad value stamps unknown rather than a 422.
@@ -1122,6 +1128,7 @@ def _reads_whole_file_only(facets: Any) -> bool:
 
 @app.post("/analyze")
 async def analyze(req: AnalyzeRequest):
+    facets = getattr(req, "facets", None)
     if req.path:
         # A controller can reach this sidecar over HTTP without sharing its
         # state mount. Name that boundary failure before handing it to the
@@ -1138,6 +1145,9 @@ async def analyze(req: AnalyzeRequest):
         payload: dict[str, Any] = {"id": "1", "path": req.path}
     elif req.url:
         payload = {"id": "1", "url": req.url}
+    elif facets == ["stem_beats_audition"] and req.stem_beats_audition is not None:
+        # The worker validates and reads the two extracted windows.
+        payload = {"id": "1"}
     else:
         raise HTTPException(400, "missing 'url' or 'path'")
     # A whole-file request by URL that names its run's copy reads the copy
@@ -1159,6 +1169,7 @@ async def analyze(req: AnalyzeRequest):
 
 
 async def _analyze_payload(req: AnalyzeRequest, payload: dict[str, Any]):
+    facets = getattr(req, "facets", None)
     if req.embed is not None:
         payload["embed"] = req.embed
     if req.vocal is not None:
@@ -1167,6 +1178,8 @@ async def _analyze_payload(req: AnalyzeRequest, payload: dict[str, Any]):
         payload["complete"] = req.complete
     if req.stems_dir is not None:
         payload["stems_dir"] = req.stems_dir
+    if req.stem_cache_gate is not None:
+        payload["stem_cache_gate"] = req.stem_cache_gate
     if req.stems_require_marker is not None:
         payload["stems_require_marker"] = req.stems_require_marker
     if req.stems_dir is not None and req.source_size is not None:
@@ -1179,7 +1192,6 @@ async def _analyze_payload(req: AnalyzeRequest, payload: dict[str, Any]):
         payload["tail_window"] = req.tail_window
         if req.stream_url and "url" not in payload:
             payload["stream_url"] = req.stream_url
-    facets = getattr(req, "facets", None)
     if facets is not None:
         payload["facets"] = facets
         if getattr(req, "ranged", False):
@@ -1190,12 +1202,20 @@ async def _analyze_payload(req: AnalyzeRequest, payload: dict[str, Any]):
             payload["beat_grid_device"] = req.beat_grid_device
         if req.grid_raw_beats:
             payload["grid_raw_beats"] = True
-        if facets in (["beat_grid"], ["beat_grid_source"]) and req.whole_beat_grid_opt_in:
+        if facets == ["stem_beats_window"] and req.stem_beats_window is not None:
+            payload["stem_beats_window"] = req.stem_beats_window
+        if facets == ["stem_beats_cues"] and req.stem_beats_grid is not None:
+            payload["stem_beats_grid"] = req.stem_beats_grid
+        if facets == ["stem_beats_audition"] and req.stem_beats_audition is not None:
+            payload["stem_beats_audition"] = req.stem_beats_audition
+        if facets in (["beat_grid"], ["beat_grid_source"], ["stem_beats_cues"]) and req.whole_beat_grid_opt_in:
             payload["whole_beat_grid_opt_in"] = True
         if getattr(req, "tail_vocals", False):
             payload["tail_vocals"] = True
         if req.stream_url and "url" not in payload:
             payload["stream_url"] = req.stream_url
+        if req.stems_device is not None:
+            payload["stems_device"] = req.stems_device
         if req.stems_windows is not None:
             payload["stems_windows"] = req.stems_windows
         if req.structure_grid is not None:
@@ -1240,6 +1260,10 @@ class RenderTransitionRequest(BaseModel):
     out_dir: str
     clip_name: str | None = None
     target_lufs: float | None = None
+    stem_cache_gate: str | None = None
+    # The controller's own timeout for this render: the clip verifier spends
+    # only what is left of it (clip_qa.budget_for), and nothing without it.
+    answer_within_ms: float | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -1260,18 +1284,32 @@ async def render_transition(req: RenderTransitionRequest):
         payload["clip_name"] = req.clip_name
     if req.target_lufs is not None:
         payload["target_lufs"] = req.target_lufs
+    if req.stem_cache_gate is not None:
+        payload["stem_cache_gate"] = req.stem_cache_gate
+    if req.answer_within_ms is not None:
+        payload["answer_within_ms"] = req.answer_within_ms
     msg = await analyzer_pool.request(payload)
     if not msg.get("ok"):
         # A clean miss (stems absent, degenerate grids) is an expected
         # outcome, not a server fault — pass the reason through as 200 so the
         # controller can distinguish fallback from failure.
         return {"ok": False, "error": msg.get("error") or "render failed"}
+    # The clip verifier's reading (#2636, log only) passes through as the
+    # worker wrote it, and only when it wrote one: absent means not measured,
+    # never a null the controller would have to tell from a reading.
+    qa = {"qa": msg["qa"]} if isinstance(msg.get("qa"), dict) else {}
     return {
+        **qa,
         "ok": True,
         "path": msg.get("path"),
         "blend_start_sec": msg.get("blend_start_sec"),
         "in_cue_sec": msg.get("in_cue_sec"),
         "clip_sec": msg.get("clip_sec"),
+        "outgoing_drums_fade_start_sec": msg.get("outgoing_drums_fade_start_sec"),
+        "incoming_drums_at_sec": msg.get("incoming_drums_at_sec"),
+        "outgoing_drum_loop_start_sec": msg.get("outgoing_drum_loop_start_sec"),
+        "outgoing_drum_loop_end_sec": msg.get("outgoing_drum_loop_end_sec"),
+        "gains_db": msg.get("gains_db"),
     }
 
 

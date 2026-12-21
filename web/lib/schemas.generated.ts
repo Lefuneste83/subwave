@@ -173,6 +173,11 @@ export const beatGridBackfillBodySchema = z.preprocess(
     limit: z.number({ error: BEAT_GRID_BACKFILL_ERROR }).int({ error: BEAT_GRID_BACKFILL_ERROR })
       .min(0, { error: BEAT_GRID_BACKFILL_ERROR }).default(100),
     refresh: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).default(false),
+    trackIds: z.array(z.string().min(1, { error: BEAT_GRID_BACKFILL_ERROR }), { error: BEAT_GRID_BACKFILL_ERROR })
+      .min(1, { error: BEAT_GRID_BACKFILL_ERROR }).max(5000, { error: BEAT_GRID_BACKFILL_ERROR }).optional(),
+    refreshCues: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
+    cuesOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
+    retaggedOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
   }, { error: BEAT_GRID_BACKFILL_ERROR }),
 );
 export type BeatGridBackfillBody = z.infer<typeof beatGridBackfillBodySchema>;
@@ -1452,12 +1457,32 @@ export const musicSourceEntrySchema = z.object({
 
 export type MusicSourceEntry = z.infer<typeof musicSourceEntrySchema>;
 
+/** Most deselected sources whose settings are kept on file. */
+export const MUSIC_REMEMBERED_MAX = 16;
+
+/**
+ * What the station played from before its current selection: enough to offer
+ * "switch back" (the sources' settings are in `sources` or `remembered`).
+ */
+export const musicPreviousSelectionSchema = z.object({
+  mode: z.enum(MUSIC_MODES),
+  merge: z.boolean().catch(false),
+  plugins: z.array(z.string().regex(MUSIC_PLUGIN_NAME_RE)).max(MUSIC_SOURCES_MAX).catch([]),
+});
+
+export type MusicPreviousSelection = z.infer<typeof musicPreviousSelectionSchema>;
+
 /** The saved selection, read leniently: a damaged block degrades to direct Navidrome. */
 export const musicSelectionSchema = z
   .object({
     mode: z.enum(MUSIC_MODES).catch('navidrome'),
     merge: z.boolean().catch(false),
     sources: z.array(musicSourceEntrySchema).max(MUSIC_SOURCES_MAX).catch([]),
+    // Settings of sources the operator switched away from, so coming back to
+    // one needs nothing typed again. Never sent to the router: only `sources`
+    // is. Absent on a station that has not switched since this was added.
+    remembered: z.array(musicSourceEntrySchema).max(MUSIC_REMEMBERED_MAX).optional().catch(undefined),
+    previous: musicPreviousSelectionSchema.optional().catch(undefined),
   })
   .catch({ mode: 'navidrome', merge: false, sources: [] });
 
@@ -1536,6 +1561,9 @@ export const musicHealthSchema = z.object({
   error: z.string().optional(),
   stats: z.object({ artists: z.number(), albums: z.number(), songs: z.number(), genres: z.number() }).optional(),
   ms: z.number().optional(),
+  // The probe timed out while the source says it is scanning (router host/health.ts).
+  reading: z.boolean().optional(),
+  readCount: z.number().optional(),
 });
 
 export const musicPluginInfoSchema = z.object({
@@ -1601,9 +1629,59 @@ export const routerTestResultSchema = z.object({
   stats: z.object({ artists: z.number(), albums: z.number(), songs: z.number(), genres: z.number() }).optional(),
   capabilities: musicCapabilitiesSchema.optional(),
   envLocked: z.array(z.string()).optional(),
+  // Still reading its library for the first time: not a failure, ask again.
+  reading: z.boolean().optional(),
+  readCount: z.number().optional(),
 });
 
 export type RouterTestResult = z.infer<typeof routerTestResultSchema>;
+
+// --- installing a plugin from the admin page (setup/plugin-install.ts) -----------
+
+/** POST /settings/music-source/plugins/fetch — a GitHub repository or folder link. */
+export const musicPluginFetchSchema = z.object({ url: z.string().trim().min(1, 'paste a GitHub link to the plugin').max(500) });
+
+/** POST /settings/music-source/plugins/:name/install — the digest the operator reviewed. */
+export const musicPluginInstallSchema = z.object({ sha256: z.string().trim().toLowerCase().regex(/^[0-9a-f]{64}$/, 'the digest of the reviewed plugin is required') });
+
+/** A plugin fetched into quarantine, as the operator reviews it. */
+export const pendingMusicPluginSchema = z.object({
+  name: z.string().regex(MUSIC_PLUGIN_NAME_RE),
+  label: z.string(),
+  version: z.string(),
+  apiVersion: z.number(),
+  description: z.string(),
+  source: z.object({
+    owner: z.string(),
+    repo: z.string(),
+    ref: z.string().nullable(),
+    subdir: z.string().nullable(),
+    /** The commit that was fetched; null when GitHub would not say. */
+    commit: z.string().nullable(),
+    /** The page on GitHub to read it at. */
+    url: z.string(),
+  }),
+  files: z.array(z.object({ rel: z.string(), size: z.number() })),
+  bytes: z.number(),
+  /** One digest of every file's path and bytes; an install repeats it. */
+  sha256: z.string(),
+  fetchedAt: z.string(),
+  /** The installed version this would replace; null for a new plugin. */
+  replaces: z.string().nullable(),
+});
+
+export type PendingMusicPlugin = z.infer<typeof pendingMusicPluginSchema>;
+
+/** GET /settings/music-source/plugins. */
+export const musicPluginInstallViewSchema = z.object({
+  enabled: z.boolean(),
+  /** Why installs are not offered here, when they are not. */
+  reason: z.string().nullable(),
+  pending: z.array(pendingMusicPluginSchema),
+  installed: z.array(z.object({ name: z.string(), label: z.string(), version: z.string(), error: z.string().nullable(), onAir: z.boolean() })),
+});
+
+export type MusicPluginInstallView = z.infer<typeof musicPluginInstallViewSchema>;
 
 // --- router activity (GET /internal/activity on the router) -----------------------
 // The admin Music source page's Signal path monitor: recent Subsonic requests
@@ -4954,11 +5032,14 @@ const transitionEffectsPatchSchema = settingsBlockOf({
 });
 
 export const transitionsPatchSchema = settingsBlockOf({
-  // stemBlends is documented as needing pairDrain, but that dependency is
-  // resolved at drain time in broadcast/drain-policy.ts and has never been a
-  // save-time refusal. Do not add one here.
+  stemsEnabled: settingsBoolLike(),
+  stemsStyle: settingsStrictOneOf(['legacy', 'new-style'] as const, 'transitions.stemsStyle must be legacy or new-style'),
+  newStyleStemBlends: settingsBoolLike(),
+  cacheNewStyleStems: settingsStrictOneOf([true, false], 'transitions.cacheNewStyleStems must be true or false'),
+  // Accept the old setting for compatibility with older clients.
   pairDrain: settingsBoolLike(),
   stemBlends: settingsBoolLike(),
+  newStyleStemBeats: settingsStrictOneOf([true, false], 'transitions.newStyleStemBeats must be true or false'),
   pickTimeStems: settingsBoolLike(),
   equalPowerCrossfade: settingsBoolLike(),
   // New keys, so no stored leniency to preserve: refused unless a real
@@ -7911,7 +7992,8 @@ export type TransitionReadinessResponse = z.output<typeof transitionReadinessRes
 //
 // Also the admin seam read's shape (GET /dj/seam), below the labels: it lives
 // here because a mirrored schema module may import nothing but zod, and its drop
-// reasons are this file's.
+// reasons are this file's. So does the clip verifier's reading it carries
+// (`clipQaSchema`, #2636).
 
 export const MIX_DROP_REASONS = [
   'dj-mode-off',     // the on-air persona left DJ mode between pick and drain
@@ -8143,6 +8225,106 @@ export const SEAM_ASK_REFUSALS = [
 ] as const satisfies readonly (MixDropReason | 'track-changed' | 'handed-over')[];
 export type SeamAskRefusal = (typeof SEAM_ASK_REFUSALS)[number];
 
+// ---------------------------------------------------------------- clip QA
+//
+// The clip verifier's reading of one rendered stem clip (#2636 step 1, #2640
+// step 5): what controller/scripts/clip_qa.py measured on the legacy blend, a
+// New Style Stem Blend or a Stem Beats clip, carried on the seam and logged.
+// Log only: nothing reads these numbers to decide anything yet. Thresholds and
+// a veto are later steps, in their own policy module.
+//
+// The worker sends snake_case (`kick_drift_ms`); the controller stores and
+// publishes camelCase (`kickDriftMs`). Each key here is the worker's key in
+// camelCase, so the one list below is the whole mapping.
+//
+// Absent, never zero: a metric the worker could not measure is absent, and so
+// is one that arrives malformed. A missing, non-object or empty `qa` (an
+// analyzer image from before the verifier) is "not measured", never a failure
+// and never a reading of zeros. clip_qa.py's header defines each metric.
+// It lives in this file because the seam read below publishes it, and a
+// mirrored schema module may import nothing but zod.
+
+const clipQaFinite = z.number();
+const clipQaCount = z.number().int().nonnegative();
+const clipQaNonNegative = z.number().nonnegative();
+const clipQaAttenuation = z.number().max(0);
+
+export const clipQaSchema = z.object({
+  /** Sample peak of the clip as it airs, dBFS. Absent for an all-zero clip. */
+  peakDbfs: clipQaFinite.optional(),
+  /** Samples over full scale (|x| > 1.0): only a float clip can carry any. */
+  samplesOverFullScale: clipQaCount.optional(),
+  /** The legacy loop's own duck, dB (its -12 dB floor reads -12.04). */
+  loopDuckDb: clipQaAttenuation.optional(),
+  /** The deepest gain the render applied to fit its ceiling, dB; 0 when it
+   *  scaled nothing. Legacy and New Style scale the whole clip, so
+   *  `peakDbfs - limitDb` is the peak before it; Stem Beats rides a gain
+   *  over the overlap alone, and this is its deepest point. */
+  limitDb: clipQaAttenuation.optional(),
+  /** Kick drift in ms, one sign on every path, Hot Mix included: incoming
+   *  minus outgoing (B − A). Positive means the INCOMING kick lands late
+   *  against the outgoing one. `kickDriftMs` is the worst confident beat,
+   *  `kickDriftMedianMs` the median (compare medians across paths). Absent
+   *  without the incoming metre. */
+  kickDriftMs: clipQaFinite.optional(),
+  kickDriftMedianMs: clipQaFinite.optional(),
+  /** Beats judged with a confident lag, and judged with none (kicks further
+   *  apart than the ±80 ms search: the worst flam, not "unmeasured"). */
+  kickDriftSegments: clipQaCount.optional(),
+  kickDriftUnmatchedSegments: clipQaCount.optional(),
+  /** The same against the incoming bar grid's beats, same sign. */
+  kickDriftGridMs: clipQaFinite.optional(),
+  kickDriftGridMedianMs: clipQaFinite.optional(),
+  kickDriftGridSegments: clipQaCount.optional(),
+  kickDriftGridUnmatchedSegments: clipQaCount.optional(),
+  /** Seconds both sides' vocal (bass) stems sit above the gate at once. */
+  vocalOverlapSec: clipQaNonNegative.optional(),
+  bassOverlapSec: clipQaNonNegative.optional(),
+  /** Short-term loudness of the clip's edges against each neighbour as it
+   *  airs, dB, clip minus neighbour; `levelStepDb` is the larger in size.
+   *  Absent where the render holds under 3 s of a neighbour. */
+  levelStepOutDb: clipQaFinite.optional(),
+  levelStepInDb: clipQaFinite.optional(),
+  levelStepDb: clipQaFinite.optional(),
+  /** The deepest uncarried hole inside the clip under its edges, dB, and the
+   *  same over every window (`Raw`); `JudgedWindows` 0 means every window was
+   *  carried, so a 0 dip is measured. */
+  energyDipDb: clipQaNonNegative.optional(),
+  energyDipRawDb: clipQaNonNegative.optional(),
+  energyDipJudgedWindows: clipQaCount.optional(),
+  /** The outgoing vocal is sung through the cut (#2343). */
+  outVocalAtBlendStart: z.boolean().optional(),
+  /** What the measurement cost in the worker, ms. Not a property of the clip. */
+  measureMs: clipQaNonNegative.optional(),
+});
+
+export type ClipQa = z.infer<typeof clipQaSchema>;
+
+type ClipQaKey = Extract<keyof typeof clipQaSchema.shape, string>;
+const CLIP_QA_KEYS = Object.keys(clipQaSchema.shape) as ClipQaKey[];
+
+function pickClipQa(value: unknown, keyFor: (key: ClipQaKey) => string): ClipQa | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of CLIP_QA_KEYS) {
+    const parsed = clipQaSchema.shape[key].safeParse(raw[keyFor(key)]);
+    if (parsed.success && parsed.data !== undefined) out[key] = parsed.data;
+  }
+  return Object.keys(out).length ? (out as ClipQa) : undefined;
+}
+
+/** The worker's `qa` (snake_case), key by key: a malformed key is dropped on
+ *  its own, unknown keys are ignored, and nothing usable is undefined. */
+export function clipQaFromWire(value: unknown): ClipQa | undefined {
+  return pickClipQa(value, key => key.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`));
+}
+
+/** A stored reading (camelCase, e.g. from a saved queue), read as leniently. */
+export function parseClipQa(value: unknown): ClipQa | undefined {
+  return pickClipQa(value, key => key);
+}
+
 export const seamDropSchema = z.object({
   effect: seamEffectSchema,
   reason: z.enum(MIX_DROP_REASONS),
@@ -8190,6 +8372,11 @@ export const seamItemSchema = z.object({
   stemSeam: z.literal(true).optional(),
   /** A rendered stem clip airs right after this track. */
   stemBlend: z.literal(true).optional(),
+  /** A rendered Stem Beats clip airs right after this track. */
+  stemBeats: z.literal(true).optional(),
+  /** The clip verifier's reading of that clip (#2636 step 1, log only;
+   *  clipQaSchema above). Absent: no clip, or it was not measured. */
+  clipQa: clipQaSchema.optional(),
   /** The DJ's ask on this pick before any strip (plays.transition_ask). */
   transitionAsk: z.union([seamEffectSchema, z.literal('normal')]).optional(),
   /** Who decides each side of this track (seam-ask-policy.ts askedBySide):

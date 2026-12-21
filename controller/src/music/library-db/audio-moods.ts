@@ -24,6 +24,7 @@ import {
 import { deleteFacetRows } from './facets.js';
 import { deleteGridRow } from './grid.js';
 import { deleteStructureRow } from './structure.js';
+import { stemBeatsCuesReady } from './schema.js';
 import { touchGenreInputs } from './genre-inputs.js';
 
 // Phase one of a calibrated pass: raw cosines only, since the per-mood
@@ -327,9 +328,11 @@ export function pruneMissingTracks(liveIds: ReadonlySet<string>): number {
   const delVec = d.prepare('DELETE FROM track_vectors WHERE id = ?');
   const delAudioVec = d.prepare('DELETE FROM track_audio_vectors WHERE id = ?');
   const delBeatGrid = d.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?');
+  const delCues = stemBeatsCuesReady(d) ? d.prepare('DELETE FROM stem_beats_cues WHERE track_id = ?') : null;
   const runPrune = d.transaction((ids: string[]) => {
     for (const id of ids) {
       delBeatGrid.run(id);
+      delCues?.run(id);
       delTrack.run(id);
       delVec.run(id);
       delAudioVec.run(id);

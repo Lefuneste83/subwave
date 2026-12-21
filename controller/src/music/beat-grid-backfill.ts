@@ -4,12 +4,14 @@ import { logEvent } from '../observability/events.js';
 import * as settings from '../settings.js';
 import { quietAfterMinutes, quietGateDecision, quietOnlyEnabled, type QuietState } from './analyze-quiet-pure.js';
 import { isHeld, servedFilter } from './held-rows.js';
-import { getDb, getDbNonce } from './library-db.js';
+import { getDb, getDbNonce, getTrackLite, stemBeatsCuesReady } from './library-db.js';
+import { clearTransitionRefreshDue, transitionRefreshDueCount } from './library-db/tracks.js';
+import { cachedWholeBeatGrid, currentCuesSql, hasCueCoverage, onAirBeatGridPreparing, prepareStemBeatsCues, prepareWholeBeatGrid, wholeBeatGridEnabled, wholeBeatGridPrepareEnabled, wholeBeatGridShadow } from './whole-beat-grid.js';
+import { stemBeatsDanceGenres } from './stem-beats-eligibility.js';
 import { CURRENT_GRID_SQL, GRID_LIBRARY_ROWS_SQL, beatGridCounts, requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
-import { onAirBeatGridPreparing, prepareWholeBeatGrid, wholeBeatGridEnabled, wholeBeatGridPrepareEnabled, wholeBeatGridShadow } from './whole-beat-grid.js';
 import { config } from '../config.js';
 import { refreshCapabilities, sidecarConcurrency } from './analyzer.js';
-import { analyzerJobActive } from './analyzer-job-slot.js';
+import { analyzerJobActive, analyzerJobWaiting } from './analyzer-job-slot.js';
 import { backfillLanes, bulkLaneMayStart } from './beat-grid-backfill-policy.js';
 import { DAMAGE_HOLDS_SQL } from './beat-grid-damage-policy.js';
 import { hasGridDamageTable } from './beat-grid-damage.js';
@@ -34,12 +36,24 @@ const currentGrid = CURRENT_GRID_SQL;
 const libraryRows = GRID_LIBRARY_ROWS_SQL;
 
 type Backfill = {
+  startedAt: number;
+  endedAt?: number;
+  kind: 'beat-grid' | 'stem-beats-selection' | 'stem-beats' | 'retagged-refresh';
   status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
   total: number;
   ready: number;
   sparse: number;
   skipped: number;
   failed: number;
+  prepareCues: boolean;
+  prepareBlend: boolean;
+  cuesPrepared: number;
+  noCues: number;
+  cueSkipped: number;
+  cueFailed: number;
+  cueError: string | null;
+  lastGridMs: number | null;
+  lastCueMs: number | null;
   waiting: boolean;
   paused: boolean;
   device: 'cpu' | 'gpu' | null;
@@ -50,24 +64,29 @@ type Backfill = {
   logId: string | null;
 };
 let job: Backfill | null = null;
-let log: RunLog | null = null;
+let runLog: RunLog | null = null;
 
 export function beatGridLogSince(after: number, runId?: string | null): RunLogPage | null {
-  if (!log) return null;
-  return log.since(runId && runId !== log.runId ? 0 : after);
+  if (!runLog) return null;
+  return runLog.since(runId && runId !== runLog.runId ? 0 : after);
 }
 
 function say(kind: TaggerEventKind, text: string): void {
-  log?.event({ kind, text, at: new Date().toISOString() }, () => false);
+  runLog?.event({ kind, text, at: new Date().toISOString() }, () => false);
 }
 
 // A pure read: the counts are the stored figure (beat-grid-coverage.ts),
 // never counted here.
 export function beatGridStatus() {
+  const transitions = settings.get().transitions;
+  const newStyle = transitions.stemsEnabled !== false && transitions.stemsStyle === 'new-style';
   return {
     enabled: wholeBeatGridEnabled(), shadow: wholeBeatGridShadow(), paused: settings.get().audio.beatGridBackgroundPaused,
+    retaggedCount: transitionRefreshDueCount(),
     pickTimeDevice: settings.get().audio.beatGridPickTimeDevice,
-    counts: beatGridCounts(), job,
+    prepareCues: newStyle && transitions.newStyleStemBeats === true,
+    prepareBlend: newStyle && transitions.newStyleStemBlends === true,
+    counts: beatGridCounts(), job: job && { ...job, elapsedMs: (job.endedAt ?? Date.now()) - job.startedAt },
   };
 }
 
@@ -83,27 +102,58 @@ export function stopBeatGridBackfill() {
   return true;
 }
 
-export function startBeatGridBackfill(limit: number, refresh: boolean, maintenanceRunning: () => boolean) {
+export function startBeatGridBackfill(
+  limit: number,
+  refresh: boolean,
+  maintenanceRunning: () => boolean,
+  selectedTrackIds?: readonly string[],
+  refreshCues = false,
+  log?: (kind: 'analyze' | 'warn', message: string) => void,
+  cuesOnly = false,
+  retaggedOnly = false,
+) {
   if (job?.status === 'running' || job?.status === 'cancelling' || maintenanceRunning()) return false;
   const db = getDb();
   if (!db) return false;
   const nonce = getDbNonce();
-  const eligible = refresh ? 'g.track_id IS NOT NULL' :
+  const selected = selectedTrackIds ? [...new Set(selectedTrackIds)] : null;
+  const selectedScan = selected !== null;
+  // No cue table yet (a busy first open, schema.ts ensureStemBeatsCues): no
+  // cue work, as with Stem Beats off; the grids are still prepared.
+  const prepareCues = settings.get().transitions.stemsEnabled !== false
+    && settings.get().transitions.stemsStyle === 'new-style'
+    && settings.get().transitions.newStyleStemBeats === true
+    && stemBeatsCuesReady(db);
+  const prepareBlend = settings.get().transitions.stemsEnabled !== false
+    && settings.get().transitions.stemsStyle === 'new-style'
+    && settings.get().transitions.newStyleStemBlends === true;
+  if (((selectedScan && !retaggedOnly) || cuesOnly) && !prepareCues) return false;
+  const cueMissing = `(${currentGrid}) AND g.status = 'ready'
+    AND NOT ${currentCuesSql()}`;
+  const gridEligible = cuesOnly ? '0' : refresh ? 'g.track_id IS NOT NULL' :
     `NOT coalesce((${currentGrid}) AND g.status IN ('ready', 'sparse'), 0)`;
-  // Fork (B47): a file the analyzer judged too damaged is left out until it
-  // changes (beat-grid-damage-policy.ts); a refresh re-measures stored grids
-  // only, which such a file never has.
+  const cueEligible = prepareCues ? (cuesOnly && refreshCues
+    ? `(${currentGrid}) AND g.status = 'ready'`
+    : cueMissing) : '0';
+  const eligible = `(${gridEligible}) OR (${cueEligible})`;
+  // Fork (B47): a file the analyzer judged too damaged is left out of grid
+  // work until it changes (beat-grid-damage-policy.ts); a refresh re-measures
+  // stored grids only, which such a file never has.
   const damageHeld = !refresh && hasGridDamageTable(db) ? DAMAGE_HOLDS_SQL : '0';
   const logId = `beat-grids-${Date.now().toString(36)}`;
   const run: Backfill = {
+    startedAt: Date.now(),
+    kind: retaggedOnly ? 'retagged-refresh' : cuesOnly ? 'stem-beats' : selectedScan ? 'stem-beats-selection' : 'beat-grid',
     status: 'running', total: 0, ready: 0, sparse: 0, skipped: 0, failed: 0,
+    prepareCues, prepareBlend, cuesPrepared: 0, noCues: 0, cueSkipped: 0, cueFailed: 0, cueError: null, lastGridMs: null, lastCueMs: null,
     waiting: false, paused: false, device: null, fallbackReason: null, error: null, logId,
   };
   job = run;
-  log?.close();
-  log = new RunLog({ runId: logId, holdMs: 0 });
-  say('info', refresh ? 'Re-measuring beat grids: finding tracks…' : 'Preparing beat grids: finding eligible tracks…');
-  const label = (id: string) => {
+  runLog?.close();
+  runLog = new RunLog({ runId: logId, holdMs: 0 });
+  say('info', cuesOnly ? 'Preparing Stem Beats cues: finding tracks…'
+    : refresh ? 'Re-measuring beat grids: finding tracks…' : 'Preparing beat grids: finding eligible tracks…');
+  const nameOf = (id: string) => {
     try {
       const row = db.prepare('SELECT artist, title FROM tracks WHERE id = ?').get(id) as { artist: string | null; title: string | null } | undefined;
       return row ? `${row.artist || 'Unknown artist'} – ${row.title || id}` : id;
@@ -120,44 +170,70 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
     waitSaid = reason;
   };
   const report = (id: string, result: BackfillLineResult, elapsedMs: number) => {
-    const line = backfillLine(label(id), result, elapsedMs);
+    const line = backfillLine(nameOf(id), result, elapsedMs);
     say(line.kind, line.text);
     if (line.fallback) say('warning', line.fallback);
   };
   void (async () => {
     let quiet: QuietState = { quietSince: null };
+    let cueAnalyzerUnavailable = false;
     try {
-      const window = db.prepare(`SELECT t.rowid, t.id, (${eligible}) AS eligible, (${damageHeld}) AS held
+      const window = db.prepare(`SELECT t.rowid, t.id, (${eligible}) AS eligible,
+          (${gridEligible}) AS gridEligible, (${cueEligible}) AS cueEligible, (${damageHeld}) AS held
         ${libraryRows} WHERE t.rowid > ? ORDER BY t.rowid LIMIT 64`);
+      const trackNames = db.prepare('SELECT title, artist FROM tracks WHERE id = ?');
       const served = servedFilter();
       const ids: string[] = [];
       let damaged = 0;
-      let from = 0;
-      while (run.status === 'running' && (limit === 0 || ids.length < limit)) {
-        await yieldTurn();
-        if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
-        const rows = window.all(from) as { rowid: number; id: string; eligible: number | null; held: number | null }[];
-        if (!rows.length) break;
-        from = rows[rows.length - 1].rowid;
-        for (const row of rows) {
-          if (!row.eligible || (served && !served(row.id))) continue;
-          if (row.held) damaged++;
-          else ids.push(row.id);
+      if (selected) {
+        for (const chunk of Array.from({ length: Math.ceil(selected.length / 500) }, (_, i) => selected.slice(i * 500, i * 500 + 500))) {
+          if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
+          if (!chunk.length) continue;
+          const placeholders = chunk.map(() => '?').join(',');
+          const found = db.prepare(`SELECT id FROM tracks WHERE id IN (${placeholders})`).pluck().all(...chunk) as string[];
+          ids.push(...found.filter(id => !served || served(id)));
+        }
+      } else {
+        let from = 0;
+        while (run.status === 'running' && (limit === 0 || ids.length < limit)) {
+          await yieldTurn();
+          if (db !== getDb() || nonce !== getDbNonce()) throw new Error('The library changed.');
+          const rows = window.all(from) as { rowid: number; id: string; eligible: number | null; gridEligible: number | null; cueEligible: number | null; held: number | null }[];
+          if (!rows.length) break;
+          from = rows[rows.length - 1].rowid;
+          for (const row of rows) {
+            if (!row.eligible || (served && !served(row.id))) continue;
+            // Fork (B47): a damage hold only ever stops grid work.
+            if (row.held && !row.cueEligible) { damaged++; continue; }
+            if (row.gridEligible || !row.cueEligible) {
+              ids.push(row.id);
+              continue;
+            }
+            const info = getTrackLite(row.id);
+            if (info?.bpm != null && info.bpm >= 90 && info.bpm <= 180 && stemBeatsDanceGenres(info.genres)) {
+              const grid = cachedWholeBeatGrid(row.id);
+              if (grid && hasCueCoverage(grid)) ids.push(row.id);
+            }
+          }
         }
       }
-      if (limit > 0) ids.length = Math.min(ids.length, limit);
+      if (!selected && limit > 0) ids.length = Math.min(ids.length, limit);
       run.total = ids.length;
-      // Fork: one lane per configured analyzer worker (beat-grid-backfill-policy.ts).
-      await refreshCapabilities().catch(() => {});
-      const lanes = backfillLanes(config.analyzer.concurrency, sidecarConcurrency());
+      log?.('analyze', `${cuesOnly ? 'Stem Beats cue preparation' : selectedScan ? 'Selected transition prep' : 'Transition-data backfill'}: ${run.total} track(s)${prepareCues && !cuesOnly ? ' with Stem Beats cue preparation' : ''}${prepareBlend && !cuesOnly ? ' with Stem Blend grid support' : ''}`);
+      // Fork: one lane per configured analyzer worker (beat-grid-backfill-policy.ts),
+      // for the plain grid backfill only. A run with cue work (Stem Beats), a
+      // selection or a retagged refresh keeps upstream's one-track-at-a-time loop.
+      const plainGrids = !prepareCues && !cuesOnly && !selectedScan && !retaggedOnly;
+      if (plainGrids) await refreshCapabilities().catch(() => {});
+      const lanes = plainGrids ? backfillLanes(config.analyzer.concurrency, sidecarConcurrency()) : 1;
       logEvent('beatGrid.backfillStarted', { total: ids.length, lanes, refresh, ...(damaged ? { damagedHeld: damaged } : {}) });
-      say('info', `${ids.length.toLocaleString('en')} track${ids.length === 1 ? '' : 's'} to ${refresh ? 're-measure' : 'measure'}, ${lanes} at a time.`);
+      say('info', `${ids.length.toLocaleString('en')} track${ids.length === 1 ? '' : 's'} to ${cuesOnly ? 'prepare cues for' : refresh ? 're-measure' : 'measure'}, ${lanes} at a time.`);
       if (damaged) {
         say('info', `${damaged.toLocaleString('en')} track${damaged === 1 ? '' : 's'} left out: too damaged to measure, file unchanged since (Damaged files report).`);
       }
-      // Gates every lane reads before it starts a track: pause, quiet times,
-      // a running maintenance job, and (bulk lanes) on-air analyzer work.
-      const gate = async (bulk: boolean): Promise<boolean> => {
+      // Gates every bulk lane reads before it starts a track: pause, quiet
+      // times, a running maintenance job, and on-air analyzer work.
+      const gate = async (): Promise<boolean> => {
         if (db !== getDb() || nonce !== getDbNonce() || !wholeBeatGridPrepareEnabled()) {
           throw new Error('The library or Beat This configuration changed.');
         }
@@ -166,19 +242,20 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
         const count = enabled ? await probeListenerCount() : null;
         const decision = quietGateDecision(quiet, { enabled, count, now: Date.now(), quietAfterMs: quietAfterMinutes(audio) * 60_000 });
         quiet = decision.state;
-        const onAir = bulk && !bulkLaneMayStart({
-          onAirGridPreparing: onAirBeatGridPreparing(), pickTimeStemsRunning: analyzerJobActive('pick-time-stems'),
+        const onAir = !bulkLaneMayStart({
+          onAirGridPreparing: onAirBeatGridPreparing() || analyzerJobWaiting('pick-time-grid'),
+          pickTimeStemsRunning: analyzerJobActive('pick-time-stems'),
         });
         const busy = maintenanceRunning();
         run.waiting = run.paused || !decision.proceed || busy || onAir;
         sayWait(run.paused ? 'paused' : !decision.proceed ? 'quiet' : busy ? 'maintenance' : onAir ? 'on-air' : null);
         return !run.waiting;
       };
-      // One track: 'again' when it has to wait and retry, 'done' otherwise.
-      const measure = async (id: string, bulk: boolean): Promise<'again' | 'done'> => {
-        if (isHeld(id)) { run.skipped++; say('info', `Skipped · ${label(id)} · held back by a library walk`); return 'done'; }
+      // One bulk track: 'again' when it has to wait and retry, 'done' otherwise.
+      const measure = async (id: string): Promise<'again' | 'done'> => {
+        if (isHeld(id)) { run.skipped++; say('info', `Skipped · ${nameOf(id)} · held back by a library walk`); return 'done'; }
         const started = performance.now();
-        const result = await prepareWholeBeatGrid(id, 'gpu', refresh, { bulk })
+        const result = await prepareWholeBeatGrid(id, 'gpu', refresh, 'beat-grid', undefined, { bulk: true })
           .catch(() => ({ outcome: 'failed' as const, reason: 'Analysis request failed.' }));
         if (result.outcome === 'conflict' && (result.code === 'grid-busy' || result.code === 'stems-busy')) {
           if (result.code === 'stems-busy') run.waiting = true;
@@ -187,6 +264,7 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
         }
         if (result.outcome === 'unavailable') throw new Error(result.reason);
         if (result.outcome === 'measured') {
+          run.lastGridMs = Math.round(performance.now() - started);
           if (result.grid.status === 'ready') run.ready++;
           else run.sparse++;
           run.device = result.device ?? null;
@@ -199,7 +277,7 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
           fallbackReason: 'fallbackReason' in result ? result.fallbackReason : null,
           reason: 'reason' in result ? result.reason : null,
           decodeError: 'decodeError' in result ? result.decodeError ?? null : null,
-          ...(lanes > 1 ? { lanes } : {}),
+          lanes,
         });
         report(id, result, performance.now() - started);
         return 'done';
@@ -212,11 +290,11 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
         const lane = async () => {
           try {
             while (going()) {
-              if (!(await gate(true))) { await delay(waitMs); continue; }
+              if (!(await gate())) { await delay(waitMs); continue; }
               if (!going() || next >= ids.length) return;
               const id = ids[next++];
-              while (going() && (await measure(id, true)) === 'again') {
-                while (going() && !(await gate(true))) await delay(waitMs);
+              while (going() && (await measure(id)) === 'again') {
+                while (going() && !(await gate())) await delay(waitMs);
               }
             }
           } catch (error) {
@@ -225,66 +303,204 @@ export function startBeatGridBackfill(limit: number, refresh: boolean, maintenan
         };
         await Promise.all(Array.from({ length: lanes }, lane));
         if (failure !== null) throw failure;
-      } else {
-        for (const id of ids) {
-          while (run.status === 'running') {
-            if (db !== getDb() || nonce !== getDbNonce() || !wholeBeatGridPrepareEnabled()) {
-              throw new Error('The library or Beat This configuration changed.');
+      } else for (const id of ids) {
+        while (run.status === 'running') {
+          if (db !== getDb() || nonce !== getDbNonce() || !wholeBeatGridPrepareEnabled()) {
+            throw new Error('The library or Beat This configuration changed.');
+          }
+          const audio = settings.get().audio;
+          const enabled = quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio);
+          const count = enabled ? await probeListenerCount() : null;
+          const decision = quietGateDecision(quiet, { enabled, count, now: Date.now(), quietAfterMs: quietAfterMinutes(audio) * 60_000 });
+          quiet = decision.state;
+          const busy = maintenanceRunning();
+          run.waiting = run.paused || !decision.proceed || busy;
+          sayWait(run.paused ? 'paused' : !decision.proceed ? 'quiet' : busy ? 'maintenance' : null);
+          if (run.waiting) { await delay(waitMs); continue; }
+          if (run.status !== 'running') break;
+          if (isHeld(id)) { run.skipped++; if (cuesOnly) run.cueSkipped++; say('info', `Skipped · ${nameOf(id)} · held back by a library walk`); break; }
+          const track = trackNames.get(id) as { title: string | null; artist: string | null } | undefined;
+          const label = [track?.title, track?.artist].filter(Boolean).join(' — ') || id;
+          const started = performance.now();
+          if (cuesOnly) {
+            if (settings.get().transitions.stemsEnabled === false
+                || settings.get().transitions.stemsStyle !== 'new-style'
+                || settings.get().transitions.newStyleStemBeats !== true) {
+              throw new Error('New Style Stem Beats was turned off.');
             }
-            const audio = settings.get().audio;
-            const enabled = quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio);
-            const count = enabled ? await probeListenerCount() : null;
-            const decision = quietGateDecision(quiet, { enabled, count, now: Date.now(), quietAfterMs: quietAfterMinutes(audio) * 60_000 });
-            quiet = decision.state;
-            const busy = maintenanceRunning();
-            run.waiting = run.paused || !decision.proceed || busy;
-            sayWait(run.paused ? 'paused' : !decision.proceed ? 'quiet' : busy ? 'maintenance' : null);
-            if (run.waiting) { await delay(waitMs); continue; }
-            if (run.status !== 'running') break;
-            if (isHeld(id)) { run.skipped++; say('info', `Skipped · ${label(id)} · held back by a library walk`); break; }
-            const started = performance.now();
-            const result = await prepareWholeBeatGrid(id, 'gpu', refresh).catch(() => ({ outcome: 'failed' as const, reason: 'Analysis request failed.' }));
-            if (result.outcome === 'conflict' && result.code === 'grid-busy') {
-              await delay(waitMs);
-              continue;
+            const info = getTrackLite(id);
+            if (info?.bpm == null || info.bpm < 90 || info.bpm > 180 || !stemBeatsDanceGenres(info.genres)) {
+              run.cueSkipped++; run.skipped++;
+              log?.('analyze', `Stem Beats cue prep skipped for ${label}: not eligible`);
+              break;
             }
-            if (result.outcome === 'conflict' && result.code === 'stems-busy') {
+            if (cueAnalyzerUnavailable) {
+              run.cueSkipped++; run.skipped++;
+              break;
+            }
+            let cues: Awaited<ReturnType<typeof prepareStemBeatsCues>>;
+            log?.('analyze', `Stem Beats cues: preparing ${label}`);
+            do {
+              const attemptStarted = performance.now();
+              cues = await prepareStemBeatsCues(id, refreshCues)
+                .catch(() => ({ outcome: 'failed' as const, reason: 'Cue analysis request failed.' }));
+              if (cues.outcome === 'measured') run.lastCueMs = Math.round(performance.now() - attemptStarted);
+              if (cues.outcome !== 'conflict' || (cues.code !== 'grid-busy' && cues.code !== 'stems-busy')) break;
               run.waiting = true;
               await delay(waitMs);
-              continue;
+            } while (run.status === 'running');
+            run.waiting = false;
+            if (run.status !== 'running' && cues.outcome === 'conflict') break;
+            if (cues.outcome === 'measured' || cues.outcome === 'reused') {
+              const incoming = cues.cues.incoming.length;
+              const outgoing = cues.cues.outgoing.length;
+              if (incoming || outgoing) { run.cuesPrepared++; run.ready++; }
+              else { run.noCues++; run.sparse++; }
+              log?.('analyze', incoming || outgoing
+                ? `Stem Beats cues ready for ${label} (${incoming} incoming, ${outgoing} outgoing)`
+                : `Stem Beats cue scan found no cues for ${label}`);
+            } else if (cues.outcome === 'missing' || cues.outcome === 'conflict') {
+              run.cueSkipped++; run.skipped++;
+              log?.('analyze', `Stem Beats cue prep skipped for ${label}${'reason' in cues ? `: ${cues.reason}` : ''}`);
+            } else {
+              run.cueFailed++; run.failed++;
+              if (cues.outcome === 'unavailable') {
+                cueAnalyzerUnavailable = true;
+                run.cueError = cues.reason;
+              }
+              log?.('warn', `Stem Beats cue prep ${cues.outcome} for ${label}${'reason' in cues ? `: ${cues.reason}` : ''}`);
             }
-            if (result.outcome === 'unavailable') throw new Error(result.reason);
-            if (result.outcome === 'measured') {
-              if (result.grid.status === 'ready') run.ready++;
-              else run.sparse++;
-              run.device = result.device ?? null;
-              run.fallbackReason = result.fallbackReason ?? null;
-            } else if (result.outcome === 'reused' || result.outcome === 'missing') run.skipped++;
-            else run.failed++;
-            logEvent('beatGrid.backfillTrack', {
-              trackId: id, elapsedMs: Math.round(performance.now() - started), outcome: result.outcome,
-              device: 'device' in result ? result.device : null,
-              fallbackReason: 'fallbackReason' in result ? result.fallbackReason : null,
-              reason: 'reason' in result ? result.reason : null,
-              decodeError: 'decodeError' in result ? result.decodeError ?? null : null,
+            logEvent('stemBeats.backfillCues', {
+              trackId: id, elapsedMs: Math.round(performance.now() - started), outcome: cues.outcome,
+              incoming: 'cues' in cues ? cues.cues.incoming.length : null,
+              outgoing: 'cues' in cues ? cues.cues.outgoing.length : null,
+              reason: 'reason' in cues ? cues.reason : null,
             });
-            report(id, result, performance.now() - started);
-            // Give the now-playing watcher a chance to claim the slot.
             if (run.status === 'running') await delay(yieldMs);
             break;
           }
-          if (run.status !== 'running') break;
+          log?.('analyze', `Whole-track beat grid: preparing ${label}`);
+          const result = await prepareWholeBeatGrid(id, 'gpu', retaggedOnly || (!selectedScan && refresh)).catch(() => ({ outcome: 'failed' as const, reason: 'Analysis request failed.' }));
+          const gridElapsedMs = Math.round(performance.now() - started);
+          if (result.outcome === 'conflict' && (result.code === 'grid-busy' || result.code === 'stems-busy')) {
+            run.waiting = true;
+            await delay(waitMs);
+            continue;
+          }
+          log?.(result.outcome === 'failed' || result.outcome === 'unavailable' ? 'warn' : 'analyze',
+            result.outcome === 'measured' || result.outcome === 'reused'
+              ? `Whole-track beat grid ${result.grid.status} for ${label}${'device' in result && result.device ? ` (${result.device})` : ''}`
+              : `Whole-track beat grid ${result.outcome} for ${label}${'reason' in result ? `: ${result.reason}` : ''}`);
+          if (result.outcome === 'unavailable') throw new Error(result.reason);
+          if (result.outcome === 'measured') {
+            run.lastGridMs = gridElapsedMs;
+            if (result.grid.status === 'ready') run.ready++;
+            else run.sparse++;
+            run.device = result.device ?? null;
+            run.fallbackReason = result.fallbackReason ?? null;
+          } else if (result.outcome === 'reused') {
+            if (selectedScan && result.grid.status === 'ready') run.ready++;
+            else run.skipped++;
+          } else if (result.outcome === 'missing') run.skipped++;
+          else run.failed++;
+          let cuesRefreshed = false;
+          if ((result.outcome === 'measured' || result.outcome === 'reused') && result.grid.status === 'ready' && prepareCues) {
+            const info = getTrackLite(id);
+            if (info?.bpm == null || info.bpm < 90 || info.bpm > 180 || !stemBeatsDanceGenres(info.genres)) {
+              run.cueSkipped++;
+            } else if (settings.get().transitions.stemsEnabled === false
+              || settings.get().transitions.stemsStyle !== 'new-style'
+              || settings.get().transitions.newStyleStemBeats !== true) {
+              run.cueSkipped++;
+            } else if (cueAnalyzerUnavailable) {
+              run.cueSkipped++;
+            } else {
+              const cuesStarted = performance.now();
+              log?.('analyze', `Stem Beats cues: preparing ${label}`);
+              let cues: Awaited<ReturnType<typeof prepareStemBeatsCues>>;
+              do {
+                const attemptStarted = performance.now();
+                cues = await prepareStemBeatsCues(id, retaggedOnly || (selectedScan && refreshCues))
+                  .catch(() => ({ outcome: 'failed' as const, reason: 'Cue analysis request failed.' }));
+                if (cues.outcome === 'measured') run.lastCueMs = Math.round(performance.now() - attemptStarted);
+                if (cues.outcome !== 'conflict' || (cues.code !== 'grid-busy' && cues.code !== 'stems-busy')) break;
+                run.waiting = true;
+                await delay(waitMs);
+              } while (run.status === 'running');
+              run.waiting = false;
+              if (run.status !== 'running' && cues.outcome === 'conflict') {
+                // The user stopped the job while it waited for the analyzer;
+                // this is unfinished cue work, not a failed cue measurement.
+              } else if (cues.outcome === 'measured' || cues.outcome === 'reused') {
+                cuesRefreshed = true;
+                if (cues.cues.incoming.length || cues.cues.outgoing.length) run.cuesPrepared++;
+                else run.noCues++;
+              } else if (cues.outcome === 'conflict' && cues.code === 'coverage') {
+                run.cueSkipped++;
+              } else if (cues.outcome === 'unavailable') {
+                cueAnalyzerUnavailable = true;
+                run.cueError = cues.reason;
+                run.cueFailed++;
+              } else {
+                run.cueFailed++;
+              }
+              if (cues.outcome === 'measured' || cues.outcome === 'reused') {
+                const incoming = cues.cues.incoming.length;
+                const outgoing = cues.cues.outgoing.length;
+                log?.('analyze', incoming || outgoing
+                  ? `Stem Beats cues ready for ${label} (${incoming} incoming, ${outgoing} outgoing)`
+                  : `Stem Beats cue scan found no cues for ${label}`);
+              } else if (run.status === 'running') {
+                log?.('warn', `Stem Beats cue prep ${cues.outcome} for ${label}${'reason' in cues ? `: ${cues.reason}` : ''}`);
+              }
+              logEvent('stemBeats.backfillCues', {
+                trackId: id, elapsedMs: Math.round(performance.now() - cuesStarted),
+                outcome: cues.outcome,
+                incoming: 'cues' in cues ? cues.cues.incoming.length : null,
+                outgoing: 'cues' in cues ? cues.cues.outgoing.length : null,
+                reason: 'reason' in cues ? cues.reason : null,
+              });
+            }
+          }
+          if (retaggedOnly && (result.outcome === 'measured' || result.outcome === 'reused')) {
+            let complete = true;
+            if (prepareCues && result.grid.status === 'ready') {
+              const info = getTrackLite(id);
+              const eligibleForCues = info?.bpm != null && info.bpm >= 90 && info.bpm <= 180 && stemBeatsDanceGenres(info.genres);
+              if (eligibleForCues) complete = cuesRefreshed;
+            }
+            if (complete) clearTransitionRefreshDue(id);
+          }
+          logEvent('beatGrid.backfillTrack', {
+            trackId: id, elapsedMs: gridElapsedMs, outcome: result.outcome,
+            device: 'device' in result ? result.device : null,
+            fallbackReason: 'fallbackReason' in result ? result.fallbackReason : null,
+            reason: 'reason' in result ? result.reason : null,
+            decodeError: 'decodeError' in result ? result.decodeError ?? null : null,
+          });
+          report(id, result, gridElapsedMs);
+          // Give the now-playing watcher a chance to claim the slot.
+          if (run.status === 'running') await delay(yieldMs);
+          break;
         }
+        if (run.status !== 'running') break;
       }
       const cancelled = run.status === 'cancelling';
       run.status = cancelled ? 'cancelled' : 'complete';
-      say(cancelled ? 'warning' : 'success', `${cancelled ? 'Cancelled' : 'Done'}: ${run.ready} ready, ${run.sparse} no usable grid, ${run.skipped} skipped, ${run.failed} failed.`);
+      say(cancelled ? 'warning' : 'success', run.kind === 'stem-beats'
+        ? `${cancelled ? 'Cancelled' : 'Done'}: ${run.cuesPrepared} cue-ready, ${run.noCues} no cues, ${run.cueSkipped} skipped, ${run.cueFailed} failed.`
+        : `${cancelled ? 'Cancelled' : 'Done'}: ${run.ready} ready, ${run.sparse} no usable grid, ${run.skipped} skipped, ${run.failed} failed.`);
+      log?.('analyze', run.kind === 'stem-beats'
+        ? `Stem Beats cue job ${run.status}: ${run.cuesPrepared} cue-ready, ${run.noCues} no cues, ${run.cueSkipped} skipped, ${run.cueFailed} failed`
+        : `Transition-data job ${run.status}: ${run.ready} grids ready, ${run.sparse} sparse, ${run.skipped} skipped, ${run.failed} failed${run.prepareCues ? `; Stem Beats cues ${run.cuesPrepared} ready, ${run.noCues} empty, ${run.cueSkipped} skipped, ${run.cueFailed} failed` : ''}${run.prepareBlend ? '; Stem Blend timing uses the shared whole-track grids and saved acoustic outro cues' : ''}`);
     } catch (error) {
       run.status = 'failed';
-      run.error = error instanceof Error ? error.message : 'Beat grid backfill failed.';
+      run.error = error instanceof Error ? error.message : 'Library preparation failed.';
+      log?.('warn', `${run.kind === 'stem-beats' ? 'Stem Beats cue' : 'Transition-data'} job failed: ${run.error}`);
       say('error', `Stopped: ${run.error}`);
     } finally {
-      log?.close();
+      run.endedAt = Date.now();
+      runLog?.close();
       run.waiting = false;
       requestBeatGridCoverageRefresh({ now: true });
     }

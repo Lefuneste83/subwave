@@ -1621,6 +1621,12 @@ SITE_URL=
 # hands it state/router/config.json and state/router/data; change both together.
 # ROUTER_UID=1000
 # ROUTER_GID=1000
+# Admin → Music source can install a source plugin from a GitHub link: it is
+# fetched, shown for review, and installed only when you confirm. A plugin is
+# code that runs in the router, so the admin password is then enough to run
+# code there. Set this to take that away and keep installs to the CLI and a
+# root copy on the host. Compose reads it at recreate, not at restart.
+# MUSIC_PLUGIN_INSTALL=off
 # TTS_SPEED=0.85
 # Routine fallback refresh uses hourly minute-step cadence, rotated off :00/:02:
 # default 60 (and values >=60) runs hourly at :07, not every N elapsed minutes.
@@ -1978,4 +1984,4 @@ SITE_URL=
 
 // cli/package.json#version (embedded so the compiled binary can self-identify
 // — used by `subwave --version`).
-export const CLI_VERSION = `1.37.0`; // x-release-please-version
+export const CLI_VERSION = `1.38.0`; // x-release-please-version

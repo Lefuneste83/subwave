@@ -16,9 +16,6 @@ import {
   SlidersHorizontal,
   Terminal,
   BookOpen,
-  Apple,
-  Smartphone,
-  Monitor,
   Users,
   Headphones,
   Plug,
@@ -112,6 +109,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
+import ListenMenu from './ListenMenu';
 import { DiscMark } from '../../lib/discMark';
 import { fmtClock, fmtStationDateTime } from '../../lib/format';
 import { animate as motionAnimate } from 'motion/react';
@@ -166,6 +164,7 @@ const NAV_SECTIONS: NavSection[] = [
         label: 'Library',
         icon: Disc3,
         children: [
+          { href: '/admin/library/stems', id: 'library-stems', label: 'Stems', icon: AudioLines },
           { href: '/admin/playlists', id: 'playlists', label: 'Playlists', icon: ListMusic },
           { href: '/observatory', id: 'observatory', label: 'Observatory', icon: Telescope },
         ],
@@ -232,8 +231,8 @@ const NAV_SECTIONS: NavSection[] = [
         label: 'Music source',
         icon: Music2,
         children: [
-          { href: '/admin/music?tab=source', id: 'music-source', label: 'Source', icon: Music2, tab: 'source', defaultTab: true },
-          { href: '/admin/music?tab=channels', id: 'music-channels', label: 'Channels', icon: Cable, tab: 'channels' },
+          { href: '/admin/music?tab=channels', id: 'music-channels', label: 'Channels', icon: Cable, tab: 'channels', defaultTab: true },
+          { href: '/admin/music?tab=source', id: 'music-source', label: 'Source', icon: Music2, tab: 'source' },
           { href: '/admin/music?tab=signal', id: 'music-signal', label: 'Signal path', icon: Activity, tab: 'signal' },
           { href: '/admin/music?tab=matrix', id: 'music-matrix', label: 'Service matrix', icon: Grid3x3, tab: 'matrix' },
         ],
@@ -241,26 +240,6 @@ const NAV_SECTIONS: NavSection[] = [
       { href: '/admin/settings', id: 'settings', label: 'Settings', icon: SlidersHorizontal },
       { href: '/admin/debug', id: 'debug', label: 'Debug', icon: Terminal },
     ],
-  },
-];
-
-interface AppLink {
-  href: string;
-  label: string;
-  icon: NavIcon;
-}
-
-const APP_LINKS: AppLink[] = [
-  { href: 'https://apps.apple.com/app/sub-wave/id6778786696', label: 'iOS app', icon: Apple },
-  {
-    href: 'https://play.google.com/store/apps/details?id=com.getsubwave.app',
-    label: 'Android app',
-    icon: Smartphone,
-  },
-  {
-    href: 'https://github.com/getsubwave/subwave-desktop/releases/latest',
-    label: 'Desktop app',
-    icon: Monitor,
   },
 ];
 
@@ -818,38 +797,7 @@ function TopBar({
           <span className="caption">DJ Doc</span>
         </Link>
         <ThemeSwitcher variant="admin" />
-        {/* Disable Radix scroll locking to avoid shifting the sticky header. */}
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger
-            className="caption inline-flex min-h-9 cursor-pointer items-center gap-1 text-muted focus:outline-none sm:min-h-0"
-            aria-label="Listen and get the app"
-            title="Listen"
-          >
-            <Headphones size={15} strokeWidth={2} aria-hidden="true" />
-            <ChevronDown size={11} strokeWidth={2} aria-hidden="true" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-[11rem]">
-            <DropdownMenuGroup>
-              <DropdownMenuItem asChild>
-                <Link href="/listen" target="_blank" rel="noopener noreferrer">
-                  <Headphones aria-hidden="true" />
-                  Listen in browser
-                </Link>
-              </DropdownMenuItem>
-              {APP_LINKS.map(app => {
-                const Icon = app.icon;
-                return (
-                  <DropdownMenuItem asChild key={app.href}>
-                    <a href={app.href} target="_blank" rel="noopener noreferrer">
-                      <Icon aria-hidden="true" />
-                      {app.label}
-                    </a>
-                  </DropdownMenuItem>
-                );
-              })}
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <ListenMenu />
       </span>
     </header>
   );
