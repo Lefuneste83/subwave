@@ -52,6 +52,7 @@ router.post('/settings/tts/preview', requireAdmin, async (req, res) => {
       voiceStyle: typeof body.voiceStyle === 'string' ? body.voiceStyle : undefined,
       text: typeof body.text === 'string' ? body.text : undefined,
       corrections: Array.isArray(body.corrections) ? body.corrections : undefined,
+      correctionLanguage: typeof body.correctionLanguage === 'string' ? body.correctionLanguage : undefined,
       voiceSettings: (body.voiceSettings && typeof body.voiceSettings === 'object')
         ? body.voiceSettings
         : undefined,

@@ -18,7 +18,7 @@ import {
   type FacetCell,
 } from './library-db/facets.js';
 import { MAX_ANALYSIS_FAILURES, analysisRetryAllowed, tailVocalBackfillAvailable } from './analyze-capability.js';
-import { yearRetryDue } from './original-year-policy.js';
+import { yearDue } from './original-year-policy.js';
 
 export type { FacetCell };
 
@@ -52,9 +52,6 @@ export interface PlanCapabilities {
   // The whole-file facets (loudness v2, edges): an analyzer with ffmpeg that
   // knows them. Absent/null = unknown (planned, flagged).
   wholeFile?: boolean | null;
-  // MusicBrainz year lookups (settings.embedding.enrichment.originalYear).
-  // Absent = on, the setting's own default.
-  yearLookups?: boolean;
   // Whole-file loudness answers carry the short-term curve. A v2 figure stored
   // without one (`no-curve`) is re-planned only on `=== true`: an analyzer that
   // predates the curve would answer without it again, every run.
@@ -66,10 +63,19 @@ export interface PlanCapabilities {
   // The per-bar structure (library-db/structure.ts). Planned only on `=== true`,
   // the grid's rule: an analyzer that predates the facet would refuse it.
   structure?: boolean | null;
+  // They carry the 25 ms levels too (loudness v3). A figure stored without
+  // them (`no-fine`) is re-planned only on `=== true`, the same rule.
+  fineLevels?: boolean | null;
   // Tail answers carry the tail's loudness curve (tail v3). A placed tail
   // stored without one (`no-curve`) is re-planned only on `=== true`, the
   // same rule as loudness.
   tailLoudnessCurve?: boolean | null;
+  // MusicBrainz year lookups (settings.embedding.enrichment.originalYear).
+  // Absent = on, the setting's own default.
+  yearLookups?: boolean;
+  // Days before a not-found year is due again (enrichment.originalYearRetryDays).
+  // Absent = nothing expires.
+  yearRetryDays?: number;
 }
 
 export interface PlanInput {
@@ -114,7 +120,7 @@ export interface WorkItem {
 // 'no-grid': the analyzer does not positively report the beat grid; for the
 // structure, the track has no grid to measure its bars on (not due).
 // 'no-structure': the analyzer does not positively report the structure.
-export type SkipReason = 'no-clap' | 'no-demucs' | 'no-tail-vocal' | 'no-whole-file' | 'no-curve' | 'no-edges' | 'no-grid' | 'no-structure' | 'year-known' | 'year-off' | 'limit' | 'stem-scan' | 'stem-budget';
+export type SkipReason = 'no-clap' | 'no-demucs' | 'no-tail-vocal' | 'no-whole-file' | 'no-curve' | 'no-fine' | 'no-edges' | 'no-grid' | 'no-structure' | 'year-known' | 'year-off' | 'limit' | 'stem-scan' | 'stem-budget';
 
 export interface FacetPlanCount {
   facet: Facet;
@@ -137,9 +143,9 @@ export interface AcousticsPlan {
   warnings: string[];
 }
 
-export function matchesWhere(cell: FacetCell | undefined, facet: Facet, where: Where, now = Date.now()): boolean {
+export function matchesWhere(cell: FacetCell | undefined, facet: Facet, where: Where, now = Date.now(), yearRetryDays = 0): boolean {
   const current = FACET_VERSIONS[facet];
-  if (facet === 'year') return yearMatchesWhere(cell, where, now);
+  if (facet === 'year') return yearMatchesWhere(cell, where, now, yearRetryDays);
   switch (where.kind) {
     case 'all':
       return true;
@@ -167,8 +173,9 @@ export function matchesWhere(cell: FacetCell | undefined, facet: Facet, where: W
 
 // The year facet's own selection: a lookup has no analysis failure count, and a
 // failed one is retried on the delays in original-year-policy.ts, not on the
-// next run. `--where failed` takes every failed lookup, exhausted or not.
-function yearMatchesWhere(cell: FacetCell | undefined, where: Where, now: number): boolean {
+// next run. 'needs' is that module's yearDue, the rule the automatic passes ask.
+// `--where failed` takes every failed lookup, exhausted or not.
+function yearMatchesWhere(cell: FacetCell | undefined, where: Where, now: number, retryDays: number): boolean {
   const current = FACET_VERSIONS.year;
   switch (where.kind) {
     case 'all':
@@ -184,8 +191,7 @@ function yearMatchesWhere(cell: FacetCell | undefined, where: Where, now: number
         (!where.reason || (cell.reason ?? '').toLowerCase().includes(where.reason.toLowerCase()));
     case 'needs':
     default:
-      return !cell || cell.version < current ||
-        (cell.status === 'failed' && yearRetryDue(cell.attempts, cell.at, now));
+      return yearDue(cell, { now, retryDays, version: current }) != null;
   }
 }
 
@@ -304,6 +310,8 @@ export function planAcoustics(input: PlanInput): AcousticsPlan {
     // An analyzer without them would answer `loudness` with a window figure
     // (still due) and `edges` not at all: a guaranteed no-op.
     if (WHOLE_FILE_FACETS.includes(f) && input.capabilities.wholeFile === false) return 'no-whole-file';
+    if (f === 'loudness' && cell?.reason === 'no-curve' && input.capabilities.loudnessCurve !== true) return 'no-curve';
+    if (f === 'loudness' && cell?.reason === 'no-fine' && input.capabilities.fineLevels !== true) return 'no-fine';
     if (f === 'grid' && input.capabilities.grid !== true) return 'no-grid';
     if (f === 'structure' && input.capabilities.structure !== true) return 'no-structure';
     // Measured on the track's grid (a no-bars grid has settled the row already).
@@ -325,7 +333,7 @@ export function planAcoustics(input: PlanInput): AcousticsPlan {
     const state = input.state.get(id) ?? empty;
     const picked: Facet[] = [];
     for (const f of facets) {
-      if (!matchesWhere(state.get(f), f, input.where, now)) continue;
+      if (!matchesWhere(state.get(f), f, input.where, now, input.capabilities.yearRetryDays)) continue;
       counts.get(f)!.matched += 1;
       const why = unavailable(f, state.get(f), id);
       if (why) {

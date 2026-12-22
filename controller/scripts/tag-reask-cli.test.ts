@@ -9,7 +9,9 @@
 // - a track the analysis added nothing to is not asked again;
 // - a still-empty second answer is marked under the new question, and the next
 //   run asks nothing (the step says why it is skipped);
-// - a stopped run asks nothing more, and the next run's mood tagging asks it.
+// - a stopped run asks nothing more, and the next run's mood tagging asks it;
+// - a track the seed budget left unasked waits for the next run, though its old
+//   mark is stale.
 //
 // The fake LLM can tell a track only once its Sound: part is in the prompt. The
 // fake embedding places a track by its Sound: words: none sits apart from every
@@ -234,10 +236,10 @@ function addTrack(id: string) {
   db.upsertTrackMeta(id, { title: id, artist: `Artist ${id}`, album: `Album ${id}`, year: 2026, genres: ['House'], duration: 240 });
 }
 const FLAGS = ['--skip-enrich', '--seeds', '20', '--max-rounds', '0', '--no-vocal'];
-function spawnRun(): { child: ChildProcess; out: () => string; exit: Promise<number | null> } {
+function spawnRun(flags = FLAGS): { child: ChildProcess; out: () => string; exit: Promise<number | null> } {
   const child = spawn(
     process.execPath,
-    ['--import', 'tsx', '--import', preload, 'src/music/tag-library.ts', ...FLAGS],
+    ['--import', 'tsx', '--import', preload, 'src/music/tag-library.ts', ...flags],
     { cwd: controller, env: process.env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 },
   );
   let out = '';
@@ -249,8 +251,8 @@ function spawnRun(): { child: ChildProcess; out: () => string; exit: Promise<num
   });
   return { child, out: () => out, exit };
 }
-async function tagRun(): Promise<string> {
-  const run = spawnRun();
+async function tagRun(flags = FLAGS): Promise<string> {
+  const run = spawnRun(flags);
   const code = await run.exit;
   assert.equal(code, 0, run.out());
   return run.out();
@@ -319,6 +321,8 @@ test('a track the analysis added nothing to is not asked again; a still-empty an
   assert.deepEqual(calls[0].map(c => c.id).sort(), ['nosound-0', 'stubborn-0']);
   assert.deepEqual(calls[1], [{ id: 'stubborn-0', sound: true }], 'only the measured one, with its Sound: part');
   assert.match(out, new RegExp(`${REASK} — 0 tagged, 1 still could not tell · 1 LLM call`), out);
+  // The first ask's line must not promise what the second ask then breaks.
+  assert.match(out, /not asked again until the vocabulary, the model, their details or their measured sound change\)/, out);
 
   // Both stay untagged, each marked under the question it was last asked.
   for (const id of ['stubborn-0', 'nosound-0']) {
@@ -366,4 +370,40 @@ test('a run stopped during the analysis asks nothing more; the next run asks the
   assert.equal(markOf(measured), firstKey, 'its mark is the first question');
   // The question has changed, so the next run's mood tagging asks it.
   assert.ok(!rememberedUntaggable(tagPromptStamp(), [tagModelLabel()]).has(measured));
+
+  // It does, with the Sound: part. The other is held back at the start (nothing
+  // measured yet), then measured by this run and asked after its analysis.
+  calls.length = 0;
+  const next = await tagRun();
+  assert.deepEqual(calls, [[{ id: measured, sound: true }], [{ id: hanging, sound: true }]], next);
+  assert.match(next, /^ {4}Scope +: 1 track the model could not tell, now with their measured sound$/m, next);
+  for (const id of [measured, hanging]) assert.deepEqual(row(id).moods, ['energetic'], id);
+});
+
+test('a track the seed budget left unasked waits for the next run, though its old mark is stale', async () => {
+  const old = ['old-0', 'old-1', 'old-2'];
+  for (const id of old) {
+    addTrack(id);
+    db.markTrackUntaggable(id, 'marked under an older model');
+  }
+  songs.push(...old);
+  calls.length = 0;
+
+  const out = await tagRun(['--skip-enrich', '--seeds', '1', '--max-rounds', '0', '--no-vocal']);
+  assert.equal(calls[0]?.length, 1, out);
+  const seeded = calls[0][0].id;
+  assert.ok(old.includes(seeded), seeded);
+  // The analysis measured all three; only the one this run asked is asked again.
+  assert.deepEqual(calls, [[{ id: seeded, sound: false }], [{ id: seeded, sound: true }]], out);
+  assert.match(out, /^ {4}Scope +: 1 track the model could not tell, now with their measured sound$/m, out);
+  const waiting = old.filter(id => id !== seeded);
+  for (const id of waiting) {
+    assert.ok(row(id).bpm != null, `${id} was measured`);
+    assert.equal(db.hasTags(id), false, id);
+    assert.equal(markOf(id), 'marked under an older model', `${id}: not asked`);
+  }
+
+  calls.length = 0;
+  await tagRun();
+  assert.deepEqual(asked().map(c => c.id).sort(), waiting, 'the next run asks them');
 });

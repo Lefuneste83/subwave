@@ -2,9 +2,10 @@
 // brief rather than requiring silence. ISS data remains unavailable until implemented.
 
 import { existsSync, readFileSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
 import { config } from '../config.js';
+import { createSerialFileWriter, writeFileAtomicSync } from '../util/atomic-file.js';
 import { zonedParts, zonedISODate } from '../time.js';
+import { fetchWithTimeout } from '../util/fetch-timeout.js';
 
 const ON_THIS_DAY_TTL_MS = 12 * 60 * 60 * 1000; // 12h — events for a date are stable
 
@@ -66,7 +67,7 @@ export async function fetchOnThisDay(date = new Date()): Promise<CuriosityItem[]
     return onThisDayCache.items;
   }
   const url = `https://api.wikimedia.org/feed/v1/wikipedia/en/onthisday/events/${mm}/${dd}`;
-  const res = await fetch(url, { headers: { 'user-agent': USER_AGENT } });
+  const res = await fetchWithTimeout(url, { headers: { 'user-agent': USER_AGENT }, timeoutMs: 8000, bodyDeadline: true });
   if (!res.ok) throw new Error(`Wikipedia on-this-day HTTP ${res.status}`);
   const data = await res.json() as any;
   const events = Array.isArray(data?.events) ? data.events : [];
@@ -116,6 +117,7 @@ type CuriosityLedgerEntry = { hash: string; text: string; at: string; aired: boo
 let ledger: CuriosityLedgerEntry[] = [];
 let seenHashes = new Set<string>();
 let persistTimer: NodeJS.Timeout | null = null;
+const writeLedger = createSerialFileWriter(config.curiosity.seenFile);
 
 // Pure: drop entries older than `maxAgeMs` and keep at most `maxEntries`
 // (newest first). Side-effect-free so it can be reasoned about / unit-pinned.
@@ -165,11 +167,19 @@ function schedulePersist() {
   persistTimer = setTimeout(async () => {
     persistTimer = null;
     try {
-      await writeFile(config.curiosity.seenFile, JSON.stringify(ledger, null, 2));
+      await writeLedger(JSON.stringify(ledger, null, 2));
     } catch (err: any) {
       console.error('[curiosity] ledger persist failed:', err.message);
     }
   }, 500);
+}
+
+/** Write a save still waiting on its debounce, at exit (state-flush.ts). */
+export function flushCuriosityOnExit(): void {
+  if (!persistTimer) return;
+  clearTimeout(persistTimer);
+  persistTimer = null;
+  writeFileAtomicSync(config.curiosity.seenFile, JSON.stringify(ledger, null, 2));
 }
 
 // Has this exact curiosity text already been surfaced or aired? Used by the

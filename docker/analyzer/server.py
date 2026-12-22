@@ -991,6 +991,9 @@ async def health():
         # numpy + scipy + ffmpeg, no model; true on every image that has
         # them). None on older workers, which never emit the key.
         "analyze_structure_capable": analyzer_pool.capability("structure_capable", "structure"),
+        # They also carry the 25 ms level series (`fine_levels`, loudness v3).
+        # None on older workers, which never emit the key.
+        "analyze_fine_levels_capable": analyzer_pool.capability("fine_levels_capable", "whole_file"),
         # Tail answers carry the tail's short-term loudness curve (tail v3).
         # None on older workers, which never emit the key.
         "analyze_tail_loudness_curve_capable": analyzer_pool.capability(

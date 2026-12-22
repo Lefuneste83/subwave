@@ -667,8 +667,9 @@ async function main() {
 
   // Mood tagging asked this run's new tracks before the analysis measured them,
   // so a track the model knows nothing about was asked without its Sound: part
-  // and often came back "could not tell". Ask those once more now, the ones
-  // whose question the analysis changed (tag-library/reask-policy.ts, through
+  // and often came back "could not tell". Ask those once more now (noLlm: marked
+  // by this run or held back at its start, so the seed budget still holds), the
+  // ones whose question the analysis changed (tag-library/reask-policy.ts, through
   // the tagger's own staleness rule), on the same LLMs, stored by the same
   // writer: a still-empty answer is marked under the new question, so the next
   // run holds it back. After the self-check, which reads the moods this writes,
@@ -676,7 +677,7 @@ async function main() {
   // over and its tag is a voter for the tracks voted again.
   if (plan.forwardTag && plan.analyze) {
     const reaskStep = runlog.step('reask');
-    const reask = reaskAfterAnalysis(targetUntagged, promptHash, tagConsumers.map(c => c.label));
+    const reask = reaskAfterAnalysis(targetUntagged, noLlm, promptHash, tagConsumers.map(c => c.label));
     if (reask.length === 0) reaskStep.skip('nothing to ask again');
     else {
       reaskStep.start({ runsOn: llm.machines.join(' + '), scope: F.reaskScope(reask.length) });

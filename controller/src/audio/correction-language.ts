@@ -45,6 +45,20 @@ export function correctionApplies(rule: { language?: unknown }, lineKey: string 
   return lineKey !== null && lang === lineKey;
 }
 
+/**
+ * The rules a line in `lineLanguage` gets, as rules for every line: the admin
+ * test reads a line as one language in a voice that may speak another, so the
+ * line's language picks the rules here and the voice's never filters them again.
+ */
+export function correctionsForLine<T extends { from: string; to: string; language?: unknown }>(
+  corrections: readonly T[], lineLanguage: unknown,
+): { from: string; to: string }[] {
+  const lineKey = correctionLanguageOf(lineLanguage);
+  return corrections
+    .filter((c) => correctionApplies(c, lineKey))
+    .map((c) => ({ from: c.from, to: c.to }));
+}
+
 /** Load path: absent or blank is no language; a recognised one its code; anything else kept as written. */
 export function normalizeCorrectionLanguage(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;

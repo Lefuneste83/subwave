@@ -326,7 +326,7 @@ export async function reconcileOnly() {
     if (ids.length === 0) yearStep.skip(years ? 'no original year is due' : 'original-year lookups are off');
     else {
       yearStep.start({ runsOn: yearSources(), scope: F.scopeMissing({ missing: ids.length, pool: walked, what: 'an original release year' }) });
-      const stats = await backfillOriginalYears(ids, false, 4);
+      const stats = await backfillOriginalYears(ids, 4);
       yearStep.done({ summary: F.yearsSummary(stats) });
     }
   } else {

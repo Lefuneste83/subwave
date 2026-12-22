@@ -25,4 +25,5 @@ export * from './library-db/grid.js';
 export * from './library-db/tempo-reference.js';
 export * from './library-db/structure.js';
 export * from './library-db/facets.js';
+export * from './library-db/year-reasks.js';
 export * from './library-db/lyrics.js';

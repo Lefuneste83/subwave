@@ -267,7 +267,7 @@ function logUntaggable(untaggable: TagState['untaggable']): void {
   if (cantTell.length > 0) {
     runlog.note(
       `${cantTell.length} track${cantTell.length === 1 ? '' : 's'} the model could not tell (not asked again until ` +
-        'the vocabulary, the model or their details change)',
+        'the vocabulary, the model, their details or their measured sound change)',
     );
     runlog.debug(`could not tell: ${list(cantTell)}`);
   }
@@ -275,7 +275,7 @@ function logUntaggable(untaggable: TagState['untaggable']): void {
     runlog.problem(
       'warning',
       `${offVocab.length} track${offVocab.length === 1 ? '' : 's'} got only moods outside the station's vocabulary, so they stay ` +
-        'untagged (not asked again until the vocabulary, the model or their details change). Check the mood list or the model.',
+        'untagged (not asked again until the vocabulary, the model, their details or their measured sound change). Check the mood list or the model.',
     );
     runlog.debug(`outside the vocabulary: ${list(offVocab)}`);
   }

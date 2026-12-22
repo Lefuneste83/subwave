@@ -15,7 +15,7 @@ process.env.STATE_DIR = stateRoot;
 
 const { normalizeForSpeech } = await import('../src/audio/speech-text.js');
 const {
-  correctionLanguageOf, correctionLanguagesOnAir, correctionLanguageChange,
+  correctionLanguageOf, correctionLanguagesOnAir, correctionLanguageChange, correctionsForLine,
 } = await import('../src/audio/correction-language.js');
 const { normalizeTtsCorrections, validateTtsCorrectionsStrict } = await import('../src/settings/vocab.js');
 const settings = await import('../src/settings.js');
@@ -150,4 +150,21 @@ test('a persona language change counts the rules that stop, start and stay', () 
   // To a language nobody can place: its rules stop, none start.
   assert.deepEqual(correctionLanguageChange('Greek', 'Klingon', rules)?.to, { code: null, label: 'Klingon' });
   assert.equal(correctionLanguageChange('Greek', 'Klingon', rules)?.starting, 0);
+});
+
+test('the admin test reads a line as one language in a voice that speaks another', () => {
+  // A Greek voice reading a line as English: the line language picks the rules,
+  // and the voice's own language never filters them a second time.
+  const englishName = { from: 'Manolo X', to: 'Manolo Ex', language: 'en' };
+  const rules = [GREEK_NAME, englishName, EVERYWHERE];
+  const asEnglish = correctionsForLine(rules, 'en');
+  assert.deepEqual(asEnglish, [{ from: 'Manolo X', to: 'Manolo Ex' }, { from: 'GHz', to: 'gigahertz' }]);
+  // Fork: the Greek voice also spells the number in Greek (CLDR spell-out,
+  // speech-text.ts), after the corrections ran.
+  assert.equal(normalizeForSpeech('Manolo X at 5 GHz', asEnglish, 'Greek'), 'Manolo Ex at πέντε gigahertz');
+  // And read as Greek by an English voice, the Greek rule applies.
+  const asGreek = correctionsForLine(rules, 'Ελληνικά');
+  assert.equal(normalizeForSpeech('Manolo X', asGreek, 'English'), 'Μανόλο Ίξ');
+  // A line language the matcher cannot place gets only the all-language rules.
+  assert.deepEqual(correctionsForLine(rules, 'Klingonese'), [{ from: 'GHz', to: 'gigahertz' }]);
 });

@@ -51,7 +51,7 @@ import * as F from './run-log-format.js';
 import { configuredAnalyzerHost, navidromeWhere, plannedAnalyzerWhere } from './run-log-where.js';
 import { readFileSync } from 'node:fs';
 import { analysisPart, formatPlan, parseFacets, parseWhere, planAcoustics, planStateFacets, yearPart, type AcousticsPlan } from './acoustics-plan.js';
-import { runYearLookups, yearSources } from './original-year.js';
+import { runYearLookups, yearLookupSettings, yearSources } from './original-year.js';
 import { acquireStandaloneLock, installPidfileCleanup } from './tagger-lock.js';
 import { walkFileInfo } from './tag-library/flags.js';
 import { reembedNewlyMarked } from './tag-library/embed.js';
@@ -121,8 +121,7 @@ async function buildFacetPlan(args: string[], limit: number | undefined): Promis
   const needsAnalyzer = facets.some(db.isAnalysisFacet);
   const available = needsAnalyzer ? await analyzer.isAvailable().catch(() => false) : false;
   if (needsAnalyzer && !available) runlog.problem('warning', F.analyzerUnreachableProblem(configuredAnalyzerHost()));
-  const enrichCfg: { originalYear?: boolean } =
-    (settings.get() as { embedding?: { enrichment?: { originalYear?: boolean } } }).embedding?.enrichment ?? {};
+  const years = yearLookupSettings();
   return planAcoustics({
     ids,
     facets,
@@ -134,11 +133,13 @@ async function buildFacetPlan(args: string[], limit: number | undefined): Promis
       demucs: available ? analyzer.vocalActivityAvailable() : null,
       tailVocal: available ? analyzer.tailVocalAvailable() : null,
       wholeFile: available ? analyzer.wholeFileAvailable() : null,
-      yearLookups: enrichCfg.originalYear !== false,
       loudnessCurve: available ? analyzer.loudnessCurveAvailable() : null,
+      fineLevels: available ? analyzer.fineLevelsAvailable() : null,
       tailLoudnessCurve: available ? analyzer.tailLoudnessCurveAvailable() : null,
       grid: available ? analyzer.gridAvailable() : null,
       structure: available ? analyzer.structureAvailable() : null,
+      yearLookups: years.enabled,
+      yearRetryDays: years.retryDays,
     },
     limit,
   });
@@ -225,7 +226,7 @@ async function main() {
       // asked again, a resolved or manual year never is (the planner skipped it).
       const st = runlog.step('years', F.STEP_TITLE.years);
       st.start({ runsOn: yearSources(), scope: F.scopeMissing({ missing: yearIds.length, pool: db.trackCount(), what: 'an original release year' }) });
-      const years = await runYearLookups(yearIds, { force: true });
+      const years = await runYearLookups(yearIds);
       st.done({ summary: F.yearsSummary(years) });
     }
     runlog.runLog.finish({ headline: analysisHeadline(stats), library: '' });
