@@ -330,17 +330,18 @@ class _Tracker:
 def _facet(path):
     """The grid facet on `path`, the model stubbed out: what it answers
     about the decode is the subject here."""
-    saved = (aw.get_downbeat_tracker, aw.model_name_for_sha256, aw.DOWNBEATS, aw.track_whole_grid,
+    saved = (aw.get_downbeat_tracker, aw.model_name_for_sha256, aw.model_may_measure, aw.DOWNBEATS, aw.track_whole_grid,
              aw.whole_grid_half_bar_drop)
     aw.get_downbeat_tracker = lambda **_: _Tracker()
     aw.model_name_for_sha256 = lambda _s: "stub"
+    aw.model_may_measure = lambda _s: True
     aw.DOWNBEATS = "beat-this"
     aw.track_whole_grid = lambda _t, _a, _l, _d: ([0.5, 1.0, 1.5, 2.0], [0.5, 2.0], "cpu", None)
     aw.whole_grid_half_bar_drop = lambda *_: None
     try:
         return aw.whole_beat_grid_facet(None, {"path": path, "complete": True}, "beat_grid")
     finally:
-        (aw.get_downbeat_tracker, aw.model_name_for_sha256, aw.DOWNBEATS, aw.track_whole_grid,
+        (aw.get_downbeat_tracker, aw.model_name_for_sha256, aw.model_may_measure, aw.DOWNBEATS, aw.track_whole_grid,
          aw.whole_grid_half_bar_drop) = saved
 
 

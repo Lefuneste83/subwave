@@ -82,7 +82,7 @@ export const LOUDNESS_CUT_CLAMP_DB = 12;
 // (B13, library-db loudness_version) the peak is the file's TRUE peak, so the
 // ceiling holds for the whole track; before that it is the analysis window's
 // sample peak, and the limiter stays the backstop for anything louder later.
-export const LOUDNESS_PEAK_CEILING_DBFS = -1;
+const LOUDNESS_PEAK_CEILING_DBFS = -1;
 
 // dB gain toward the target, clamped. null when the track has no loudness
 // measurement (→ unity gain). Rounded to 0.1 dB.
@@ -156,7 +156,7 @@ function analysed(a: Analysis): boolean {
 
 // Broadcast crossfade bounds (seconds). Below the floor a transition reads as a
 // hard cut.
-export const CROSS_MIN_SECONDS = 6;
+const CROSS_MIN_SECONDS = 6;
 export const CROSS_MAX_SECONDS = 14;
 
 // Octave-safe timing pulse (#1417): librosa doubles slow material, so halve any
@@ -174,7 +174,7 @@ function timingBpm(bpm: number | null): number | null {
 // The tempo tiers bpmCompat scores: the difference as a share of the first
 // tempo, below each line. At or past the last one two tempos are unrelated.
 export const TEMPO_LOCKED_SHARE = 0.03;
-export const TEMPO_NEAR_SHARE = 0.06;
+const TEMPO_NEAR_SHARE = 0.06;
 export const TEMPO_LOOSE_SHARE = 0.12;
 
 // How `b` sits against `a`: as written, at double time or at half time,
@@ -474,8 +474,8 @@ export function gridEarlyExitSec(grid: GridTimes, cueOutSec: number, cueInSec: n
 // Tail-loudness shaping: below FADE_DROP_SHALLOW_DB the canvas trims toward its
 // 8s floor, at/past FADE_DROP_DEEP_DB it keeps the full ride, linear between.
 // Needs BOTH tailLufs and bodyLufs, else no shaping.
-export const FADE_DROP_SHALLOW_DB = 3;
-export const FADE_DROP_DEEP_DB = 12;
+const FADE_DROP_SHALLOW_DB = 3;
+const FADE_DROP_DEEP_DB = 12;
 
 // Analysis.vocalTail from the measured tail vocal spans (absolute ms) and the
 // wind-down start: the ending is "sung" when any span reaches into the
@@ -506,8 +506,8 @@ export interface AudibleEnd {
   cueInSec: number | null;
 }
 
-export const AUDIBLE_END_CROSS_MIN_SECONDS = 6;
-export const AUDIBLE_END_CROSS_MAX_SECONDS = 12;
+const AUDIBLE_END_CROSS_MIN_SECONDS = 6;
+const AUDIBLE_END_CROSS_MAX_SECONDS = 12;
 
 export function endingCrossSecondsFor(
   a: Analysis,
@@ -627,7 +627,7 @@ export function loopBarFor(bpm: number | null): number {
   return Math.round(bar * 100) / 100;
 }
 
-export const LOOP_CROSS_TARGET_SECONDS = 12;
+const LOOP_CROSS_TARGET_SECONDS = 12;
 
 // Like the washout canvas, but snapped to whole LOOPS (not bars) so the
 // ride-out holds an integral repeat count, inside [8, ceiling] where one fits.

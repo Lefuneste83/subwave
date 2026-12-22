@@ -17,7 +17,7 @@ import {
 // (settings.moods[].clapPrompt), or the bare word. CLAP was trained on audio
 // captions, so "how it sounds" phrasing scores far better. Changing a prompt
 // changes moodVocabHash() and re-scores the library on the next pass.
-export function moodPrompt(mood: string): string {
+function moodPrompt(mood: string): string {
   return moodPromptFor(mood);
 }
 

@@ -683,7 +683,7 @@ export function isFailoverError(err: ErrorLike | null | undefined): boolean {
 }
 
 // The agent's own wall-clock budget ran out (withDeadline in retry.ts).
-export function isAgentDeadline(err: ErrorLike | null | undefined): boolean {
+function isAgentDeadline(err: ErrorLike | null | undefined): boolean {
   return unwrapSdkError(err)?.name === 'AgentDeadlineError';
 }
 
@@ -951,7 +951,7 @@ export function isElevenLabsV3(model: string): boolean {
 // v3 for the snap). The family id below predates v4 and covers both. Named
 // families only: a model that cannot render tags reads them aloud, so an
 // unknown future id stays out until it is checked.
-export function isElevenLabsAudioTagModel(model: string): boolean {
+function isElevenLabsAudioTagModel(model: string): boolean {
   return /^eleven[_-]?v[34](?:[._-]|$)/i.test(model || '');
 }
 

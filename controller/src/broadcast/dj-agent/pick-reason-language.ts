@@ -99,7 +99,7 @@ const DENSE_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Sc
 // A model note closed with its own punctuation. A non-English note may end in
 // a full stop of its own script ("。", "؟"), which never takes a second one,
 // and a note ending in a dense script is left unclosed rather than given ".".
-export function terminatedNote(note: string, language: PickNoteLanguage | undefined): string {
+function terminatedNote(note: string, language: PickNoteLanguage | undefined): string {
   if (isEnglishNote(language)) return ENGLISH_END.test(note) ? note : `${note}.`;
   return ANY_END.test(note) || DENSE_SCRIPT.test(note.slice(-1)) ? note : `${note}.`;
 }
