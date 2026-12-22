@@ -38,5 +38,8 @@ export function hotMixReasonOf(why: string, barsTrusted: (side: 'in' | 'out') =>
     const side = (structure[1] ?? structure[2]) === 'incoming' ? 'in' : 'out';
     return barsTrusted(side) ? `no-structure-${side}` : `bars-unsure-${side}`;
   }
+  // The seam refused a side's bar line outright (hot-mix-bars-policy.ts).
+  const unsure = /^the (incoming|outgoing) track's bar line is not trusted/.exec(why);
+  if (unsure) return unsure[1] === 'incoming' ? 'bars-unsure-in' : 'bars-unsure-out';
   return RULES.find(([re]) => re.test(why))?.[1] ?? 'other';
 }

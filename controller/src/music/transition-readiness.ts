@@ -25,8 +25,13 @@ import { parseStoredBars, type StructureBars, type StructureStatus } from './lib
 import * as settings from '../settings.js';
 import { hotMixOf } from './hot-mix-policy.js';
 import { gridPolicyKey, gridPolicyOptions } from './grid-policy-options.js';
+import { barsRulesOf, type BarsRules } from './hot-mix-bars-policy.js';
 import { ReadinessTally, emptyShowTiers, readinessOf, type ReadinessFacts, type ShowTally } from './transition-readiness-policy.js';
 import type { TransitionReadiness } from '../schemas/transition-readiness.js';
+
+// The seam planner's `audio.hotMixTrustedBarsOnly` / `audio.hotMixFourBeatBarsOnly`
+// (hot-mix-bars-policy.ts).
+const hotMixBarsRules = (): BarsRules => barsRulesOf(settings.get()?.audio);
 
 const CHUNK = 500;
 const MIN_RECOUNT_MS = 60_000;
@@ -142,12 +147,13 @@ export async function countTransitionReadiness(now = Date.now()): Promise<Transi
   const showTallies: ShowTally[] = shows.map((s) => ({ ...s, tiers: emptyShowTiers(), outByStoredTempo: 0 }));
   const tally = new ReadinessTally(showTallies);
   const opts = gridPolicyOptions();
+  const barsRules = hotMixBarsRules();
   const stmt = db.requireDb().prepare(TRANSITION_ROWS_SQL);
   let after = '';
   for (;;) {
     const rows = stmt.all(after, CHUNK) as Row[];
     for (const r of rows) {
-      tally.add(readinessOf(factsOf(r), opts), { stems: r.stems === 1, storedBpm: r.bpm });
+      tally.add(readinessOf(factsOf(r), opts, barsRules), { stems: r.stems === 1, storedBpm: r.bpm });
     }
     if (rows.length < CHUNK) break;
     after = rows[rows.length - 1].id;
@@ -177,12 +183,15 @@ export async function countTransitionReadiness(now = Date.now()): Promise<Transi
 function inputsKey(showsKey: string): string {
   const d = db.requireDb();
   const one = (sql: string) => JSON.stringify(Object.values(d.prepare(sql).get() as object));
+  const rules = hotMixBarsRules();
+  const barsKey = `${rules.trustedBarsOnly ? 'trusted-bars-only' : 'any-bars'},${rules.fourBeatBarsOnly ? 'four-beat-only' : 'any-meter'}`;
   return [
     one('SELECT COUNT(*), MAX(rowid), TOTAL(bpm), SUM(stems_at IS NOT NULL) FROM tracks'),
     one('SELECT COUNT(*), MAX(measured_at), TOTAL(applied), SUM(status = \'ok\') FROM track_grid'),
     one('SELECT COUNT(*), MAX(measured_at), SUM(status = \'ok\') FROM track_structure'),
     showsKey,
     gridPolicyKey(),
+    barsKey,
   ].join('|');
 }
 

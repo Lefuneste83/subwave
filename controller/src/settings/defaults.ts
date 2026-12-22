@@ -822,6 +822,15 @@ export const DEFAULTS = {
     // track's stored percussion phase (`npm run perc-phase`):
     // music/percussion-phase-policy.ts. Off: the live check alone, as before.
     percussionPhaseStored: false,
+    // A Hot Mix seam beat-mixes only on bar lines the grid policy trusts
+    // (music/hot-mix-bars-policy.ts): a side whose bars are held takes the
+    // safe transition. On by default on this fork; off: every seam plans on
+    // the stored downbeats, as before.
+    hotMixTrustedBarsOnly: true,
+    // Likewise for a side whose grid reads other than four beats a bar (2-beat
+    // grids, the beat-1/beat-3 ambiguity). Off by default: such sides are
+    // planned on their stored downbeats, as before.
+    hotMixFourBeatBarsOnly: false,
   },
   // Transition scheduling + stem-blend rendering (docs/stem-transitions-research.md).
   transitions: {
