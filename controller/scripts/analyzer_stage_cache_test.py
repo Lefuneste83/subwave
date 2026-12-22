@@ -280,7 +280,7 @@ def test_analyze_reads_the_copy_only_for_named_whole_file_requests():
     def req(**kw):
         base = dict(url="http://nd/s?id=1", path=None, embed=None, vocal=None, complete=None, stems_dir=None,
                     stems_require_marker=None, source_size=None, embedding_only=None, tail_window=None,
-                    stream_url=None, facets=None, ranged=False, tail_vocals=False, stems_windows=None,
+                    stream_url=None, facets=None, tail_vocals=False, stems_windows=None,
                     structure_grid=None, stage_key=None, stage_keep=None)
         base.update(kw)
         return server.AnalyzeRequest(**base)

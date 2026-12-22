@@ -375,9 +375,7 @@ export function planAcoustics(input: PlanInput): AcousticsPlan {
   if (facets.includes('tail')) {
     warnings.push(
       'tail: the window ends where the music stops when the edges facet is measured (run `--facets edges` first); ' +
-        'without edges it is the end of the file, and the tail stays due. An unplaced tail: FLAC, MP3, WAV, AIFF ' +
-        'and DSF are read by HTTP range on an analyzer that supports it; m4a/Opus, VBR MP3 without a length header, ' +
-        'compressed WAV and older analyzers use the capped download, where a large file can come back unmeasurable again',
+        'without edges it is the end of the file, and the tail stays due',
     );
   }
   if (facets.includes('stems')) {
@@ -482,11 +480,7 @@ export function formatPlan(plan: AcousticsPlan, sample = 10): string[] {
   const analysis = plan.items.filter((i) => i.facets.some(isAnalysisFacet));
   if (analysis.length) {
     const embedOnly = analysis.filter((i) => i.request.embeddingOnly).length;
-    const tailOnly = analysis.filter((i) => i.facets.length === 1 && i.facets[0] === 'tail').length;
-    out.push(
-      `  facet-capable analyzer: one request per track for exactly its facets` +
-        (tailOnly ? ` (${tailOnly} tail-only, read by HTTP Range where possible)` : ''),
-    );
+    out.push('  facet-capable analyzer: one request per track for exactly its facets');
     out.push(`  older analyzer: ${analysis.length - embedOnly} full analysis, ${embedOnly} CLAP-only`);
   }
   const years = plan.items.filter((i) => i.facets.includes('year')).length;

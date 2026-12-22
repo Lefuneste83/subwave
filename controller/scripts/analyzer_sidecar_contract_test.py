@@ -372,8 +372,11 @@ async def test_facet_contract():
     assert result == {"ok": True, "facets": facet_answer["facets"], "source": facet_answer["source"]}, result
 
     worker_calls.clear()
+    # `ranged` (the retired ranged tail read) may still come from a controller
+    # that predates its removal: ignored, never refused, and never advertised.
     result = await server.analyze(server.AnalyzeRequest(url="http://nav/x", facets=["tail"], ranged=True, tail_vocals=True))
-    assert worker_calls == [{"id": "1", "url": "http://nav/x", "facets": ["tail"], "ranged": True, "tail_vocals": True}], worker_calls
+    assert worker_calls == [{"id": "1", "url": "http://nav/x", "facets": ["tail"], "tail_vocals": True}], worker_calls
+    assert "analyze_ranged_tail_capable" not in await server.health()
     assert server.StdioWorker._wants_models({"facets": ["tail"], "tail_vocals": True}) is True
     # Rendering already extracted windows has no original track to analyze.
     worker_calls.clear()

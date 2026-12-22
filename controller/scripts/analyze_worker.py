@@ -127,15 +127,6 @@ OUTRO_SECONDS = float(os.environ.get("ANALYZE_OUTRO_SECONDS", "").strip() or "20
 # against a relative reference eats real music. Emitted as lead_silence_ms /
 # tail_silence_ms; the controller decides whether a gap is worth cutting.
 SILENCE_DBFS = float(os.environ.get("ANALYZE_SILENCE_DBFS", "").strip() or "-50")
-# When the last OUTRO_SECONDS read silent (below SILENCE_DBFS throughout), the
-# tail is searched again over these wider windows, in order, until one holds
-# audible sound: that is where the music stops, and the gap after it can be
-# measured instead of reported as "silent-tail-window" (56 production tracks,
-# 5 Oct 2026: hidden tracks, long fades, DJ sets). Seconds, comma-separated.
-TAIL_SEARCH_SECONDS = tuple(
-    float(x) for x in (os.environ.get("ANALYZE_TAIL_SEARCH_SECONDS", "").strip() or "60,180,600").split(",")
-    if x.strip()
-)
 
 # --- Vocal-activity ranges (optional, opt-in) ------------------------------
 # Off unless ANALYZE_VOCAL_ACTIVITY is truthy. Runs Demucs source separation to
@@ -1508,16 +1499,14 @@ def embed_windows(embedder, path, librosa, duration_s):
     )
 
 
-def decode_tail(path, librosa, duration_s, complete=None, seconds=None):
+def decode_tail(path, librosa, duration_s, complete=None):
     """Decode the tail window that facet_tail measures, or return None when the
     file cannot prove it reaches its end. Returns `(y_src, sr, offset_s)`:
     channel-preserving samples starting at ABSOLUTE `offset_s` and running to
     the end of the decodable file.
 
     A track too short for a distinct outro is decoded from zero, and only when
-    `complete` is True — see the gate below. `seconds` widens the window
-    (search_music_end); it must stay short of the duration so the seek still
-    proves the file reaches its end."""
+    `complete` is True — see the gate below."""
     import numpy as np
 
     if not duration_s:
@@ -1534,8 +1523,7 @@ def decode_tail(path, librosa, duration_s, complete=None, seconds=None):
     # otherwise pay for on every short track that previously returned here.
     if not distinct_outro and complete is not True:
         return None
-    window_s = OUTRO_SECONDS if seconds is None else float(seconds)
-    offset = max(0.0, duration_s - window_s) if distinct_outro else 0.0
+    offset = max(0.0, duration_s - OUTRO_SECONDS) if distinct_outro else 0.0
     # Channel-preserving decode for the loudness meter (the tail LUFS must be
     # comparable to the body's stereo loudness_lufs — issue #998); RMS shape
     # and the beat grid work off the mono downmix (facet_tail).
@@ -1543,7 +1531,7 @@ def decode_tail(path, librosa, duration_s, complete=None, seconds=None):
     # Validation backstop for an unknown completeness: a truncated file either
     # errors here or decodes well short of the requested tail — skip it. The
     # last axis is the sample axis for mono (n,) and multichannel (c, n) alike.
-    expected_s = min(window_s, duration_s)
+    expected_s = min(OUTRO_SECONDS, duration_s)
     if y_src is None or np.shape(y_src)[-1] < ANALYZE_SR * expected_s * 0.6:
         return None
     return y_src, sr, offset
@@ -1678,54 +1666,6 @@ def facet_tail(y_src, sr, offset, duration_s, librosa):
     return out
 
 
-def search_music_end(window_fn, duration_s, librosa):
-    """Where the music stops when the last OUTRO_SECONDS read silent.
-
-    `window_fn(seconds)` returns `(y_src, sr, offset)` for a window proven to
-    reach the end of the file, or None / a reason string. Each width in
-    TAIL_SEARCH_SECONDS is tried in turn; the first window holding audible
-    sound gives the gap's start (end of the last frame above SILENCE_DBFS)
-    and its length. The outro features are then measured on the
-    OUTRO_SECONDS of music before the gap, as if the track ended there,
-    which is where the silence trim makes it end.
-
-    Returns an outro dict with tail_silence_ms / tail_start_ms (absolute) and
-    `_searched: True` (internal: the tail vocal / tail stem pass reads the
-    file's last OUTRO_SECONDS, which here are silence, so it is skipped), or
-    None when no window up to the widest one holds sound."""
-    for width in TAIL_SEARCH_SECONDS:
-        width = min(float(width), duration_s - 1.0)
-        if width <= OUTRO_SECONDS:
-            return None
-        window = window_fn(width)
-        if window is None or isinstance(window, str):
-            return None
-        y_src, sr, offset = window
-        y = librosa.to_mono(y_src)
-        _lead, gap_ms, start_ms = silence_edges_ms(y, sr)
-        if start_ms is None:
-            if width >= duration_s - 1.0:
-                return None
-            continue
-        end_s = offset + start_ms / 1000.0
-        a = max(0, int(round((start_ms / 1000.0 - OUTRO_SECONDS) * sr)))
-        b = int(round(start_ms / 1000.0 * sr))
-        outro = facet_tail(y_src[..., a:b], sr, offset + a / sr, end_s, librosa) or {}
-        outro["tail_silence_ms"] = int(round(gap_ms))
-        outro["tail_start_ms"] = int(round(end_s * 1000.0))
-        outro["_searched"] = True
-        log(f"tail: music ends at {end_s:.1f} s, then {gap_ms / 1000.0:.1f} s of silence "
-            f"(found in the last {width:.0f} s)")
-        return outro
-    return None
-
-
-def _needs_search(outro):
-    """The last OUTRO_SECONDS held nothing above SILENCE_DBFS: facet_tail
-    found no tail (digital silence) or found no gap edge (all below floor)."""
-    return outro is None or "tail_silence_ms" not in outro
-
-
 def analyze_outro(path, librosa, duration_s, complete=None):
     """Tail features for the crossfade seam — the outgoing track's ending is
     what actually decides whether a transition lands. Path-based wrapper:
@@ -1736,14 +1676,7 @@ def analyze_outro(path, librosa, duration_s, complete=None):
     if window is None:
         return None
     y_src, sr, offset = window
-    outro = facet_tail(y_src, sr, offset, duration_s, librosa)
-    if _needs_search(outro):
-        found = search_music_end(
-            lambda w: decode_tail(path, librosa, duration_s, complete, seconds=w), duration_s, librosa
-        )
-        if found is not None:
-            outro = found
-    return outro
+    return facet_tail(y_src, sr, offset, duration_s, librosa)
 
 
 # ── tail placed from the stored edges (tail v2) ─────────────────────────────
@@ -5490,16 +5423,15 @@ def analyze(
         # ENDING is sung. Gated on the same detector AND a computed outro:
         # outro non-None already proves the file is complete and long enough
         # for a distinct tail (see demucs_tail).
-        if detector is not None and outro is not None and "startMs" in outro and tail_span:
+        if detector is not None and outro is not None and "startMs" in outro:
             stem_size = stamp["file_size"] if stamp else None
-            demucs_tail(detector, lambda **kw: placed_src.load_tail(librosa, **kw), librosa,
-                        placement["duration_ms"] / 1000.0, outro, stems_dir, stems_require_marker,
-                        window=tail_span, file_size=stem_size, report=tail_report)
-        elif detector is not None and outro is not None and "startMs" in outro \
-                and not outro.get("_searched"):
-            stem_size = stamp["file_size"] if stamp else None
-            demucs_tail(detector, load, librosa, duration_s, outro, stems_dir, stems_require_marker,
-                        file_size=stem_size, report=tail_report)
+            if tail_span:
+                demucs_tail(detector, lambda **kw: placed_src.load_tail(librosa, **kw), librosa,
+                            placement["duration_ms"] / 1000.0, outro, stems_dir, stems_require_marker,
+                            window=tail_span, file_size=stem_size, report=tail_report)
+            else:
+                demucs_tail(detector, load, librosa, duration_s, outro, stems_dir, stems_require_marker,
+                            file_size=stem_size, report=tail_report)
             # The share went away during the pass: report no stems_cached so
             # the controller does not stamp a track whose stems are incomplete.
             if stems_dir and stems_dir_to_write(stems_dir, stems_require_marker) is None:
@@ -5545,8 +5477,6 @@ def analyze(
     # tail measured on that window (library-db upsertTrackAnalysis).
     if tail_span:
         result["tail_window"] = "edges"
-    if outro is not None:
-        outro.pop("_searched", None)
     if outro is not None and "tail_curve_unavailable" in outro:
         result["tail_curve_unavailable"] = outro.pop("tail_curve_unavailable")
     if outro is not None and "tail_silence_ms" in outro:
@@ -5644,17 +5574,15 @@ class FileSource:
     def load(self, librosa, sr, mono, offset=0.0, duration=None):
         return _path_loader(librosa, self.path)(sr=sr, mono=mono, offset=offset, duration=duration)
 
-    def tail(self, librosa, placement=None, seconds=None):
+    def tail(self, librosa, placement=None):
         """(y_src, sr, offset) for a window PROVEN to reach the end of the
-        file, or a string reason why the end can't be proven. `seconds`
-        widens it past OUTRO_SECONDS (search_music_end).
+        file, or a string reason why the end can't be proven.
 
         With a `placement` (parse_tail_window) the window ends where the music
         stops instead. The end is then proven by the edges that placed it, so
         a copy known to be complete is read in place, and any other copy (the
         byte-capped download, an unprovable pre-decode) has just the window
-        decoded from the stream URL; load_tail() reads the same window.
-        A placed window needs no search."""
+        decoded from the stream URL; load_tail() reads the same window."""
         if placement is not None:
             return self._placed_tail(librosa, placement)
         if self.complete is False:
@@ -5664,7 +5592,7 @@ class FileSource:
         # may be measured (analyze()'s rule).
         if self.decoded_tmp is not None and self.complete is not True:
             return "unknown-completeness"
-        window = decode_tail(self.path, librosa, self.duration_s, self.complete, seconds=seconds)
+        window = decode_tail(self.path, librosa, self.duration_s, self.complete)
         return window if window is not None else "tail-not-reached"
 
     def _placed_tail(self, librosa, placement):
@@ -5748,645 +5676,6 @@ class FileSource:
             except OSError:
                 pass
 
-
-
-# ---------------------------------------------------------------------------
-# Ranged tail: read only the end of a remote file (HTTP Range) and prove it is
-# the end. Lab + production measurements: claude/acoustic-analysis-fetch-and-
-# stems.md §3. FLAC: STREAMINFO gives the exact length and the decoder resyncs
-# on frame headers, so "header + last N bytes" decodes standalone, sample-exact
-# at the end. MP3: the Xing/Info (+LAME) header gives the exact length; the
-# last N bytes decode standalone; LAME end padding is trimmed. CBR MP3 without
-# a header: length from size / bitrate. Uncompressed PCM (WAV/RF64, AIFF/
-# AIFC) and DSD (DSF): the header gives the exact frame count and bytes per
-# frame, so the last N seconds are a byte range on the frame grid, decoded
-# behind a synthetic header of the same format. Anything else (VBR without a
-# header, m4a, Opus, compressed WAV, a server that ignores Range) falls back
-# to the capped download — never a guess.
-# ---------------------------------------------------------------------------
-
-RANGED_HEAD_BYTES = 128 * 1024
-# Audio bytes wanted behind the leading tags before the first MP3 frame is
-# looked for: the scan window of _mp3_first_frame plus room for the frames it
-# chains. A tag holding cover art often ends just short of the head fetch,
-# leaving too little behind it (5 Oct 2026: 63 production MP3s with a ~127 KB
-# tag were refused as "not FLAC or MP3").
-RANGED_AFTER_TAGS_BYTES = 64 * 1024 + 4096
-# Leading ID3v2 tags skipped one after another (some files carry two).
-RANGED_MAX_ID3_TAGS = 4
-# How far into a file the first MP3 frame may be searched for when something
-# other than an ID3 tag sits in front of it (a damaged tag whose header is
-# gone: production files start with ~230 KB of UTF-16 text).
-RANGED_MAX_LEAD_BYTES = 1024 * 1024
-# Bytes per second are estimated from size / duration; fetch this much more
-# than OUTRO_SECONDS so a denser-than-average ending still fits.
-RANGED_TAIL_MARGIN = 1.35
-RANGED_TAIL_MIN_BYTES = 256 * 1024
-# PCM / DSD: seconds fetched in front of OUTRO_SECONDS. The byte position is
-# exact, so this only keeps a DSD decoder's start-up transient (and the
-# frame-grid rounding) out of the analysed window.
-RANGED_PCM_LEAD_S = 2.0
-# Chunks walked to find a WAV/AIFF/DSF data chunk (LIST, bext, id3, JUNK, …),
-# and the most one tail fetch may read (DSD512 stereo is ~124 MB for 22 s; a
-# widened silent-tail search stops at this instead of reading a whole file).
-RANGED_PCM_MAX_CHUNKS = 64
-RANGED_TAIL_MAX_BYTES = 160 * 1024 * 1024
-# WAVE format tags read by range: integer PCM and IEEE float (plain or behind
-# WAVE_FORMAT_EXTENSIBLE). ADPCM, mu-law, MP3-in-WAV… fall back.
-_WAV_PCM_TAGS = (1, 3)
-_AIFC_PCM = (b"NONE", b"twos", b"sowt", b"fl32", b"FL32", b"fl64", b"FL64", b"in24", b"in32")
-
-
-class RangeUnsupported(Exception):
-    """The server or the file can't give a provable ranged tail; use the
-    capped download instead. The message is the reason, reported back."""
-
-
-def http_range(url, start=None, end=None, suffix=None):
-    """GET a byte range. Returns (bytes, total_size). Raises RangeUnsupported
-    unless the server answers 206 with a Content-Range total: a 200 means it
-    ignored Range, and seeking on that silently reads the wrong audio."""
-    if suffix is not None:
-        rng = f"bytes=-{int(suffix)}"
-    else:
-        rng = f"bytes={int(start)}-{'' if end is None else int(end)}"
-    req = urllib.request.Request(url, headers={"User-Agent": "subwave-analyzer/1", "Range": rng})
-    with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_S) as resp:
-        if resp.status != 206:
-            raise RangeUnsupported(f"server answered {resp.status} to a Range request")
-        cr = resp.headers.get("Content-Range") or ""
-        m = re.match(r"bytes\s+(\d+)-(\d+)/(\d+)", cr)
-        if not m:
-            raise RangeUnsupported("no Content-Range total in a 206 answer")
-        return resp.read(), int(m.group(3))
-
-
-def _id3v2_size(head):
-    """Bytes taken by a leading ID3v2 tag (0 when none)."""
-    if len(head) < 10 or head[:3] != b"ID3":
-        return 0
-    size = 0
-    for b in head[6:10]:
-        size = (size << 7) | (b & 0x7F)
-    footer = 10 if head[5] & 0x10 else 0
-    return 10 + size + footer
-
-
-def _ieee_extended(b):
-    """80-bit IEEE 754 extended (AIFF COMM sample rate) → float."""
-    if len(b) < 10:
-        return 0.0
-    exp = ((b[0] & 0x7F) << 8) | b[1]
-    mant = int.from_bytes(b[2:10], "big")
-    if exp == 0 and mant == 0:
-        return 0.0
-    v = mant * 2.0 ** (exp - 16383 - 63)
-    return -v if b[0] & 0x80 else v
-
-
-def parse_flac_streaminfo(data):
-    """(streaminfo_block_bytes, sample_rate, total_samples, channels) from
-    bytes starting at 'fLaC'. Raises RangeUnsupported when unusable."""
-    if data[:4] != b"fLaC" or len(data) < 42:
-        raise RangeUnsupported("not a FLAC stream")
-    block_type = data[4] & 0x7F
-    length = int.from_bytes(data[5:8], "big")
-    if block_type != 0 or length != 34:
-        raise RangeUnsupported("FLAC without a leading STREAMINFO")
-    si = data[8:42]
-    sample_rate = (si[10] << 12) | (si[11] << 4) | (si[12] >> 4)
-    channels = ((si[12] >> 1) & 0x07) + 1
-    total = ((si[13] & 0x0F) << 32) | int.from_bytes(si[14:18], "big")
-    if not sample_rate or not total:
-        raise RangeUnsupported("FLAC STREAMINFO without a sample count")
-    return si, sample_rate, total, channels
-
-
-_MP3_BITRATES = {
-    (1, 3): [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
-    (2, 3): [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
-}
-_MP3_RATES = {1: [44100, 48000, 32000], 2: [22050, 24000, 16000], 25: [11025, 12000, 8000]}
-
-
-def parse_mp3_frame_header(b, pos):
-    """Layer III frame header at `pos` → dict or None."""
-    if pos + 4 > len(b) or b[pos] != 0xFF or (b[pos + 1] & 0xE0) != 0xE0:
-        return None
-    ver_bits = (b[pos + 1] >> 3) & 0x03
-    layer_bits = (b[pos + 1] >> 1) & 0x03
-    if ver_bits == 1 or layer_bits != 1:  # reserved version / not layer III
-        return None
-    version = {3: 1, 2: 2, 0: 25}[ver_bits]
-    br_idx = (b[pos + 2] >> 4) & 0x0F
-    sr_idx = (b[pos + 2] >> 2) & 0x03
-    if br_idx in (0, 15) or sr_idx == 3:
-        return None
-    pad = (b[pos + 2] >> 1) & 0x01
-    mono = ((b[pos + 3] >> 6) & 0x03) == 3
-    bitrate = _MP3_BITRATES[(1 if version == 1 else 2, 3)][br_idx] * 1000
-    rate = _MP3_RATES[version][sr_idx]
-    spf = 1152 if version == 1 else 576
-    size = (spf // 8) * bitrate // rate + pad
-    return {"version": version, "bitrate": bitrate, "rate": rate, "spf": spf,
-            "size": size, "mono": mono}
-
-
-def _mp3_first_frame(b, start, limit=64 * 1024):
-    """First offset >= start (and < start + limit) where three consecutive
-    valid frames chain."""
-    for pos in range(start, min(len(b) - 4, start + limit)):
-        h = parse_mp3_frame_header(b, pos)
-        if not h:
-            continue
-        nxt = pos + h["size"]
-        h2 = parse_mp3_frame_header(b, nxt)
-        if h2 and parse_mp3_frame_header(b, nxt + h2["size"]):
-            return pos, h
-    raise RangeUnsupported("no MP3 frames found")
-
-
-def parse_mp3_info(b, pos, h):
-    """Xing/Info (+LAME) or VBRI at the first frame → (frames, delay, padding)
-    or None when the frame carries no such header."""
-    if h["version"] == 1:
-        side = 17 if h["mono"] else 32
-    else:
-        side = 9 if h["mono"] else 17
-    x = pos + 4 + side
-    tag = b[x:x + 4]
-    if tag in (b"Xing", b"Info"):
-        flags = int.from_bytes(b[x + 4:x + 8], "big")
-        off = x + 8
-        frames = None
-        if flags & 1:
-            frames = int.from_bytes(b[off:off + 4], "big")
-            off += 4
-        if flags & 2:
-            off += 4
-        if flags & 4:
-            off += 100
-        if flags & 8:
-            off += 4
-        delay = padding = None
-        lame = b[off:off + 36]
-        if len(lame) >= 24 and lame[:4] in (b"LAME", b"Lavf", b"Lavc", b"GOGO"):
-            dp = lame[21:24]
-            delay = (dp[0] << 4) | (dp[1] >> 4)
-            padding = ((dp[1] & 0x0F) << 8) | dp[2]
-        return (frames, delay, padding) if frames else None
-    v = pos + 4 + 32
-    if b[v:v + 4] == b"VBRI":
-        frames = int.from_bytes(b[v + 14:v + 18], "big")
-        return (frames, None, None) if frames else None
-    return None
-
-
-class RangedTailSource:
-    """Tail-only source over HTTP Range (see the block comment above). Serves
-    load() for windows inside the fetched tail, and tail() as a window proven
-    to end at the file's real end. Everything else raises, so it is only used
-    for requests whose facets read nothing but the tail."""
-
-    kind = "ranged"
-
-    def __init__(self, url):
-        self.url = url
-        self.duration_s = 0.0
-        self.complete = True  # the read reaches EOF by construction
-        self.decoded_tmp = None
-        self.size = 0
-        self.container = None
-        self.bytes_read = 0
-        self._wav = None          # native-rate WAV of the fetched tail
-        self._wav_start_s = 0.0   # absolute time of the WAV's first sample
-        self._wav_end_s = 0.0     # absolute time of its last real sample
-        self._pcm = None          # WAV/AIFF/DSF layout (see _open_wav & co.)
-        self._decode_args = []    # extra ffmpeg output args (DSD → 44.1 kHz)
-
-    # -- probing --------------------------------------------------------------
-    def open(self, librosa):
-        head, self.size = http_range(self.url, 0, RANGED_HEAD_BYTES - 1)
-        self.bytes_read += len(head)
-        # `head` always starts at file offset `base`, so every position found
-        # in it maps back to the file by adding `base` (the CBR length and the
-        # VBR sampling below need real offsets, not head-relative ones).
-        base = 0
-        for _ in range(RANGED_MAX_ID3_TAGS):
-            tag = _id3v2_size(head)
-            if not tag:
-                break
-            base += tag
-            head = head[tag:]
-            if len(head) < RANGED_AFTER_TAGS_BYTES and base + len(head) < self.size:
-                head = self._read_at(base, RANGED_HEAD_BYTES)
-        magic = head[:4]
-        if magic == b"fLaC":
-            self._open_flac(head)
-        elif magic in (b"RIFF", b"RF64", b"BW64") and head[8:12] == b"WAVE":
-            self._open_wav(head, base)
-        elif magic == b"FORM" and head[8:12] in (b"AIFF", b"AIFC"):
-            self._open_aiff(head, base)
-        elif magic == b"DSD ":
-            self._open_dsf(head, base)
-        else:
-            self._open_mp3(head, base)
-        if self._pcm:
-            self._fetch_pcm_tail()
-        else:
-            self._fetch_tail()
-        return self
-
-    def _read_at(self, start, length):
-        data, _ = http_range(self.url, start, min(self.size, start + length) - 1)
-        self.bytes_read += len(data)
-        return data
-
-    def _open_flac(self, body):
-        si, rate, total, _ch = parse_flac_streaminfo(body)
-        self.container = "flac"
-        self._flac_header = b"fLaC" + bytes([0x80, 0, 0, 34]) + si
-        self.native_rate = rate
-        self.duration_s = total / rate
-        self._trim_end = 0
-
-    def _open_mp3(self, head, base):
-        try:
-            pos, h = _mp3_first_frame(head, 0)
-        except RangeUnsupported:
-            # Not an ID3 tag in front of the audio but something else (a
-            # damaged tag with no header): keep looking, one head-sized step
-            # at a time, up to RANGED_MAX_LEAD_BYTES into the file. Three
-            # chained frame headers are still required, so text or art is
-            # not mistaken for audio.
-            pos = None
-            while pos is None:
-                scanned = base + len(head)
-                if scanned >= min(self.size, RANGED_MAX_LEAD_BYTES):
-                    raise RangeUnsupported(
-                        "no FLAC, WAV, AIFF or DSF header and no MP3 frames in the first "
-                        f"{RANGED_MAX_LEAD_BYTES // (1024 * 1024)} MB (only those formats are read by range)"
-                    )
-                # Re-read the last 4 KB so a frame straddling the step is seen.
-                start = max(base, scanned - 4096)
-                head = head[start - base:] + self._read_at(scanned, RANGED_HEAD_BYTES)
-                base = start
-                try:
-                    pos, h = _mp3_first_frame(head, 0, limit=len(head))
-                except RangeUnsupported:
-                    pos = None
-        info = parse_mp3_info(head, pos, h)
-        self.container = "mp3"
-        self.native_rate = h["rate"]
-        if info:
-            frames, delay, padding = info
-            samples = frames * h["spf"]
-            if delay is not None and padding is not None:
-                samples -= delay + padding
-                # ffmpeg's own gapless end trim (padding minus decoder delay).
-                self._trim_end = max(0, padding - 529)
-            else:
-                self._trim_end = 0
-            self.duration_s = samples / h["rate"]
-            return
-        # No Xing/VBRI: only a constant bitrate makes size → length exact
-        # enough. Sample the stream at three more points to check CBR.
-        first = base + pos  # file offset of the first frame
-        audio_bytes = self.size - first
-        for frac in (0.25, 0.5, 0.75):
-            at = first + int(audio_bytes * frac)
-            chunk, _ = http_range(self.url, at, at + 16 * 1024)
-            self.bytes_read += len(chunk)
-            try:
-                _p, h2 = _mp3_first_frame(chunk, 0)
-            except RangeUnsupported:
-                raise RangeUnsupported(f"no MP3 frames at {frac:.0%} of the file (CBR length unknown)")
-            if h2["bitrate"] != h["bitrate"] or h2["rate"] != h["rate"]:
-                raise RangeUnsupported("VBR MP3 without a Xing/VBRI header (length unknown)")
-        self.duration_s = audio_bytes * 8 / h["bitrate"]
-        self._trim_end = 0
-
-    # -- uncompressed PCM and DSD -------------------------------------------
-    def _chunks(self, head, base, start, big_endian, size_bytes=4, limit=None):
-        """Walk RIFF/IFF-style chunks from file offset `start`; yields
-        (id, body_offset, body_size, body_head). `body_head` holds up to the
-        first 64 bytes of the body (all that any parsed header needs), read
-        from `head` when it is there and by range otherwise."""
-        order = "big" if big_endian else "little"
-        at = start
-        end = self.size if limit is None else min(self.size, limit)
-        for _ in range(RANGED_PCM_MAX_CHUNKS):
-            if at + 4 + size_bytes > end:
-                return
-            hdr_len = 4 + size_bytes
-            rel = at - base
-            if 0 <= rel and rel + hdr_len + 64 <= len(head):
-                blob = head[rel:rel + hdr_len + 64]
-            else:
-                blob = self._read_at(at, hdr_len + 64)
-            if len(blob) < hdr_len:
-                return
-            cid = blob[:4]
-            size = int.from_bytes(blob[4:hdr_len], order)
-            yield cid, at + hdr_len, size, blob[hdr_len:]
-            at += hdr_len + size + (size & 1 if size_bytes == 4 else 0)
-        raise RangeUnsupported("no data chunk within the first chunks")
-
-    def _set_pcm(self, container, data_off, data_bytes, align, rate, frames, header, **extra):
-        if not rate or not align or frames <= 0:
-            raise RangeUnsupported(f"{container}: empty or unreadable format header")
-        avail = max(0, self.size - data_off)
-        if data_bytes > avail:  # a truncated file, or a streaming writer's size
-            data_bytes = avail
-        frames = min(frames, data_bytes // align)
-        if frames <= 0:
-            raise RangeUnsupported(f"{container}: no audio frames")
-        self.container = container
-        self.native_rate = rate
-        self.duration_s = frames / rate
-        self._trim_end = 0
-        self._pcm = dict(data_off=data_off, align=align, rate=rate, frames=frames, header=header, **extra)
-
-    def _open_wav(self, head, base):
-        """WAV / RF64 / BW64: 'fmt ' gives the frame size, 'data' the audio's
-        offset and length (RF64 keeps the real length in 'ds64')."""
-        ds64_data = None
-        fmt = None
-        for cid, off, size, body in self._chunks(head, base, base + 12, big_endian=False):
-            if cid == b"ds64" and len(body) >= 16:
-                ds64_data = int.from_bytes(body[8:16], "little")
-            elif cid == b"fmt ":
-                fmt = self._read_at(off, size) if size > len(body) else body[:size]
-            elif cid == b"data":
-                if fmt is None or len(fmt) < 16:
-                    raise RangeUnsupported("WAV data chunk before its fmt chunk")
-                tag = int.from_bytes(fmt[0:2], "little")
-                if tag == 0xFFFE and len(fmt) >= 26:
-                    tag = int.from_bytes(fmt[24:26], "little")  # SubFormat GUID's first two bytes
-                if tag not in _WAV_PCM_TAGS:
-                    raise RangeUnsupported(f"WAV format tag {tag:#x} is not PCM (read whole)")
-                channels = int.from_bytes(fmt[2:4], "little")
-                rate = int.from_bytes(fmt[4:8], "little")
-                align = int.from_bytes(fmt[12:14], "little")
-                if size == 0xFFFFFFFF and ds64_data is not None:
-                    size = ds64_data
-                elif size in (0, 0xFFFFFFFF):
-                    size = self.size - off  # streamed WAV: data runs to EOF
-                self._set_pcm("wav", off, size, align, rate, size // max(1, align), fmt,
-                              channels=channels)
-                return
-        raise RangeUnsupported("WAV without a data chunk")
-
-    def _open_aiff(self, head, base):
-        """AIFF / AIFC: 'COMM' gives the frame count and size, 'SSND' the
-        audio's offset."""
-        form = head[8:12]
-        comm = None
-        for cid, off, size, body in self._chunks(head, base, base + 12, big_endian=True):
-            if cid == b"COMM":
-                comm = self._read_at(off, size) if size > len(body) else body[:size]
-            elif cid == b"SSND":
-                if comm is None or len(comm) < 18:
-                    raise RangeUnsupported("AIFF SSND chunk before its COMM chunk")
-                channels = int.from_bytes(comm[0:2], "big")
-                frames = int.from_bytes(comm[2:6], "big")
-                bits = int.from_bytes(comm[6:8], "big")
-                rate = _ieee_extended(comm[8:18])
-                comp = comm[18:22] if form == b"AIFC" else b"NONE"
-                if comp not in _AIFC_PCM:
-                    raise RangeUnsupported(f"AIFC compression {comp!r} is not PCM (read whole)")
-                if comp in (b"fl64", b"FL64"):
-                    bits = 64
-                elif comp in (b"fl32", b"FL32"):
-                    bits = 32
-                align = channels * ((bits + 7) // 8)
-                body8 = body if len(body) >= 8 else self._read_at(off, 8)
-                data_off = off + 8 + int.from_bytes(body8[0:4], "big")
-                self._set_pcm("aiff", data_off, size - 8 - int.from_bytes(body8[0:4], "big"),
-                              align, int(round(rate)), frames, comm, form=form)
-                return
-        raise RangeUnsupported("AIFF without an SSND chunk")
-
-    def _open_dsf(self, head, base):
-        """DSF: fixed 'DSD ' + 'fmt ' + 'data' chunks (64-bit sizes). The audio
-        is block-interleaved, one block per channel in turn, so the frame
-        grid is a group of `channels` blocks."""
-        if len(head) < 92 or head[28:32] != b"fmt " or head[80:84] != b"data":
-            raise RangeUnsupported("DSF without the standard fmt/data layout")
-        f = head[40:80]
-        fmt_id = int.from_bytes(f[4:8], "little")
-        channels = int.from_bytes(f[12:16], "little")
-        dsd_rate = int.from_bytes(f[16:20], "little")
-        samples = int.from_bytes(f[24:32], "little")       # per channel, in bits
-        block = int.from_bytes(f[32:36], "little")
-        if fmt_id != 0 or not channels or not dsd_rate or not samples or not block:
-            raise RangeUnsupported("DSF fmt chunk is not raw DSD")
-        data_size = int.from_bytes(head[84:92], "little") - 12
-        group = channels * block
-        groups = data_size // group
-        bits_per_group = block * 8
-        if samples > groups * bits_per_group:
-            raise RangeUnsupported("DSF sample count beyond its data chunk")
-        # One "frame" = one block group; the rate is groups per second. The
-        # tail is cut on that grid and the padding past `samples` in the
-        # final block trimmed after the decode.
-        self._set_pcm("dsf", base + 92, groups * group, group, dsd_rate, groups, head[:92],
-                      channels=channels, block=block, dsd_rate=dsd_rate, samples=samples)
-        self.native_rate = 44100
-        self.duration_s = samples / dsd_rate
-        self._decode_args = ["-ar", str(self.native_rate)]
-
-    def _pcm_header(self, n_bytes, frames):
-        """A minimal file header for `frames` frames (n_bytes of audio) in the
-        source's own format, so ffmpeg decodes the cut tail exactly as it
-        would the file."""
-        p = self._pcm
-        h = p["header"]
-        if self.container == "wav":
-            fmt = h + (b"\0" if len(h) & 1 else b"")
-            riff = 4 + 8 + len(fmt) + 8 + n_bytes
-            return (b"RIFF" + riff.to_bytes(4, "little") + b"WAVE" + b"fmt " + len(h).to_bytes(4, "little")
-                    + fmt + b"data" + n_bytes.to_bytes(4, "little"))
-        if self.container == "aiff":
-            comm = bytearray(h)
-            comm[2:6] = frames.to_bytes(4, "big")
-            comm = bytes(comm) + (b"\0" if len(comm) & 1 else b"")
-            fver = b"FVER" + (4).to_bytes(4, "big") + (0xA2805140).to_bytes(4, "big") if p["form"] == b"AIFC" else b""
-            body = fver + b"COMM" + len(h).to_bytes(4, "big") + comm + b"SSND" + (8 + n_bytes).to_bytes(4, "big") + b"\0" * 8
-            return b"FORM" + (4 + len(body) + n_bytes).to_bytes(4, "big") + p["form"] + body
-        if self.container == "dsf":
-            hdr = bytearray(h)
-            bits = frames * p["block"] * 8
-            pad = p["frames"] * p["block"] * 8 - p["samples"]  # zero bits after the last sample
-            hdr[12:20] = (92 + n_bytes).to_bytes(8, "little")
-            hdr[20:28] = (0).to_bytes(8, "little")          # no metadata chunk
-            hdr[64:72] = (bits - pad).to_bytes(8, "little")
-            hdr[84:92] = (12 + n_bytes).to_bytes(8, "little")
-            return bytes(hdr)
-        raise RangeUnsupported(f"no header builder for {self.container}")
-
-    def _fetch_pcm_tail(self, seconds=OUTRO_SECONDS):
-        p = self._pcm
-        want = int(math.ceil((seconds + RANGED_PCM_LEAD_S) * p["rate"]))
-        if self.container == "dsf":
-            want = int(math.ceil((seconds + RANGED_PCM_LEAD_S) * p["dsd_rate"] / (p["block"] * 8)))
-        frames = min(p["frames"], want)
-        start = p["data_off"] + (p["frames"] - frames) * p["align"]
-        n_bytes = frames * p["align"]
-        if n_bytes > RANGED_TAIL_MAX_BYTES:
-            raise RangeUnsupported(f"{self.container} tail would fetch {n_bytes} bytes")
-        data, _ = http_range(self.url, start, start + n_bytes - 1)
-        self.bytes_read += len(data)
-        if len(data) != n_bytes:
-            raise RangeUnsupported(f"{self.container} tail came back short ({len(data)} of {n_bytes} bytes)")
-        if self.container == "dsf":
-            # Decoded samples the cut holds, at the decode rate: everything
-            # past `samples` is block padding.
-            real_bits = frames * p["block"] * 8 - (p["frames"] * p["block"] * 8 - p["samples"])
-            expect = int(round(real_bits * self.native_rate / p["dsd_rate"]))
-        else:
-            expect = frames
-        self._pcm_hdr = self._pcm_header(n_bytes, frames)
-        n = self._decode_tail(data, expect=expect)
-        # A PCM decode is sample-exact; DSD resampling may differ by a few.
-        if abs(n - expect) > (64 if self.container == "dsf" else 0):
-            raise RangeUnsupported(f"{self.container} tail decoded {n} samples, expected {expect}")
-
-    # -- the tail -------------------------------------------------------------
-    def _fetch_tail(self, seconds=OUTRO_SECONDS):
-        if self.duration_s <= 0:
-            raise RangeUnsupported("unknown duration")
-        bps = self.size / self.duration_s
-        want = max(RANGED_TAIL_MIN_BYTES, int(bps * seconds * RANGED_TAIL_MARGIN))
-        for _attempt in range(3):
-            want = min(want, self.size)
-            if want > RANGED_TAIL_MAX_BYTES:
-                raise RangeUnsupported(f"tail would fetch {want} bytes")
-            data, _ = http_range(self.url, suffix=want)
-            self.bytes_read += len(data)
-            n = self._decode_tail(data, whole=len(data) >= self.size)
-            have_s = n / self.native_rate
-            if want >= self.size:
-                # The whole file came back, so the decode must reach its
-                # header's length. Short of it the header or the file is off;
-                # the capped download measures the real file instead of a
-                # window that would start before the decoded audio.
-                if have_s < self.duration_s - 1.0:
-                    raise RangeUnsupported(
-                        f"whole file decodes shorter than its header ({have_s:.1f} s of {self.duration_s:.1f} s)"
-                    )
-                return
-            if have_s >= seconds + 0.5:
-                return
-            want *= 2
-        raise RangeUnsupported("tail window would not decode to OUTRO_SECONDS")
-
-    def _decode_tail(self, data, whole=False, expect=None):
-        """Decode the tail bytes standalone to a native-rate WAV; returns the
-        number of samples kept (after the MP3 end-padding trim).
-
-        `whole`: the bytes are the entire file (a file smaller than the fetch).
-        They are decoded as they are: the synthetic FLAC header is only for a
-        tail cut from mid-stream. In front of a whole file it puts the file's
-        own metadata, cover art included, where ffmpeg expects frames, and a
-        large picture made it decode nothing at all (a 106 s, 245 KB FLAC
-        decoded to 0 s)."""
-        import soundfile as sf
-
-        ffmpeg = shutil.which("ffmpeg")
-        if not ffmpeg:
-            raise RangeUnsupported("ffmpeg not on PATH")
-        if self._pcm:
-            blob = self._pcm_hdr + data  # the synthetic PCM/DSD header
-        else:
-            blob = (self._flac_header + data) if self.container == "flac" and not whole else data
-        fd, src = tempfile.mkstemp(prefix="swtail_", suffix=f".{self.container}")
-        with os.fdopen(fd, "wb") as out:
-            out.write(blob)
-        if self._wav:
-            try:
-                os.remove(self._wav)
-            except OSError:
-                pass
-        fd, wav = tempfile.mkstemp(prefix="swtail_", suffix=".wav")
-        os.close(fd)
-        try:
-            subprocess.run(
-                [ffmpeg, "-v", "error", "-y", "-f", self.container, "-i", src,
-                 *self._decode_args, "-c:a", "pcm_f32le", "-f", "wav", wav],
-                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                timeout=FFMPEG_DECODE_TIMEOUT_S,
-            )
-        finally:
-            try:
-                os.remove(src)
-            except OSError:
-                pass
-        try:
-            info = sf.info(wav)
-        except Exception as e:  # noqa: BLE001
-            raise RangeUnsupported(f"tail bytes did not decode: {e}")
-        if info.samplerate != self.native_rate:
-            raise RangeUnsupported("decoded tail sample rate differs from the header")
-        kept = max(0, info.frames - self._trim_end)
-        if expect is not None:
-            kept = min(kept, expect)  # DSD block padding past the last sample
-        self._wav = wav
-        self._wav_end_s = self.duration_s
-        self._wav_start_s = self.duration_s - kept / self.native_rate
-        return kept
-
-    def load(self, librosa, sr, mono, offset=0.0, duration=None):
-        if self._wav is None:
-            raise RangeUnsupported("tail not fetched")
-        if offset < self._wav_start_s - 1e-6:
-            raise RangeUnsupported("window starts before the fetched tail")
-        rel = max(0.0, offset - self._wav_start_s)
-        dur = duration if duration is not None else self._wav_end_s - offset
-        dur = min(dur, self._wav_end_s - offset)
-        return load_audio(librosa, self._wav, sr=sr, mono=mono, offset=rel, duration=dur)
-
-    def tail(self, librosa, seconds=None):
-        import numpy as np
-
-        seconds = OUTRO_SECONDS if seconds is None else float(seconds)
-        offset = self.duration_s - seconds
-        if offset < self._wav_start_s - 1e-6:
-            # A wider window than was fetched (search_music_end): fetch again.
-            try:
-                if self._pcm:
-                    self._fetch_pcm_tail(seconds)
-                else:
-                    self._fetch_tail(seconds)
-            except RangeUnsupported as e:
-                log(f"tail search stopped: {e}")
-                return "tail-search-unavailable"
-            if offset < self._wav_start_s - 1e-6:
-                return "tail-search-unavailable"
-        y_src, sr = self.load(librosa, sr=ANALYZE_SR, mono=False, offset=offset, duration=seconds)
-        if y_src is None or np.shape(y_src)[-1] < ANALYZE_SR * seconds * 0.6:
-            return "tail-not-reached"
-        return y_src, sr, offset
-
-    def clap_windows(self, librosa):
-        raise RangeUnsupported("the ranged source serves the tail only")
-
-    def describe(self):
-        return {
-            "kind": self.kind,
-            "container": self.container,
-            "duration_s": round(self.duration_s, 3),
-            "complete": True,
-            "size": self.size,
-            "bytes_read": self.bytes_read,
-        }
-
-    def close(self):
-        if self._wav:
-            try:
-                os.remove(self._wav)
-            except OSError:
-                pass
 
 def parse_facets(value):
     if not isinstance(value, list) or not value:
@@ -6508,12 +5797,6 @@ def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=Fal
             else:
                 t_src, t_sr, t_off = window
                 outro = facet_tail(t_src, t_sr, t_off, source.duration_s, librosa)
-                if _needs_search(outro):
-                    found = search_music_end(
-                        lambda w: source.tail(librosa, seconds=w), source.duration_s, librosa
-                    )
-                    if found is not None:
-                        outro = found
                 if outro is None:
                     # The end was reached and decoded, but the whole window
                     # reads silent: the gap outlasts OUTRO_SECONDS, so where
@@ -6554,8 +5837,7 @@ def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=Fal
                     stems_require_marker, cache_errors=cache_errors, stamp=stamp, device=stems_device,
                 )
             tail_vocals = False
-            if outro is not None and "startMs" in outro and not outro.get("_searched") \
-                    and ("tail" in windows or "vocal" in wanted):
+            if outro is not None and "startMs" in outro and ("tail" in windows or "vocal" in wanted):
                 tail_vocals = demucs_tail(
                     detector, tail_load, librosa, tail_dur, outro,
                     stem_target if "tail" in windows else None, stems_require_marker,
@@ -6622,7 +5904,6 @@ def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=Fal
             out["tail"] = _unmeasurable(tail_reason or "tail-not-measured")
         else:
             data = dict(outro)
-            data.pop("_searched", None)
             lifted = {}
             if "tail_silence_ms" in data:
                 lifted["tail_silence_ms"] = data.pop("tail_silence_ms")
@@ -6677,39 +5958,6 @@ def analyze_facets(librosa, source, facets, stems_dir=None, want_tail_vocals=Fal
         bind_grid_source(head, outro, source_fingerprint(
             getattr(source, "src_path", None), getattr(source, "complete", None)))
     return {name: out[name] for name in FACET_NAMES if name in out}
-
-
-def open_source(librosa, req, facets):
-    """Pick and open the source for a facet request. `ranged: true` with a url
-    and facets that read only the tail tries RangedTailSource; anything it
-    can't prove (no 206, unknown length, short track, …) falls back to the
-    capped download, and the reason rides back in source.fallback."""
-    fallback = None
-    # A tail placed from the edges reads its own window (the local copy, or
-    # just the window from the stream URL): the ranged end-of-file read and its
-    # search are for an unplaced tail only.
-    placed = parse_tail_window(req.get("tail_window")) is not None
-    if req.get("ranged") and req.get("url") and set(facets) <= {"tail"} and not placed:
-        ranged = RangedTailSource(req["url"])
-        try:
-            ranged.open(librosa)
-            if ranged.duration_s <= OUTRO_SECONDS + 1.0:
-                raise RangeUnsupported("short track (the capped download holds it whole)")
-            return ranged, None
-        except RangeUnsupported as e:
-            ranged.close()
-            fallback = str(e)
-            log(f"ranged tail unavailable, using the capped download: {e}")
-    elif req.get("ranged") and not placed:
-        fallback = "ranged reads serve tail-only url requests"
-    source = FileSource.from_request(url=req.get("url"), path=req.get("path"), complete=req.get("complete"),
-                                     stream_url=req.get("stream_url"))
-    try:
-        source.open(librosa)
-    except BaseException:
-        source.close()
-        raise
-    return source, fallback
 
 
 def track_whole_grid(cpu_tracker, audio, librosa, device):
@@ -7384,8 +6632,10 @@ def analyze_facet_request(librosa, req):
             "source": {"kind": "whole-file", "duration_s": round(dur_ms / 1000.0, 3) if dur_ms else None,
                        "complete": True},
         }
-    source, fallback = open_source(librosa, req, facets)
+    source = FileSource.from_request(url=req.get("url"), path=req.get("path"), complete=req.get("complete"),
+                                     stream_url=req.get("stream_url"))
     try:
+        source.open(librosa)
         result = analyze_facets(
             librosa, source, facets, stems_dir=req.get("stems_dir"),
             want_tail_vocals=req.get("tail_vocals") is True,
@@ -7397,10 +6647,7 @@ def analyze_facet_request(librosa, req):
             source_size=req.get("source_size"),
             structure_grid=req.get("structure_grid"),
         )
-        described = source.describe()
-        if fallback:
-            described["fallback"] = fallback
-        return {"facets": result, "source": described}
+        return {"facets": result, "source": source.describe()}
     finally:
         source.close()
 
@@ -7508,8 +6755,6 @@ def main():
         "text_embedding_capable": text_capable,
         # Version signal: this worker understands {"facets": [...]} requests.
         "facets_capable": True,
-        # This worker reads tail-only facet requests by HTTP Range ("ranged").
-        "ranged_tail_capable": True,
         # The whole-file facets (loudness v2, edges) need an ffmpeg binary;
         # older workers never emit the key.
         "whole_file_capable": shutil.which("ffmpeg") is not None,

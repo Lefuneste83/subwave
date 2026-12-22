@@ -294,10 +294,9 @@ interface WorkerMessage {
   vocal_activity_capable?: boolean;
   tail_vocal_capable?: boolean;
   text_embedding_capable?: boolean;
-  // Facet protocol (version signals): {"facets": [...]} requests, and ranged
-  // tail-only reads. Absent on workers that predate them.
+  // Facet protocol (version signal): {"facets": [...]} requests. Absent on
+  // workers that predate it.
   facets_capable?: boolean;
-  ranged_tail_capable?: boolean;
   // Whole-file facets (loudness v2, edges): the worker has ffmpeg. Absent on
   // workers that predate them.
   whole_file_capable?: boolean;
@@ -392,7 +391,6 @@ let _localAudioCapable: boolean | null = null;
 let _localVocalCapable: boolean | null = null;
 let _localTailVocalCapable: boolean | null = null;
 let _localFacetsCapable: boolean | null = null;
-let _localRangedTailCapable: boolean | null = null;
 let _localWholeFileCapable: boolean | null = null;
 let _localLoudnessCurveCapable: boolean | null = null;
 let _localGridCapable: boolean | null = null;
@@ -465,7 +463,6 @@ function startWorker(): Promise<void> {
           if (typeof msg.tail_vocal_capable === 'boolean' && _localVocalError === null) _localTailVocalCapable = msg.tail_vocal_capable;
           if (typeof msg.text_embedding_capable === 'boolean' && _localAudioError === null) _localTextCapable = msg.text_embedding_capable;
           _localFacetsCapable = msg.facets_capable === true;
-          _localRangedTailCapable = msg.ranged_tail_capable === true;
           _localWholeFileCapable = typeof msg.whole_file_capable === 'boolean' ? msg.whole_file_capable : null;
           _localLoudnessCurveCapable = typeof msg.loudness_curve_capable === 'boolean' ? msg.loudness_curve_capable : null;
           _localGridCapable = typeof msg.grid_capable === 'boolean' ? msg.grid_capable : null;
@@ -674,9 +671,8 @@ let _sidecarVocalCapable: boolean | null = null;
 // feature never emit the field, so this stays null and the backfill widening
 // (which requires === true) can't churn.
 let _sidecarTailVocalCapable: boolean | null = null;
-// Facet protocol / ranged tail reads (version signals; null on old sidecars).
+// Facet protocol (version signal; null on old sidecars).
 let _sidecarFacetsCapable: boolean | null = null;
-let _sidecarRangedTailCapable: boolean | null = null;
 let _sidecarWholeFileCapable: boolean | null = null;
 let _sidecarLoudnessCurveCapable: boolean | null = null;
 let _sidecarGridCapable: boolean | null = null;
@@ -724,7 +720,6 @@ async function probeSidecar(url: string): Promise<boolean> {
       analyze_tail_vocal_capable?: boolean | null;
       analyze_text_capable?: boolean | null;
       analyze_facets_capable?: boolean | null;
-      analyze_ranged_tail_capable?: boolean | null;
       analyze_whole_file_capable?: boolean | null;
       analyze_loudness_curve_capable?: boolean | null;
       analyze_grid_capable?: boolean | null;
@@ -746,7 +741,6 @@ async function probeSidecar(url: string): Promise<boolean> {
       _sidecarVocalCapable = typeof body.analyze_vocal_capable === 'boolean' ? body.analyze_vocal_capable : null;
       _sidecarTailVocalCapable = typeof body.analyze_tail_vocal_capable === 'boolean' ? body.analyze_tail_vocal_capable : null;
       _sidecarFacetsCapable = typeof body.analyze_facets_capable === 'boolean' ? body.analyze_facets_capable : null;
-      _sidecarRangedTailCapable = typeof body.analyze_ranged_tail_capable === 'boolean' ? body.analyze_ranged_tail_capable : null;
       _sidecarWholeFileCapable = typeof body.analyze_whole_file_capable === 'boolean' ? body.analyze_whole_file_capable : null;
       _sidecarLoudnessCurveCapable = typeof body.analyze_loudness_curve_capable === 'boolean' ? body.analyze_loudness_curve_capable : null;
       _sidecarGridCapable = typeof body.analyze_grid_capable === 'boolean' ? body.analyze_grid_capable : null;
@@ -1556,12 +1550,9 @@ export interface FacetAnswer {
 }
 
 export interface FacetSourceInfo {
-  kind: string; // 'path' | 'capped-download' | 'ranged'
+  kind: string; // 'path' | 'capped-download'
   durationS: number | null;
   complete: boolean | null;
-  fallback: string | null;
-  bytesRead: number | null;
-  size: number | null;
 }
 
 export interface FacetAnalysis {
@@ -1611,9 +1602,6 @@ export type StemWindow = 'head' | 'tail';
 
 export interface FacetRequestOpts {
   facets: FacetName[];
-  // Tail-only requests: read the file's end by HTTP Range (the backend falls
-  // back to its capped download when it can't prove the end that way).
-  ranged?: boolean;
   // Tail facet: place the window from the stored edges.
   tailWindow?: TailWindow | null;
   // Tail facet also carries the outro's vocal ranges (Demucs on the tail only).
@@ -1647,12 +1635,6 @@ export async function facetsAvailable(): Promise<boolean | null> {
     if (!ready) await startWorker();
     return _localFacetsCapable;
   }
-  return null;
-}
-
-export function rangedTailAvailable(): boolean | null {
-  if (_backend === 'sidecar') return _sidecarRangedTailCapable;
-  if (_backend === 'local') return _localRangedTailCapable;
   return null;
 }
 
@@ -1740,9 +1722,6 @@ export function parseFacetAnswer(msg: WorkerMessage): FacetAnalysis {
       kind: typeof src.kind === 'string' ? src.kind : 'unknown',
       durationS: num(src.duration_s),
       complete: typeof src.complete === 'boolean' ? src.complete : null,
-      fallback: typeof src.fallback === 'string' ? src.fallback : null,
-      bytesRead: num(src.bytes_read),
-      size: num(src.size),
     },
   };
 }
@@ -1875,17 +1854,17 @@ export async function requestStemBeatsAudition(request: Record<string, unknown>,
   return result.facets?.stem_beats_audition;
 }
 
-// Facet request for one track. A ranged request always goes by url (the
-// backend reads byte ranges from Navidrome itself); otherwise a pre-fetched
-// `localPath` is preferred, with the same url retry as the flat path when the
-// sidecar can't see the controller's staging dir.
+// Facet request for one track. A pre-fetched `localPath` is preferred, with
+// the same url retry as the flat path when the sidecar can't see the
+// controller's staging dir. A stems target always travels with
+// stems_require_marker, as on the flat path, so an unmounted share on the
+// analyzer's machine is never written to as if it were the cache.
 export async function analyzeFacets(
   songId: string,
   opts: FacetRequestOpts,
   localPath?: string,
 ): Promise<FacetAnalysis> {
   const body: Record<string, unknown> = { facets: opts.facets };
-  if (opts.ranged) body.ranged = true;
   if (opts.tailVocals) body.tail_vocals = true;
   if (opts.tailWindow && usesTailWindow(opts.facets)) {
     body.tail_window = { end_ms: opts.tailWindow.endMs, duration_ms: opts.tailWindow.durationMs };
@@ -1897,8 +1876,6 @@ export async function analyzeFacets(
       segments: g.segments.map((s) => ({ anchorMs: s.anchorMs, periodUs: s.periodUs, beats: s.beats, downbeatMs: s.downbeatMs })),
     };
   }
-  // A stems target always travels with stems_require_marker, as on the flat
-  // path, so an unmounted share on the analyzer's machine is never written to.
   const stems = opts.stems_dir
     ? withStemSource(songId, {
         stems_dir: opts.stems_dir,
@@ -1909,11 +1886,11 @@ export async function analyzeFacets(
     : {};
   const url = subsonic.getRawStreamUrl(songId);
   const timeoutMs = opts.timeoutMs; // undefined: facetRequest's default
-  if (opts.stage && !opts.ranged && !localPath && stageAvailable() === true) {
+  if (opts.stage && !localPath && stageAvailable() === true) {
     body.stage_key = opts.stage.key;
     if (opts.stage.keep) body.stage_keep = true;
   }
-  if (opts.ranged || !localPath) return facetRequest({ url, ...body, ...stems }, timeoutMs);
+  if (!localPath) return facetRequest({ url, ...body, ...stems }, timeoutMs);
   try {
     return await facetRequest({
       path: localPath,
@@ -1930,7 +1907,7 @@ export async function analyzeFacets(
     const facets = opts.facets.filter(f => f !== 'stems');
     const dropped = opts.facets.includes('stems') ? { stemsWithoutSharedState: true as const } : {};
     return facets.length ? { ...(await facetRequest({ url, ...body, facets }, timeoutMs)), ...dropped }
-      : { facets: {}, source: { kind: 'unknown', durationS: null, complete: null, fallback: null, bytesRead: null, size: null }, ...dropped };
+      : { facets: {}, source: { kind: 'unknown', durationS: null, complete: null }, ...dropped };
   }
 }
 
