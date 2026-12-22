@@ -247,6 +247,8 @@ export const FACET_MAX_ATTEMPTS = MAX_ANALYSIS_FAILURES;
 
 // Where the analysed audio came from, as far as the controller knows; or, for
 // the year row, which lookup host gave the answer (original-year-policy.ts).
+// 'ranged' is read, never written: this station once read a tail by HTTP Range,
+// and its rows keep the word.
 export type FacetSource = 'seed' | 'full' | 'capped' | 'unknown' | 'url' | 'analyzer' | 'ranged' | 'musicbrainz' | 'discogs' | 'legacy';
 
 // What a facet status is derived from: the `tracks` columns, reduced to flags

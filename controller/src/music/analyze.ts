@@ -1042,21 +1042,8 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
   // A facet plan on a backend that speaks the facet protocol asks for exactly
   // the planned facets; an older backend gets the flat request (flags above).
   const useFacets = !!plan && (await analyzer.facetsAvailable()) === true;
-  // Read after facetsAvailable(): a local worker has sent its ready message by then.
-  const rangedOk = useFacets && analyzer.rangedTailAvailable() === true;
-  // A tail the stored edges can place reads its own window (staged copy, or
-  // just the window from the stream): the ranged end-of-file read is for an
-  // unplaced tail only.
-  const isRanged = (id: string): boolean => {
-    const f = plannedFacets.get(id);
-    return rangedOk && !!f && f.length === 1 && f[0] === 'tail' && !analyzer.tailWindowFor(db.getTrack(id));
-  };
   if (plan && !useFacets) pendingNotes.push('This analyzer predates per-product requests: each planned track gets a full analysis');
-  if (plan && useFacets) runlog.debug(`facet protocol${rangedOk ? ', tail-only tracks read by HTTP Range' : ''}`);
-  let rangedTracks = 0;
-  let rangedBytes = 0;
-  let rangedSize = 0;
-  const fallbackReasons = new Map<string, number>();
+  if (plan && useFacets) runlog.debug('facet protocol');
   // Tracks whose stems the analyzer could not write: no shared state (sharedStateNotice).
   let stemsWithoutSharedState = 0;
   // The analyzer answered a stems request `unavailable` because the cache
@@ -1149,11 +1136,10 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
 
   // Concurrent sidecar jobs stage only AFTER admission, so a quiet-time pause
   // never keeps downloading work that has not started.
-  type Prefetch = Promise<{ path: string; complete: boolean } | { err: any } | { skip: true }>;
-  // A ranged tail read fetches its own few MB from Navidrome, and a track
-  // planned for the whole-file facets alone is streamed whole by the analyzer:
-  // neither has a capped download to stage (up to ANALYZE_MAX_BYTES read for
-  // nothing).
+  type Prefetch = Promise<{ path: string; complete: boolean } | { err: any } | { unstaged: true }>;
+  // A track planned for the whole-file facets alone is never staged: the
+  // analyzer streams the whole file itself, and the capped copy (up to
+  // ANALYZE_MAX_BYTES) would be read for nothing.
   // The structure decodes the whole file in the same lane (no model).
   const wholeFileOnly = (songId: string) => {
     const f = useFacets ? plannedFacets.get(songId) : undefined;
@@ -1166,8 +1152,8 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     return !!f && f.length > 0 && f.every((x) => db.WHOLE_FILE_LANE_FACETS.includes(x) || x === 'grid');
   };
   const prefetch = (songId: string): Prefetch =>
-    isRanged(songId) || streamsWholeOnly(songId)
-      ? Promise.resolve({ skip: true as const })
+    streamsWholeOnly(songId)
+      ? Promise.resolve({ unstaged: true as const })
       : analyzer.downloadCapped(songId).then((r) => r, (err) => ({ err }));
 
   type TrackWorkResult = { kind: 'skipped' } | {
@@ -1207,10 +1193,6 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     admittedStems?: { dir: string | undefined },
   ): Promise<TrackWorkResult> => {
     const facets = plannedFacets.get(id)!;
-    const ranged = isRanged(id);
-    // The tail window ends where the music stops, when the edges are known
-    // (also for the Demucs tail pass behind vocal and stems: TAIL_WINDOW_FACETS).
-    const tailWindow = analyzer.usesTailWindow(facets) ? analyzer.tailWindowFor(db.getTrack(id)) : null;
     const stems_dir = facets.includes('stems') && !stemsShareMissing
       ? (admittedStems ? admittedStems.dir : allocateStems(id))
       : undefined;
@@ -1220,6 +1202,9 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     const wantsVocal = facets.includes('vocal');
     const tailVocals = facets.includes('tail') && !wantsVocal && vocalBackfill;
     const lyricVocal = await lyricVocalFor(id, wantsVocal || tailVocals);
+    // The tail window ends where the music stops, when the edges are known
+    // (also for the Demucs tail pass behind vocal and stems: TAIL_WINDOW_FACETS).
+    const tailWindow = analyzer.usesTailWindow(facets) ? analyzer.tailWindowFor(db.getTrack(id)) : null;
     // The structure is measured on the track's trusted-bars grid, read now and
     // sent with the request; a grid that lost its bars since the plan was made
     // is not asked about (its row reads no-bars already).
@@ -1237,10 +1222,10 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     const res = requestedFacets.length ? await analyzer.analyzeFacets(
       id,
       {
-        facets: requestedFacets, ranged, tailVocals: tailVocals && !lyricVocal, stems_dir, complete: localComplete,
+        facets: requestedFacets, tailVocals: tailVocals && !lyricVocal, stems_dir, complete: localComplete,
         tailWindow, structureGrid, stage,
       },
-      ranged ? undefined : (localPath ?? undefined),
+      localPath ?? undefined,
     ) : null;
     if (res?.stemsWithoutSharedState) stemsWithoutSharedState += 1;
     if (facets.includes('stems')) stemsAsked += 1;
@@ -1253,16 +1238,8 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     // Due, and not saved for want of the share: asked and refused, or no
     // longer asked once the pass knew.
     if (facets.includes('stems') && (shareMissingNow || (stemsShareMissing && !stems_dir && !admittedStems?.dir))) stemsNotSaved += 1;
-    if (res?.source.kind === 'ranged') {
-      rangedTracks += 1;
-      rangedBytes += res.source.bytesRead ?? 0;
-      rangedSize += res.source.size ?? 0;
-    } else if (res?.source.fallback) {
-      fallbackReasons.set(res.source.fallback, (fallbackReasons.get(res.source.fallback) ?? 0) + 1);
-    }
     const source: db.FacetSource =
-      res?.source.kind === 'ranged' ? 'ranged'
-        : res?.source.kind === 'capped-download' ? (res.source.complete === false ? 'capped' : 'url')
+      res?.source.kind === 'capped-download' ? (res.source.complete === false ? 'capped' : 'url')
         // Whole-file facets alone: the analyzer streamed the URL itself.
         : res?.source.kind === 'whole-file' ? 'url'
         : localComplete === true ? 'full' : localComplete === false ? 'capped' : 'unknown';
@@ -1434,9 +1411,7 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
 
     try {
       const settled = await (downloadPromise ?? prefetch(id));
-      if ('skip' in settled) {
-        // ranged / whole-file only: nothing staged
-      } else if ('err' in settled) {
+      if ('err' in settled) {
         const err: any = settled.err;
         // A non-audio response (stale library entry) is not retryable by url.
         if (err instanceof analyzer.NonAudioResponseError) throw err;
@@ -1673,15 +1648,6 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
   // success, but nothing proved the pass unhealthy either, so those stamps land.
   flushFailureStamps();
 
-  if (rangedTracks > 0) {
-    runlog.debug(
-      `ranged tail reads: ${rangedTracks} tracks, ${(rangedBytes / 1024 ** 2).toFixed(0)} MB fetched` +
-        (rangedSize > 0 ? ` (${Math.round((rangedBytes / rangedSize) * 100)} % of their total size)` : ''),
-    );
-  }
-  for (const [why, n] of fallbackReasons) {
-    runlog.debug(`${n} track(s) fell back to the capped download: ${why}`);
-  }
   if (stemsWithoutSharedState > 0) runlog.problem('warning', sharedStateNotice(stemsWithoutSharedState, config.stateRoot));
 
   // Best-effort sweep of the staging dir in case a prefetch left an orphan.

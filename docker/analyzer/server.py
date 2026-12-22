@@ -973,8 +973,6 @@ async def health():
         # older workers never emit the key, so this stays None and the
         # controller keeps sending flat requests to them.
         "analyze_facets_capable": analyzer_pool.capability("facets_capable", "facets"),
-        # Tail-only facet requests may set `ranged` (same version-signal rule).
-        "analyze_ranged_tail_capable": analyzer_pool.capability("ranged_tail_capable", "facets"),
         # Whole-file facets (loudness v2 over the whole file, silence edges and
         # the decoded length): needs ffmpeg in the worker image. None on older
         # workers, which never emit the key.
@@ -1064,10 +1062,6 @@ class AnalyzeRequest(BaseModel):
     # Absent = the flat response above, unchanged. embed / vocal /
     # embedding_only are ignored when this is set: the facets say it all.
     facets: list[str] | None = None
-    # With facets that read only the tail and a `url`: read just the end of
-    # the file by HTTP Range (FLAC / MP3 with a provable length); anything
-    # else falls back to the capped download, reported in source.fallback.
-    ranged: bool = False
     # Beat-grid requests can reuse a current result when its complete source
     # fingerprint matches the bytes fetched for this track.
     beat_grid_source: dict[str, Any] | None = None
@@ -1197,8 +1191,6 @@ async def _analyze_payload(req: AnalyzeRequest, payload: dict[str, Any]):
             payload["stream_url"] = req.stream_url
     if facets is not None:
         payload["facets"] = facets
-        if getattr(req, "ranged", False):
-            payload["ranged"] = True
         if facets == ["beat_grid"] and req.beat_grid_source is not None:
             payload["beat_grid_source"] = req.beat_grid_source
         if facets == ["beat_grid"] and req.beat_grid_device is not None:

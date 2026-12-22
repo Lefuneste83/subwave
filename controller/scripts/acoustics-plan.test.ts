@@ -46,7 +46,6 @@ let facetsCapable = false;
 // Per-facet answers the stub gives for a facet request (default: ok).
 let facetAnswers: Record<string, Record<string, unknown>> = {};
 let rejectSharedPath = false;
-let streamHits = 0;
 function handler(req: IncomingMessage, res: ServerResponse) {
   if (req.url?.startsWith('/health')) {
     res.setHeader('Content-Type', 'application/json');
@@ -54,6 +53,8 @@ function handler(req: IncomingMessage, res: ServerResponse) {
       ok: true, engines: ['analyze'],
       analyze_audio_capable: clapCapable, analyze_vocal_capable: vocalCapable,
       ...(audioError ? { analyze_audio_error: audioError } : {}),
+      // analyze_ranged_tail_capable: what an analyzer image from before the
+      // ranged tail was retired still says; the controller must not act on it.
       ...(facetsCapable ? { analyze_facets_capable: true, analyze_ranged_tail_capable: true } : {}),
     }));
     return;
@@ -85,9 +86,7 @@ function handler(req: IncomingMessage, res: ServerResponse) {
         for (const f of r.facets) facets[f] = facetAnswers[f] ?? { status: 'ok', data: ok[f] };
         res.end(JSON.stringify({
           ok: true, facets,
-          source: r.ranged
-            ? { kind: 'ranged', duration_s: 214, complete: true, size: 30_000_000, bytes_read: 3_000_000 }
-            : r.path
+          source: r.path
             ? { kind: 'path', duration_s: 214, complete: r.complete ?? null }
             : { kind: 'capped-download', duration_s: 214, complete: true },
         }));
@@ -108,7 +107,6 @@ function handler(req: IncomingMessage, res: ServerResponse) {
     return;
   }
   // Navidrome stream / anything else: a few bytes of "audio".
-  if (req.url?.startsWith('/rest/stream')) streamHits += 1;
   res.setHeader('Content-Type', 'audio/flac');
   res.end(Buffer.alloc(1024, 1));
 }
@@ -219,13 +217,6 @@ test('tail alone is a full analysis with CLAP and vocals off', () => {
 test('the dry-run summary names ride-along facets', () => {
   const lines = P.formatPlan(plan('tail', 'unmeasurable'));
   assert.ok(lines.some((l) => l.includes('also recomputes head, loudness')), lines.join('\n'));
-});
-
-test('the tail note names what is read by range and what falls back', () => {
-  const note = P.formatPlan(plan('tail', 'unmeasurable')).find((l) => l.includes('tail:')) ?? '';
-  assert.match(note, /FLAC, MP3, WAV, AIFF and DSF are read by HTTP range/, note);
-  assert.match(note, /m4a\/Opus, VBR MP3 without a length header, compressed WAV and older analyzers use the capped download/, note);
-  assert.ok(!/WAV\/m4a/.test(note), 'WAV is no longer listed with the capped-download formats');
 });
 
 test('analyses exactly the planned tracks, with per-track flags', async () => {
@@ -367,11 +358,10 @@ const facetRow = (id: string, f: string) =>
   sql().prepare('SELECT status, reason, source, version FROM track_facet_status WHERE track_id = ? AND facet = ?').get(id, f) as
     { status: string; reason: string | null; source: string; version: number } | undefined;
 
-test('a tail-only plan sends a ranged tail request and writes only the tail', async () => {
+test('a tail-only plan asks for exactly the tail and writes only the tail', async () => {
   db.upsertTrackMeta('t1', { title: 't1', artist: 'A', album: 'B', duration: 214 });
   db.upsertTrackAnalysis('t1', { bpm: 128, musicalKey: 'G', loudnessLufs: -8, source: 'capped' });
   requests.length = 0;
-  streamHits = 0;
   const p = P.planAcoustics({ ids: ['t1'], facets: ['tail'], where: { kind: 'unmeasurable' },
     state: db.loadFacetState(['tail']), capabilities: { clap: true, demucs: false, tailVocal: false } });
   const stats = await runAnalysisPass({ plan: p });
@@ -379,17 +369,38 @@ test('a tail-only plan sends a ranged tail request and writes only the tail', as
   assert.equal(requests.length, 1);
   const r = requests[0];
   assert.deepEqual(r.facets, ['tail']);
-  assert.equal(r.ranged, true);
-  assert.ok(typeof r.url === 'string' && !('path' in r), 'a ranged read goes by url, no staged copy');
-  assert.equal(streamHits, 0, 'no capped download for a ranged track');
+  assert.ok(typeof r.path === 'string', 'the staged copy is handed over, as on the flat path');
+  assert.ok(!('ranged' in r), 'never asks for the retired ranged read, whatever an older analyzer advertises');
   assert.equal(r.embed, undefined, 'a facet request carries no flat-path flags');
   const t = db.getTrack('t1')!;
   assert.equal(t.tailStartMs, 211_500);
   assert.equal(t.bpm, 128, 'a tail-only answer must not rewrite BPM');
   assert.equal(t.loudnessLufs, -8, 'a tail-only answer must not rewrite loudness');
-  // No edges stored, so no placement: the end-of-file window's version (v1;
-  // placed is v2, placed with the loudness curve v3).
-  assert.deepEqual(facetRow('t1', 'tail'), { status: 'ok', reason: null, source: 'ranged', version: 1 });
+  const row = facetRow('t1', 'tail')!;
+  assert.equal(row.status, 'ok');
+  // No edges stored, so no placement: the end-of-file window (v1).
+  assert.equal(row.version, 1);
+});
+
+// Rows measured while tails could be read by HTTP Range keep that source: it
+// is provenance, never a reason to measure again.
+test('a tail row stored with source ranged is read back, kept, and not due', async () => {
+  const { syncTrackFacets } = await import('../src/music/library-db/facets.js');
+  const id = 'was-ranged';
+  db.upsertTrackMeta(id, { title: id, duration: 214 });
+  db.upsertTrackAnalysis(id, { bpm: 128, musicalKey: 'G', loudnessLufs: -8, source: 'full',
+    outro: { startMs: 188_000, ending: 'fade' } as never, tailSilenceMs: 20_000, tailStartMs: 194_000, tailVersion: 3 });
+  const setSource = (source: string) =>
+    sql().prepare(`UPDATE track_facet_status SET source = ? WHERE track_id = ? AND facet = 'tail'`).run(source, id);
+  setSource('full');
+  const due = () => db.FACETS.filter((f) => db.facetNeedsIds(f).includes(id));
+  const before = due();
+  assert.ok(!before.includes('tail'), 'fixture: a current tail');
+  setSource('ranged');
+  assert.deepEqual(due(), before, 'the source decides nothing');
+  assert.equal(facetPlan([id], ['tail'], 'needs').items.length, 0);
+  syncTrackFacets(id);
+  assert.deepEqual(facetRow(id, 'tail'), { status: 'ok', reason: null, source: 'ranged', version: 3 });
 });
 
 test('with vocal activity on, a tail-only request asks for the tail vocals and stores them', async () => {
