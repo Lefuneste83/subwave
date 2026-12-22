@@ -89,7 +89,7 @@ import type { MixDropReason, SeamAskRefusal, SeamRead } from '../schemas/transit
 import { buildSeamRead, noteSpokenClip, readSeamMarkers } from './seam-read.js';
 import { logEvent } from '../observability/events.js';
 import { recordPlaybackFailure } from '../observability/playback-failures.js';
-import { djCallsAllowed, presentListeners } from './listeners.js';
+import { djCallsAllowed, isStreamOffAir, presentListeners, programmePaused, setStreamOffAir } from './listeners.js';
 import { micYields, trackLineVoiceAllowed } from './voice-policy.js';
 import { speakClockAllowed, stationIdDaypartDrifted, stationIdDaypartStamp } from './clock-policy.js';
 import { standInToken, withoutStrayNullTokens } from './stand-in-policy.js';
@@ -2394,7 +2394,9 @@ class Queue {
   // larger of the monitor's monotonic duration and the wall-clock span since
   // `pausedAt` so a controller restart mid-pause still accounts for downtime.
   noteIdlePauseEnd(monotonicPausedMs = 0, nowMs = Date.now()) {
-    if (!this.current) return;
+    // Off air the track stays frozen whatever the idle gate does. `pausedAt`
+    // stays, and noteStreamStarted folds the whole span.
+    if (!this.current || isStreamOffAir()) return;
     const mono = typeof monotonicPausedMs === 'number' && Number.isFinite(monotonicPausedMs) && monotonicPausedMs > 0
       ? Math.round(monotonicPausedMs)
       : 0;
@@ -2414,10 +2416,25 @@ class Queue {
     if (delta > 0 || hadPausedAt) this.persist();
   }
 
+  // Stop stream freezes the on-air track as an idle pause does (radio.liq,
+  // IDLE GATE), and Start stream resumes it, so its clock stops for the same
+  // span. An idle pause around or across it shares the one `pausedAt` stamp:
+  // the span ends when the last of the two does (`idle`: the gate is still on).
+  noteStreamStopped(nowMs = Date.now()) {
+    setStreamOffAir(true);
+    this.noteIdlePauseStart(nowMs);
+  }
+
+  noteStreamStarted({ idle }: { idle: boolean }, nowMs = Date.now()) {
+    if (!isStreamOffAir()) return;
+    setStreamOffAir(false);
+    if (!idle) this.noteIdlePauseEnd(0, nowMs);
+  }
+
   // Drop a stale pause stamp recovered from queue.json when boot confirms the
   // mixer is already live (e.g. mixer restarted while the controller was down).
   clearStaleIdlePause() {
-    if (!this.current?.pausedAt) return;
+    if (!this.current?.pausedAt || isStreamOffAir()) return;
     delete this.current.pausedAt;
     this.persist();
   }
@@ -6094,6 +6111,8 @@ class Queue {
       offered: false,
     };
 
+    setStreamOffAir(false);
+
     // A fresh track boundary — air any boundary-deferred segment (station
     // ident) now, unless this boundary already carries the incoming track's own
     // link/intro, in which case the ident holds for the next one (#1258). `np`
@@ -7013,8 +7032,8 @@ class Queue {
         // Playback can advance while the commit waits for a resolved request:
         // skip whatever is on air then, if it is still one of the earlier show's.
         if (leftover(this.current)) {
-          await skip();
-          skipped = true;
+          // Paused again meanwhile: the mixer skipped nothing.
+          skipped = await skip() !== 'paused';
         }
       } catch (err) {
         this.log('error', `could not skip the track left over from the earlier show: ${(err as Error).message}`);
@@ -8624,6 +8643,9 @@ class Queue {
     | { ok: true; fade: fadePolicy.FadeState; next: fadePolicy.FadeState['next'] }
     | { ok: false; reason: FadeRefusalReason; onAirId?: string | null }
   > {
+    // First, or a frozen track is refused for another reason: off air
+    // now-playing.json is gone, so expectId would read as track-changed.
+    if (programmePaused()) return { ok: false, reason: 'programme-paused' };
     if (this.fadeOnAir()) return { ok: false, reason: 'already-fading' };
     if (expectId) {
       const refusal = await this.skipTargetRefusal(expectId);
@@ -8644,6 +8666,7 @@ class Queue {
     if (refusal) return { ok: false, reason: refusal };
     const answer = await liquidsoapControl.fadeOutTrack(fadeSec);
     if (answer === 'busy') return { ok: false, reason: 'already-fading' };
+    if (answer === 'paused') return { ok: false, reason: 'programme-paused' };
     if (answer === 'unsupported') return { ok: false, reason: 'mixer-too-old' };
     if (answer !== 'ok') throw new Error('the mixer refused the fade');
     const fade: fadePolicy.FadeState = {
@@ -8725,6 +8748,8 @@ export type QueueApi = InstanceType<typeof Queue>;
 
 export const queue = new Queue();
 setHostNameScene(() => queue.hostNameScene());
+// Only once it has landed: a restart that fails leaves the mixer off air.
+liquidsoapControl.onMixerRestart(landed => { if (landed) setStreamOffAir(false); });
 
 // speak() keeps the digits inside these names when it spells a line out.
 setSpokenNamesProvider(() => queue.spokenNames());
