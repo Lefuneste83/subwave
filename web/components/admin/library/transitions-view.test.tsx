@@ -68,7 +68,7 @@ test('the tab renders each tier with the library and every Hot Mix show', () => 
   assert.match(html, /500 <span[^>]*>· 50\.0 %/);
   assert.match(html, /120 with stems saved/);
   assert.match(html, /House Night<\/span> · 114–130 BPM/);
-  assert.match(html, /390 tracks it can pick, the base of its shares/);
+  assert.match(html, /390 library tracks in its tempo range, before its genre and other filters: the base of its shares/);
   assert.match(html, /Bar line ambiguous \(beat 1 or 3\)/);
   assert.match(html, /≈ 80 in range by their untrusted tempo/);
   // The phrase row of a show with the phrase mix off says what airs instead.

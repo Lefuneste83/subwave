@@ -83,7 +83,7 @@ export function HotMixFields({ control, index, adminFetch }: { control: Control<
       />
       <HotMixNotice adminFetch={adminFetch} enabled={enabled} />
       <ShowFieldHelp title="What it needs, and what airs otherwise">
-        Each transition needs both tracks&apos; whole-track beat grids (Settings → Library → Beat grids), with a tempo
+        Each transition needs both tracks&apos; whole-track beat grids (Settings → Beat grids), with a tempo
         and a bar line the grid can vouch for. While a saved show has Hot Mix on, library runs measure the tracks added from
         then on; tracks already in the library need the beat grid jobs on the Library page. A transition it cannot beat-match (no trusted grid, a tempo gap past twice
         the step) takes the safe transition: the outgoing bass drops out on a bar line and the incoming track enters on
@@ -149,7 +149,7 @@ export function HotMixFields({ control, index, adminFetch }: { control: Control<
             description="Offers the DJ the tracks a phrase mix can place first; nothing is left out."
           />
           <ShowFieldHelp title="Which transitions it changes">
-            It needs the bar structure of both tracks (Library → Prepare beat grids, &ldquo;Place bar lines and
+            It needs the bar structure of both tracks (Library → Whole-track grids, &ldquo;Place bar lines and
             measure bar structure&rdquo;) and at least eight bars before the incoming track&apos;s first hard kick; a
             shorter intro takes a shorter overlap, eight bars at a time. Any other pair is beat-matched near the end of
             the outgoing track instead, and the booth log says why.

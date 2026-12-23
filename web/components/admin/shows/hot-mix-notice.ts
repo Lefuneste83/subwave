@@ -10,6 +10,9 @@ import { BAR_LINES_JOB_LABEL } from '../library/beat-grid-jobs';
 
 export interface HotMixGridStatus {
   enabled: boolean;
+  /** Fork: Settings → Beat grids → "Whole-track grids for Hot Mix". Hot Mix
+   *  mixes on the grids with either switch on (controller hotMixGridsEnabled). */
+  shadow?: boolean;
   paused: boolean;
   /** Saved grids that still want the bar-line job; null until counted. */
   barLinesOwed: number | null;
@@ -27,7 +30,7 @@ const number = new Intl.NumberFormat('en-GB');
 
 export function hotMixNoticeLines(s: HotMixGridStatus | undefined): HotMixNoticeLine[] {
   if (!s) return [];
-  if (!s.enabled) {
+  if (!s.enabled && !s.shadow) {
     return [{
       key: 'off', link: 'settings',
       text: 'Whole-track beat grids are off, so this show cannot mix: the DJ has no tempo to pick on and every transition is the safe one. Library runs measure nothing for it either.',

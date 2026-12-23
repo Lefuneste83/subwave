@@ -38,10 +38,10 @@ function Bar({ value, of, label }: { value: number; of: number; label: string })
 // One figure line: who it counts for, the bar, the count and its share.
 function Figure({ who, title, value, of, extra }: { who: string; title?: string; value: number; of: number; extra?: string }) {
   return (
-    <div className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)_6.5rem] items-center gap-x-3 gap-y-0.5 sm:grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_6.5rem]" title={title}>
+    <div className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)_7.5rem] items-center gap-x-3 gap-y-0.5 sm:grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_7.5rem]" title={title}>
       <span className="caption truncate !tracking-[0.04em] !normal-case">{who}</span>
       <Bar value={value} of={of} label={`${who}: ${value} of ${of}`} />
-      <span className="mono-num text-right text-[12px] text-ink">
+      <span className="mono-num text-right text-[12px] whitespace-nowrap text-ink">
         {num(value)} <span className="text-muted">· {pct(value, of)}</span>
       </span>
       {extra && <span className="caption col-start-2 col-end-4 !tracking-[0.04em] text-muted !normal-case">{extra}</span>}
@@ -67,7 +67,7 @@ function ShowFigure({ show, tier }: { show: Show; tier: TransitionTierId }) {
   return (
     <Figure
       who={show.name}
-      title={`Of the ${num(showTotal(show))} tracks ${show.name} can pick (${showRange(show)}).`}
+      title={`Of the ${num(showTotal(show))} library tracks in ${show.name}'s tempo range (${showRange(show)}), before its genre and other filters.`}
       value={n}
       of={showTotal(show)}
       extra={tier === 'phrase' && !show.phraseMix ? 'phrase mix off in this show: these air as beat mixes' : undefined}
@@ -115,7 +115,7 @@ export default function TransitionsView({ readiness: r, now }: { readiness: Tran
     >
       {!r ? (
         <div className="grid gap-2 p-4">
-          <span className="caption !tracking-[0.04em] !normal-case">Counting the library… the first count takes a few seconds.</span>
+          <span className="caption !tracking-[0.04em] !normal-case">Counting the library… the first count after a restart can take a few minutes on a large library.</span>
           <SkeletonRows rows={4} />
         </div>
       ) : (
@@ -129,7 +129,7 @@ export default function TransitionsView({ readiness: r, now }: { readiness: Tran
               r.shows.map(s => (
                 <span key={s.id} className="caption !tracking-[0.04em] !normal-case">
                   <span className="font-bold text-ink">{s.name}</span>
-                  {' '}· {showRange(s)} · phrase mix {s.phraseMix ? 'on' : 'off'} · {num(showTotal(s))} tracks it can pick, the base of its shares
+                  {' '}· {showRange(s)} · phrase mix {s.phraseMix ? 'on' : 'off'} · {num(showTotal(s))} library tracks in its tempo range, before its genre and other filters: the base of its shares
                 </span>
               ))
             )}

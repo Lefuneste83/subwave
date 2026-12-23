@@ -140,7 +140,7 @@ export function BeatGridRow({ openAdvanced, busy, analysisOff }: { openAdvanced:
       <div className="basis-full text-[11px] leading-relaxed text-muted">
         <p>{help}</p>
         <p>
-          {data && !data.enabled ? (prepares ? 'Using Legacy grids on air; whole-track grids are prepared in shadow. ' : 'Using Legacy grids. ') : analysisOff ? 'Analyzer unavailable. ' : data?.paused ? 'Automatic preparation paused. ' : ''}
+          {data && !data.enabled ? (prepares ? 'Using Legacy grids; whole-track grids are for Hot Mix shows only. ' : 'Using Legacy grids. ') : analysisOff ? 'Analyzer unavailable. ' : data?.paused ? 'Automatic preparation paused. ' : ''}
           {transitionPrep && <>Stem transition preparation is managed from the <a className="font-bold text-vermilion underline" href="/admin/library/stems">Stems page</a>. Pair checks and stem extraction happen at pick time. </>}
           {prepares && !transitionPrep && (running ? 'Pause lets the current backfill track finish. ' : 'Pause stops automatic preparation. Saved grids stay in use. ')}
           <a className="font-bold text-vermilion underline underline-offset-2" href={settingsHref('library', 'whole-track-grids-beat-this')}>
@@ -364,7 +364,7 @@ export function BeatGridAdvanced({ adminFetch, ready, onDone, analysisOff, busy,
       {!retaggedRefresh && <p className="text-muted">{help}</p>}
       {data && !data.enabled && <p>
         {data.shadow
-          ? 'Legacy grids are active on air. Whole-track grids are prepared in shadow, so a job can run; nothing airs from them.'
+          ? 'Legacy grids are active on air. Whole-track grids are prepared for Hot Mix shows, which mix on them; other transitions do not use them.'
           : <>Enable whole-track grids in <a className="font-bold text-vermilion underline" href={settingsHref('library', 'whole-track-grids-beat-this')}>Advanced settings</a> before starting a batch.</>}
       </p>}
       {data && (retaggedRefresh || data.enabled) && <p className="text-muted">

@@ -101,7 +101,7 @@ export function hotMixTempoNote(show: any, libraryRows: readonly Candidate[], te
   const hm = hotMixOf(show);
   if (!hm) return null;
   if (!tempos) {
-    return 'Hot Mix judges tempo on whole-track beat grids, which are off (Settings → Library → Beat grids): no track has a tempo it trusts, so the DJ\'s discovery tools offer nothing, the pool picker behind them picks without a tempo step, and every transition is the safe one.';
+    return 'Hot Mix judges tempo on whole-track beat grids, which are off (Settings → Beat grids): no track has a tempo it trusts, so the DJ\'s discovery tools offer nothing, the pool picker behind them picks without a tempo step, and every transition is the safe one.';
   }
   let known = 0;
   let reach = 0;

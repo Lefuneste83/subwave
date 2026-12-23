@@ -56,7 +56,7 @@ test('tracks without any grid are counted, and the line names the job that measu
 test('the editor shows it under the switch, with the link that fixes it, only while Hot Mix is on', () => {
   const off = render({ ...ready, enabled: false });
   assert.match(off, /Whole-track beat grids are off, so this show cannot mix/);
-  assert.match(off, /href="\/admin\/settings\?section=library&amp;card=beat-grids"/);
+  assert.match(off, /href="\/admin\/settings\?section=beatgrids"/);
   assert.match(render({ ...ready, counts: { total: 50, missing: 40, whole: 10, small0: 0 } }), /40 of 50 library tracks have no beat grid.*href="\/admin\/library"/);
   assert.match(render({ ...ready, barLinesOwed: 3 }), /3 saved beat grids still need their bar line/);
   assert.doesNotMatch(render({ ...ready, enabled: false }, false), /cannot mix/);
@@ -76,4 +76,12 @@ test('grids mostly from the small0 model get one plain line, with no figures and
   const html = render(by(9000, 9000));
   assert.match(html, /<span class="field-hint">Hot Mix works with.*href="https:\/\/github\.com\/perminder-klair\/subwave\/blob\/main\/docs\/tts-heavy\.md"/);
   assert.match(render({ ...ready, barLinesOwed: 3 }), /<span class="field-hint text-vermilion">3 saved/);
+});
+
+test('grids kept for Hot Mix alone are not "off": the show mixes on them, and what they lack is said', () => {
+  const hotMixOnly: HotMixGridStatus = { ...ready, enabled: false, shadow: true };
+  assert.deepEqual(keys(hotMixOnly), []);
+  assert.deepEqual(keys({ ...hotMixOnly, barLinesOwed: 1200 }), ['bar-lines']);
+  assert.deepEqual(keys({ ...hotMixOnly, shadow: false }), ['off']);
+  assert.doesNotMatch(render(hotMixOnly), /cannot mix/);
 });

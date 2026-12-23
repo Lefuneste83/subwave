@@ -37,10 +37,10 @@ test('preparesWholeGrids: on air or in shadow, never neither', () => {
   assert.equal(preparesWholeGrids({ enabled: true, shadow: false }), true);
 });
 
-test('a shadow station can start a beat grid job, and is told nothing airs from it', () => {
+test('a shadow station can start a beat grid job, and is told what mixes on it', () => {
   const html = renderAdvanced({ enabled: false, shadow: true });
   assert.equal(startDisabled(html), false);
-  assert.match(html, /prepared in shadow, so a job can run; nothing airs from them/);
+  assert.match(html, /prepared for Hot Mix shows, which mix on them; other transitions do not use them/);
 });
 
 test('with whole-track grids neither on air nor in shadow, the job stays off', () => {

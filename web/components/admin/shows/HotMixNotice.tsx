@@ -11,8 +11,8 @@ import { hotMixNoticeLines, type HotMixGridStatus } from './hot-mix-notice';
 import { useHotMixGridStatusQuery } from './queries';
 
 const LINKS = {
-  settings: { href: settingsHref('library', 'beat-grids'), label: 'Settings → Library → Beat grids' },
-  library: { href: '/admin/library', label: 'Library → Prepare beat grids' },
+  settings: { href: settingsHref('beatgrids'), label: 'Settings → Beat grids' },
+  library: { href: '/admin/library', label: 'Library → Whole-track grids' },
   stems: { href: '/admin/library/stems', label: 'Library → Stems' },
   models: { href: 'https://github.com/perminder-klair/subwave/blob/main/docs/tts-heavy.md', label: 'docs/tts-heavy.md' },
 };

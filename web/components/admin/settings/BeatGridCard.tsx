@@ -103,7 +103,7 @@ export const BEAT_GRID_FIELDS: readonly { id: BeatGridSwitch; label: string; hin
     hint: (
       <>
         Prepares whole-track beat grids and lets Hot Mix shows mix on them. Other transitions keep
-        their timing; turn on Beat This whole-track grids on the Library page to time those too.
+        their timing; turn on Beat This whole-track grids in Library tagger settings to time those too.
         With both off, Hot Mix trusts no tempo: it picks nothing by tempo and airs only safe
         transitions. Off by default; applies at once.
       </>
@@ -119,7 +119,7 @@ export function withBeatGridSwitch(form: FormState, id: BeatGridSwitch, on: bool
 export function BeatGridCard({ form, setForm }: { form: FormState; setForm: FormUpdater }) {
   return (
     <Card title="Playback" sub="tempos, bar lines and Hot Mix grids">
-      <div className="field-hint">
+      <div className="field-hint mb-4">
         Which tempos and bar lines the library stores, and whether Hot Mix has grids to mix on. The
         bar and tempo switches reach the library only after the commands named under them have run.
         Applies live; no mixer restart. Hot Mix itself, Phrase mix and Phrase-ready picks are set per
