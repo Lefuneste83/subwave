@@ -562,7 +562,7 @@ export async function prepareWholeBeatGrid(
       if (measured && (before.bytes == null || measured.source.bytes === before.bytes)) {
         const due = evidenceDueFor(measured, headBpmOf(trackId));
         if (due) {
-          const m = await measureHalfBarDrop(trackId, measured.source, due.line, path, deadlineMs, due.kicks);
+          const m = await measureHalfBarDrop(trackId, measured, due.line, path, deadlineMs, due.kicks);
           if (m.outcome === 'measured') evidence = evidenceOf(due, m);
         }
       }
@@ -714,7 +714,7 @@ const kicksAnswerSchema = z.string().regex(/^[01]+$/);
 
 async function measureHalfBarDrop(
   trackId: string,
-  source: BeatGridSource,
+  grid: Pick<WholeTrackBeatGrid, 'source' | 'decodeRepair'>,
   line: HalfBarDropLine,
   path: string | null,
   deadlineMs?: number,
@@ -722,7 +722,7 @@ async function measureHalfBarDrop(
 ): Promise<DropMeasurement> {
   let answer;
   try {
-    answer = await requestHalfBarDrop(trackId, source, line, path ?? undefined, deadlineMs, kicks);
+    answer = await requestHalfBarDrop(trackId, grid.source, line, path ?? undefined, deadlineMs, kicks, grid.decodeRepair);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     // An analyzer from before the drop measurement refuses the facet by name.
@@ -872,7 +872,7 @@ export async function prepareHalfBarDrop(
     const path = localAudioPath(before, trackId);
     let added: ReturnType<typeof evidenceOf> = {};
     if (due) {
-      const measured = await measureHalfBarDrop(trackId, grid.source, due.line, path, undefined, due.kicks);
+      const measured = await measureHalfBarDrop(trackId, grid, due.line, path, undefined, due.kicks);
       if (measured.outcome !== 'measured') return measured;
       added = evidenceOf(due, measured);
       if (!added.halfBarDrop && !added.kickBeats) {

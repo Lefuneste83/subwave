@@ -69,7 +69,7 @@ let unknownFacet = false;
 let kicksFor: ((beats: number) => string) | null = (beats) => '0'.repeat(beats);
 let blockDrop: Promise<void> | null = null;
 let dropEntered: (() => void) | null = null;
-const requests: Array<{ facet: string; line?: Record<string, unknown>; kicks?: unknown }> = [];
+const requests: Array<{ facet: string; line?: Record<string, unknown>; kicks?: unknown; repair?: unknown }> = [];
 const sidecar = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   const send = (value: object) => res.end(JSON.stringify(value));
@@ -78,7 +78,7 @@ const sidecar = createServer(async (req, res) => {
   for await (const chunk of req) chunks.push(chunk);
   const payload = JSON.parse(Buffer.concat(chunks).toString());
   const facet = payload.facets[0] as string;
-  requests.push({ facet, line: payload.half_bar_drop_line, kicks: payload.half_bar_drop_kicks });
+  requests.push({ facet, line: payload.half_bar_drop_line, kicks: payload.half_bar_drop_kicks, repair: (payload.half_bar_drop_line ?? payload.bar_structure_grid)?.decodeRepair });
   if (facet === 'half_bar_drop') {
     if (unknownFacet) return send({ ok: false, error: "unknown facet 'half_bar_drop' (known: head, loudness)" });
     dropEntered?.();
@@ -382,6 +382,35 @@ test('the drop-only run pauses between tracks, and an analyzer without the reque
     unknownFacet = false;
   }
   assert.equal('halfBarDrop' in rawOf('old-analyzer'), false);
+});
+
+// Fork: a damaged file's grid stands on a repaired decode, and what is measured
+// on it later must stand on the same one (analyze_worker.py decode_repair_mismatch,
+// analyzer_stored_grid_damaged_test.py).
+test('every measurement on a grid names the repair it was decoded with, and the rewrite keeps the stamp', async () => {
+  const { requestBarStructure } = await import('../src/music/analyzer.js');
+  const decodeRepair = { frames: 3, ms: 78, positionsMs: [18_260, 23_484, 28_709] };
+  sql().prepare('DELETE FROM whole_track_beat_grids').run();
+  storeOld('repaired', { ...gridOf(halfBarDownbeats), decodeRepair });
+  storeOld('whole', gridOf(halfBarDownbeats));
+  requests.length = 0;
+  await runDrops();
+  assert.deepEqual(requests.filter((r) => r.facet === 'half_bar_drop').map((r) => r.repair), [decodeRepair, null]);
+  assert.deepEqual(rawOf('repaired').decodeRepair, decodeRepair);
+  assert.ok(rawOf('repaired').halfBarDrop);
+
+  requests.length = 0;
+  measureGrid = { ...gridOf(halfBarDownbeats), decodeRepair } as never;
+  db.upsertTrackMeta('fresh', { title: 'fresh', artist: 'Fixture', fileSize: BYTES });
+  await prepareWholeBeatGrid('fresh');
+  measureGrid = gridOf(halfBarDownbeats);
+  assert.deepEqual(requests.find((r) => r.facet === 'half_bar_drop')?.repair, decodeRepair, 'a grid just measured too');
+
+  requests.length = 0;
+  const line = { beatsPerBar: 4, segments: [] };
+  await requestBarStructure('repaired', { source, durationMs: 128_000, decodeRepair }, line);
+  await requestBarStructure('whole', { source, durationMs: 128_000 }, line);
+  assert.deepEqual(requests.map((r) => [r.facet, r.repair]), [['bar_structure', decodeRepair], ['bar_structure', null]]);
 });
 
 test('the admin body: the drop-only run is a flag beside the limit', () => {

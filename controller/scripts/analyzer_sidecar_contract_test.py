@@ -703,7 +703,7 @@ async def test_stored_grid_request_contract():
 
     saved_request = server.analyzer_pool.request
     server.analyzer_pool.request = worker_request
-    url, line, grid = "http://navi/stream", {"anchorS": 0.1, "periodS": 0.5, "lastK": 9}, {"beats_per_bar": 4, "segments": []}
+    url, line, grid = "http://navi/stream", {"anchorS": 0.1, "periodS": 0.5, "lastK": 9, "decodeRepair": None}, {"beats_per_bar": 4, "segments": [], "decodeRepair": {"frames": 3}}
     try:
         await server.analyze(server.AnalyzeRequest(
             url=url, facets=["half_bar_drop"], whole_beat_grid_opt_in=True, half_bar_drop_line=line, half_bar_drop_kicks=True))

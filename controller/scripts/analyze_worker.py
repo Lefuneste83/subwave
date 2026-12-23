@@ -6463,6 +6463,18 @@ def whole_grid_repair_stamp(note):
             "positionsMs": [int(p) for p in note.get("positionsMs") or []]}
 
 
+def decode_repair_mismatch(stored, note):
+    """Why audio decoded with `note` is not on the timeline of a grid stored
+    with the repair `stored` (its decodeRepair, or None when it was decoded
+    whole): silence put back elsewhere, or only on one side, moves every later
+    beat by the frames it stands for. None when they agree. Pure."""
+    now = whole_grid_repair_stamp(note) if note.get("tolerated") else None
+    if stored == now:
+        return None
+    said = lambda r: f"{r.get('frames')} frames filled" if isinstance(r, dict) else "no repair"
+    return f"the recording decodes on another timeline than its grid ({said(now)}, the grid {said(stored)}); measure the grid again"
+
+
 def whole_grid_pcm(path, header_ms, note=None):
     """The strict (-xerror) mono decode for a whole-track grid. A decode that
     fails within WHOLE_GRID_TAIL_ERROR_MS of the audio's end keeps what it
@@ -6600,6 +6612,15 @@ def whole_beat_grid_facet(librosa, req, name):
             if not owned and source != source_fingerprint(path, True):
                 return _failed("recording changed during cue fitting")
             return _ok({"stem_beats_cues": cues})
+        if name in ("half_bar_drop", "bar_structure"):
+            # Fork: these are measured on a stored grid's own times, so the
+            # audio must be on that grid's timeline: the same bytes (checked
+            # above) decoded with the same repair. An absent field is a
+            # controller from before the check.
+            asked_on = req["half_bar_drop_line" if name == "half_bar_drop" else "bar_structure_grid"]
+            mismatch = "decodeRepair" in asked_on and decode_repair_mismatch(asked_on["decodeRepair"], decode_note)
+            if mismatch:
+                return _failed(mismatch)
         if name == "half_bar_drop":
             drop = half_bar_drop(audio, BT_SR, *line, kicks=req.get("half_bar_drop_kicks") is True)
             if not owned and source != source_fingerprint(path, True):
@@ -6624,10 +6645,10 @@ def whole_beat_grid_facet(librosa, req, name):
             return _failed("recording changed during measurement")
         # Fork: the half-bar drop, measured here where the audio is.
         try:
-            half_bar_drop = whole_grid_half_bar_drop(audio, BT_SR, beats_ms, downbeats_ms)
+            grid_drop = whole_grid_half_bar_drop(audio, BT_SR, beats_ms, downbeats_ms)
         except Exception as ex:  # noqa: BLE001 — the grid still ships; its bars stay held
             log(f"whole grid: drop detection failed ({ex}); the bar line stays the majority's")
-            half_bar_drop = None
+            grid_drop = None
         return _ok({"beat_grid_device": measured_device, "beat_grid_fallback_reason": fallback_reason,
                     **({"decode_error": decode_note} if decode_note else {}),
                     "beat_grid_timings": {"decodeMs": round((grid_started - decode_started) * 1000),
@@ -6638,7 +6659,7 @@ def whole_beat_grid_facet(librosa, req, name):
             "version": 1, "backend": "beat-this-onnx", "model": model, "modelSha256": tracker.model_sha256,
             "preprocessingVersion": PREPROCESSING_VERSION,
             "durationMs": duration_ms, "beatsMs": beats_ms, "downbeatsMs": downbeats_ms, "source": source,
-            **({"halfBarDrop": half_bar_drop} if half_bar_drop is not None else {}),
+            **({"halfBarDrop": grid_drop} if grid_drop is not None else {}),
             # Fork (B47): the frames a tolerant decode filled with silence.
             **({"decodeRepair": whole_grid_repair_stamp(decode_note)} if decode_note.get("tolerated") else {}),
         }})

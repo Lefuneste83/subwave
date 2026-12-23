@@ -1914,9 +1914,10 @@ export async function requestHalfBarDrop(
   localPath?: string,
   deadlineMs?: number,
   kicks = false,
+  repair?: WholeTrackBeatGrid['decodeRepair'],
 ): Promise<WorkerFacetAnswer | undefined> {
   return requestOnStoredGrid(songId, 'half_bar_drop', {
-    half_bar_drop_line: { source, ...line },
+    half_bar_drop_line: { source, ...line, decodeRepair: repair ?? null },
     // The kicks on the same line too (analyze_worker.py beat_kicks); an
     // analyzer from before them answers without.
     ...(kicks ? { half_bar_drop_kicks: true } : {}),
@@ -1927,17 +1928,23 @@ export async function requestHalfBarDrop(
 // measure_structure), read from the audio like the drop.
 export function requestBarStructure(
   songId: string,
-  grid: Pick<WholeTrackBeatGrid, 'source' | 'durationMs'>,
+  grid: Pick<WholeTrackBeatGrid, 'source' | 'durationMs' | 'decodeRepair'>,
   line: { beatsPerBar: number; segments: readonly unknown[] },
   localPath?: string,
 ): Promise<WorkerFacetAnswer | undefined> {
   return requestOnStoredGrid(songId, 'bar_structure', {
     bar_structure_grid: {
       source: grid.source, beats_per_bar: line.beatsPerBar, decoded_ms: grid.durationMs, segments: line.segments,
+      decodeRepair: grid.decodeRepair ?? null,
     },
   }, localPath);
 }
 
+// Both measure on the stored grid's own times. Fork: `decodeRepair` is the
+// repair the grid was decoded with (null for none), inside the two objects the
+// sidecar passes through as they are: it drops a request field it does not
+// declare. The worker decodes a damaged file through the same tolerant decode and refuses
+// one that comes out on another timeline.
 async function requestOnStoredGrid(
   songId: string,
   facet: 'half_bar_drop' | 'bar_structure',
