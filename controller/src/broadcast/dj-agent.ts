@@ -336,7 +336,7 @@ async function steerAwayCandidates<T>(
 // call this too, so a tool run sees the same recency, show and playlist policy
 // as the DJ rather than a convenient-but-different approximation.
 // `pickAnchor` is the track this pick follows, the one a Hot Mix tempo step is
-// measured from; absent, the track on air.
+// measured from when the show draws no curve; absent, the track on air.
 export async function livePickerScope(queue: any, { audioWaypoint = null, showAt = null, context = null, pickAnchor }: { audioWaypoint?: number[] | null; showAt?: Date | null; context?: any; pickAnchor?: any } = {}) {
   const preparedContext = context ? await prepareEpisodeContext(context) : null;
   // A steered playlist sets the prepared episode aside, with its brief.
@@ -712,6 +712,8 @@ async function pickViaSelectionRoute(queue, ctx, { wantLink, audioWaypoint = nul
       // A fresh draw per pick, like `explore`, so one anchor does not always
       // produce the same plan.
       rotationSeed: Math.floor(Math.random() * 0x100000000),
+      // Same target the pool's soft re-rank uses: the run's, else the
+      // predecessor's own measured tempo and ending key.
       // Same target the pool's soft re-rank uses: the run's, else the
       // predecessor's own measured tempo and ending key; in a Hot Mix pick the
       // window's anchor tempo (the curve's, with one) and the predecessor's key.

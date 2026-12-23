@@ -19,7 +19,7 @@
 //   level   the whole band (a bar under structure-policy SILENT_DB is silent);
 //   beatKicks (optional, a worker since the kick case) which of its 4 beats
 //           carry that < 150 Hz hit, as a 4-bit mask (beat 0 = bit 0), so
-//           music/bar-phase-policy.ts can score every bar phase from one
+//           music/structure-bar-phase-policy.ts can score every bar phase from one
 //           measurement; `kicks` is its popcount;
 //   melody  how tonal the 250 Hz-4 kHz band is: the bar's mean of
 //           -10*log10(spectral flatness) of its magnitude spectrum (4096-sample

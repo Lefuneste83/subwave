@@ -490,7 +490,7 @@ test('backfill pauses between tracks, keeps completed grids and resumes gaps', a
   await refreshBeatGridCoverage();
   sql.prepare('UPDATE tracks SET bars_json = ? WHERE id = ?').run('[250]', 'backfill-second');
   for (let i = 0; i < 5; i++) {
-    assert.deepEqual(beatGridStatus().counts, { total: 2, whole: 0, legacy: 1, blendOutgoing: 0 });
+    assert.deepEqual(beatGridStatus().counts, { total: 2, whole: 0, legacy: 1, blendOutgoing: 0, missing: 2, small0: 0 });
     await delay(20);
   }
   sql.prepare('UPDATE tracks SET bars_json = NULL WHERE id = ?').run('backfill-second');
@@ -524,7 +524,7 @@ test('backfill pauses between tracks, keeps completed grids and resumes gaps', a
   assert.equal(beatGridStatus().job?.ready, 1);
   // The backfill's end asks for a count at once.
   for (let i = 0; i < 50 && beatGridStatus().counts?.whole !== 1; i++) await delay(20);
-  assert.deepEqual(beatGridStatus().counts, { total: 2, whole: 1, legacy: 1, blendOutgoing: 0 });
+  assert.deepEqual(beatGridStatus().counts, { total: 2, whole: 1, legacy: 1, blendOutgoing: 0, missing: 1, small0: 1 });
   assert.equal(startBeatGridBackfill(0, false, () => false), true);
   assert.equal(pauseBeatGridBackfill(true), true);
   for (let i = 0; i < 25 && !beatGridStatus().job?.waiting; i++) await delay(20);
@@ -868,7 +868,7 @@ test('shadow mode prepares whole-track grids and never hands one to the mixer', 
   assert.equal(ws.wholeBeatGridPrepareEnabled(), true);
   assert.equal((await ws.prepareWholeBeatGrid('shadow-test')).outcome, 'measured');
   assert.equal(ws.cachedWholeBeatGrid('shadow-test'), null, 'the mixer read stays off');
-  assert.equal(ws.savedWholeBeatGrid('shadow-test')?.status, 'ready', 'the shadow read sees it');
+  assert.equal(ws.cachedWholeBeatGridEvidence('shadow-test')?.grid.status, 'ready', 'DJ Hot Mix reads it');
   await settings.update({ audio: { wholeTrackGridShadow: false } });
   assert.equal(ws.wholeBeatGridPrepareEnabled(), false, 'rolling back is the switch alone');
 });

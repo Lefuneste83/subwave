@@ -1,4 +1,4 @@
-// DJ Hot Mix, the rules on their own: the tempo resolver, the octave-safe
+// DJ Hot Mix, the pick rules on their own: the tempo resolver, the octave-safe
 // step, the curve and the window it anchors, the window's two failure
 // directions, the requests toggle, and the saved shape on both the strict save
 // path and the lenient load path.
@@ -8,9 +8,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   curveBpmAt, describeTempoWindow, fitsTempoWindow, hotMixOf, hotMixRankTarget, mixTempoOf, nearestTempoFallback, octaveNearest,
-  takesRequests, targetBpmAt, tempoStepPct, tempoWindowFor, withinCurveReach, withinTempoWindow,
+  takesRequests, tempoStepPct, tempoWindowFor, withinCurveReach, withinTempoWindow,
 } from '../src/music/hot-mix-policy.js';
-import { HOT_MIX_PHRASE_BARS, HOT_MIX_PHRASE_BARS_DEFAULT, HOT_MIX_STEP_PCT_DEFAULT, repairHotMix, repairShowForLoad, showSchema } from '../src/schemas/show.js';
+import { hotMixSideOf } from '../src/music/hot-mix-grid.js';
+import { fitStoredGrid } from '../src/music/fitted-grid.js';
+import { HOT_MIX_STEP_PCT_DEFAULT, repairHotMix, repairShowForLoad, showSchema } from '../src/schemas/show.js';
 import { prevShowChangeMs } from '../src/broadcast/show-boundary.js';
 
 const show = (hotMix: unknown) => ({ hotMix });
@@ -18,63 +20,51 @@ const ON = (extra: Record<string, unknown> = {}) => show({ enabled: true, ...ext
 
 // ─── the tempo a mix can trust ──────────────────────────────────────────────
 
-// A grid of `bpm` over a 300 s track, steady for `steady` of it (one segment at
-// that tempo), the rest a segment 10 % slower.
-function grid(bpm: number, { steady = 0.95, applied = 0 as -1 | 0 | 1, status = 'ok' as 'ok' | 'unmeasurable' | 'failed' } = {}) {
-  const decodedMs = 300_000;
-  const periodUs = 60_000_000 / bpm;
-  const beats = Math.round((steady * decodedMs * 1000) / periodUs) + 1;
-  const slowUs = periodUs * 1.1;
-  const restBeats = Math.max(2, Math.round(((1 - steady) * decodedMs * 1000) / slowUs));
-  return {
-    status, bpm, applied, decodedMs,
-    segments: [
-      { anchorMs: 0, periodUs, beats, downbeatMs: 0 },
-      { anchorMs: (beats * periodUs) / 1000, periodUs: slowUs, beats: restBeats, downbeatMs: null },
-    ],
-  };
+// Whole-track beats at `bpm` from 200 ms over 300 s, a downbeat every fourth.
+// `noisyFrom`: from that share of the track on, an extra off-beat detection
+// after every beat, which pulls the fit's coverage down without moving its
+// tempo. `steady`: from that share on, the tempo drops by a fifth.
+function stored(bpm: number, { noisyFrom = 1, steady = 1 } = {}) {
+  const beatsMs: number[] = [];
+  const p = 60_000 / bpm;
+  for (let t = 200; t < 299_999; t += t / 300_000 < steady ? p : p * 1.25) {
+    beatsMs.push(Math.round(t));
+    if (t / 300_000 >= noisyFrom) beatsMs.push(Math.round(t + p * 0.37));
+  }
+  beatsMs.sort((a, b) => a - b);
+  return { beatsMs, downbeatsMs: beatsMs.filter((_, i) => i % 4 === 0), durationMs: 300_000 };
 }
+// The tempo the pick paths judge on: the seam planner's own side.
+const tempoOf = (grid: ReturnType<typeof stored>, headBpm: number | null) => mixTempoOf(hotMixSideOf(fitStoredGrid(grid), headBpm));
 
-test('resolver: an applied grid answers with the stored tempo, which is the grid\'s', () => {
-  assert.equal(mixTempoOf({ bpm: 124.2, grid: grid(124.2, { applied: 1 }) }), 124.2);
-  // A refinement of the head's estimate is applied like any grid the write
-  // decision passes: its tempo is the stored one.
-  assert.equal(mixTempoOf({ bpm: 124, grid: grid(124, { applied: 1 }) }), 124);
-  // Applied but the stored tempo is gone: nothing to trust.
-  assert.equal(mixTempoOf({ bpm: null, grid: grid(124.2, { applied: 1 }) }), null);
-  assert.equal(mixTempoOf({ bpm: 0, grid: grid(124.2, { applied: 1 }) }), null);
+test('resolver: a grid the Hot Mix policy trusts answers with the fitted tempo, not the stored head estimate', () => {
+  // Full coverage: trusted whatever the head said, at the grid's tempo.
+  assert.equal(tempoOf(stored(125), 99.38), 125);
+  assert.equal(tempoOf(stored(125), null), 125);
+  // Coverage under the gate, but the grid refines the head's 123.05: trusted,
+  // and the tempo is the grid's 125, never the head's quantised 123.05.
+  assert.equal(tempoOf(stored(125, { noisyFrom: 0.7 }), 123.05), 125);
 });
 
-test('resolver: a steady grid held by its coverage on a metrical disagreement is unknown', () => {
-  // The head estimate read 99.4 over the first 40 s; the whole-track grid
-  // holds 125 on most of the track but was not written (coverage under 0.8,
-  // and 125 is no refinement of 99.4). Neither number is trusted for a 3 % step.
-  assert.equal(mixTempoOf({ bpm: 99.38, grid: grid(125, { steady: 0.917 }) }), null);
-  assert.equal(mixTempoOf({ bpm: 62, grid: grid(124) }), null);
-  assert.equal(mixTempoOf({ bpm: 82.5, grid: grid(124) }), null);
+test('resolver: a grid held by its coverage on a metrical disagreement is unknown', () => {
+  // The head read 99.38 over the first 40 s; the whole-track grid holds 125
+  // on too little coverage (0.77). Neither number is trusted for a 3 % step.
+  assert.equal(tempoOf(stored(125, { noisyFrom: 0.7 }), 99.38), null);
 });
 
-test('resolver: an operator-reverted grid is unknown, however steady', () => {
-  assert.equal(mixTempoOf({ bpm: 99.38, grid: grid(125, { applied: -1 }) }), null);
-  assert.equal(mixTempoOf({ bpm: 125, grid: grid(125, { applied: -1 }) }), null);
-});
-
-test('resolver: an unsteady grid, no grid, a failed one or double time is unknown', () => {
-  assert.equal(mixTempoOf({ bpm: 99.38, grid: grid(125, { steady: 0.4 }) }), null);
-  assert.equal(mixTempoOf({ bpm: 123.05, grid: null }), null);
-  assert.equal(mixTempoOf({ bpm: 123.05, grid: { ...grid(125), status: 'unmeasurable' } }), null);
-  assert.equal(mixTempoOf({ bpm: 123.05, grid: { ...grid(125), status: 'failed' } }), null);
-  // A non-ok row never answers, even one still marked applied.
-  assert.equal(mixTempoOf({ bpm: 123.05, grid: { ...grid(123.05, { applied: 1 }), status: 'failed' } }), null);
-  assert.equal(mixTempoOf({ bpm: 110, grid: grid(220) }), null);
+test('resolver: an unsteady grid, no grid, an unfitted one or a side the planner refused is unknown', () => {
+  assert.equal(tempoOf(stored(125, { steady: 0.4 }), 99.38), null);
+  assert.equal(mixTempoOf(hotMixSideOf(null, 123.05)), null);
+  assert.equal(mixTempoOf(hotMixSideOf({ ok: false, reason: 'no-steady-grid' }, 123.05)), null);
+  assert.equal(mixTempoOf({ ok: false, reason: 'beat grid tempo not trusted' }), null);
   assert.equal(mixTempoOf(null), null);
   assert.equal(mixTempoOf(undefined), null);
 });
 
 test('resolver: a resolved tempo is judged octave-safe like any other', () => {
   const w = tempoWindowFor(ON({ curve: [{ at: 0, bpm: 124 }] }), null, 0)!;
-  assert.equal(fitsTempoWindow(mixTempoOf({ bpm: 62.5, grid: grid(62.5, { applied: 1 }) }), w), true);
-  assert.equal(fitsTempoWindow(mixTempoOf({ bpm: 125, grid: grid(125, { applied: 1 }) }), w), true);
+  assert.equal(fitsTempoWindow(tempoOf(stored(62.5), 62.5), w), true);
+  assert.equal(fitsTempoWindow(tempoOf(stored(125), 125), w), true);
 });
 
 // ─── the step ───────────────────────────────────────────────────────────────
@@ -123,10 +113,10 @@ test('the window is the step around the anchor, the default when the step is bad
   assert.equal(HOT_MIX_STEP_PCT_DEFAULT, 3);
   assert.deepEqual(w, { anchorBpm: 125, maxStepPct: HOT_MIX_STEP_PCT_DEFAULT, targetBpm: null, anchoredOn: 'predecessor' });
   assert.equal(tempoWindowFor(ON({ maxStepPct: 400 }), 125, null)!.maxStepPct, HOT_MIX_STEP_PCT_DEFAULT);
-  assert.equal(tempoWindowFor(ON({ maxStepPct: 3 }), 125, null)!.maxStepPct, 3);
+  assert.equal(tempoWindowFor(ON({ maxStepPct: 6 }), 125, null)!.maxStepPct, 6);
   assert.equal(fitsTempoWindow(128.75, w), true);
   assert.equal(fitsTempoWindow(129, w), false);
-  assert.equal(fitsTempoWindow(64, w), true);
+  assert.equal(fitsTempoWindow(62.5, w), true);
   assert.equal(fitsTempoWindow(null, w), false);
 });
 
@@ -148,9 +138,6 @@ test('with a curve the window is the step around the curve\'s tempo, never the p
   assert.deepEqual(tempoWindowFor(ON({ curve, maxStepPct: 3 }), 140, 0), w);
   // Interpolated at the pick's own position.
   assert.equal(tempoWindowFor(ON({ curve, maxStepPct: 3 }), 96, 0.25)!.anchorBpm, 123);
-  assert.equal(targetBpmAt(ON({ curve }), 0.25), 123);
-  assert.equal(targetBpmAt(ON(), 0.25), null);
-  assert.equal(targetBpmAt(show({ enabled: false, curve }), 0.25), null);
   // A curve at an unknown position stands aside: the predecessor anchors.
   assert.deepEqual(tempoWindowFor(ON({ curve, maxStepPct: 3 }), 120, null), { anchorBpm: 120, maxStepPct: 3, targetBpm: null, anchoredOn: 'predecessor' });
   assert.match(describeTempoWindow(w), /^118-126 BPM around 122 \(±3%, the curve's tempo\)$/);
@@ -249,18 +236,22 @@ test('a Hot Mix show closes requests by default; the toggle opens them', () => {
 
 const ctx = { personaIds: null, moodNames: null, themeIds: null, minTrackSeconds: null };
 const parse = (extra: Record<string, unknown>) => showSchema(ctx).safeParse({ name: 'Mix', personaId: 'p', ...extra });
+const OFF = { enabled: false, maxStepPct: 3, curve: [], closeRequests: true, phraseBars: 16, phraseMix: true, preferPhraseReady: true };
 
-test('a show saved before the field reads as off, with the defaults', () => {
+test('a show saved before the field keeps no block; a block without the new fields reads the defaults', () => {
   const r = parse({});
   assert.ok(r.success);
-  assert.deepEqual(r.data.hotMix, { enabled: false, maxStepPct: 3, curve: [], closeRequests: true, phraseBars: 8, phraseMix: false });
-  assert.deepEqual(parse({ hotMix: null }).data?.hotMix, { enabled: false, maxStepPct: 3, curve: [], closeRequests: true, phraseBars: 8, phraseMix: false });
+  assert.equal(r.data.hotMix, undefined);
+  assert.equal(parse({ hotMix: null }).data?.hotMix, undefined);
+  assert.deepEqual(parse({ hotMix: { enabled: true, maxStepPct: 3 } }).data?.hotMix, { ...OFF, enabled: true });
 });
 
 test('save: numeric strings are read, the curve is ordered and de-duplicated by position', () => {
   const r = parse({ hotMix: { enabled: true, maxStepPct: '4', curve: [{ at: '100', bpm: 124 }, { at: 0, bpm: '118' }, { at: 100, bpm: 126 }], closeRequests: false } });
   assert.ok(r.success);
-  assert.deepEqual(r.data.hotMix, { enabled: true, maxStepPct: 4, curve: [{ at: 0, bpm: 118 }, { at: 100, bpm: 126 }], closeRequests: false, phraseBars: 8, phraseMix: false });
+  assert.deepEqual(r.data.hotMix, { ...OFF, enabled: true, maxStepPct: 4, curve: [{ at: 0, bpm: 118 }, { at: 100, bpm: 126 }], closeRequests: false });
+  // Only an explicit false opens requests.
+  assert.equal(parse({ hotMix: { enabled: true, closeRequests: 'no' } }).data?.hotMix?.closeRequests, true);
 });
 
 test('save REFUSES an out-of-bounds step or curve point; load drops or defaults it', () => {
@@ -269,61 +260,29 @@ test('save REFUSES an out-of-bounds step or curve point; load drops or defaults 
   assert.equal(parse({ hotMix: { enabled: true, curve: [{ at: 50, bpm: 400 }] } }).success, false);
   assert.equal(parse({ hotMix: { enabled: true, curve: Array.from({ length: 9 }, (_, i) => ({ at: i * 10, bpm: 120 })) } }).success, false);
   assert.deepEqual(repairHotMix({ enabled: true, maxStepPct: 50, curve: [{ at: 120, bpm: 128 }, { at: 50, bpm: 126 }, 'x'] }),
-    { enabled: true, maxStepPct: 3, curve: [{ at: 50, bpm: 126 }], closeRequests: true, phraseBars: 8, phraseMix: false });
-  assert.deepEqual(repairHotMix('on'), { enabled: false, maxStepPct: 3, curve: [], closeRequests: true, phraseBars: 8, phraseMix: false });
+    { ...OFF, enabled: true, curve: [{ at: 50, bpm: 126 }] });
+  assert.deepEqual(repairHotMix('on'), OFF);
 });
 
-test('the phrase length: 8, 16, 24 or 32 bars, 8 by default; the phrase mix is opt-in', () => {
-  assert.equal(HOT_MIX_PHRASE_BARS_DEFAULT, 8);
-  assert.deepEqual([...HOT_MIX_PHRASE_BARS], [8, 16, 24, 32]);
-  const r = parse({ hotMix: { enabled: true, phraseBars: '16', phraseMix: true } });
-  assert.ok(r.success);
-  assert.equal(r.data.hotMix.phraseBars, 16);
-  assert.equal(r.data.hotMix.phraseMix, true);
-  // Absent: today's eight bars, placement searched as before.
-  const plain = parse({ hotMix: { enabled: true } });
-  assert.ok(plain.success);
-  assert.equal(plain.data.hotMix.phraseBars, 8);
-  assert.equal(plain.data.hotMix.phraseMix, false);
-  assert.equal(parse({ hotMix: { enabled: true, phraseMix: 'true' } }).data?.hotMix.phraseMix, false, 'only a real true opts in');
-  assert.equal(parse({ hotMix: { enabled: true, phraseBars: null } }).data?.hotMix.phraseBars, 8);
-});
-
-test('save REFUSES a phrase length off the list; load repairs it to 8', () => {
-  for (const bad of [12, 0, 40, -8, 'x', 16.5]) {
-    assert.equal(parse({ hotMix: { enabled: true, phraseBars: bad } }).success, false, `refuses ${bad}`);
+test('the phrase settings: on at 16 bars by default, an explicit false kept, another length refused on save and repaired on load', () => {
+  const full = { ...OFF, enabled: true };
+  const off = { phraseMix: false, preferPhraseReady: false };
+  for (const read of [(hotMix: object) => parse({ hotMix }).data?.hotMix, repairHotMix]) {
+    assert.deepEqual(read({ enabled: true }), full, 'a block from before the keys is the whole feature');
+    assert.deepEqual(read({ enabled: true, phraseMix: null, preferPhraseReady: 'no' }), full);
+    assert.deepEqual(read({ enabled: true, ...off, phraseBars: '32' }), { ...full, ...off, phraseBars: 32 });
   }
-  assert.equal(repairHotMix({ enabled: true, phraseBars: 12 }).phraseBars, 8);
-  assert.equal(repairHotMix({ enabled: true, phraseBars: '24' }).phraseBars, 24);
-  assert.equal(repairHotMix({ enabled: true, phraseBars: 'x' }).phraseBars, 8);
-  assert.equal(repairHotMix({ enabled: true, phraseMix: 1 }).phraseMix, false);
-  assert.equal(repairHotMix({ enabled: true, phraseMix: true }).phraseMix, true);
-  const repaired = repairShowForLoad({ name: 'Mix', personaId: 'p', hotMix: { enabled: true, phraseBars: 12, phraseMix: true } }, null);
-  const r = showSchema(ctx).safeParse(repaired);
-  assert.ok(r.success);
-  assert.equal(r.data.hotMix.phraseBars, 8);
-  assert.equal(r.data.hotMix.phraseMix, true);
-});
-
-test('the phrase settings round-trip through save and the switch reader', () => {
-  const r = parse({ hotMix: { enabled: true, phraseBars: 32, phraseMix: true } });
-  assert.ok(r.success);
-  const again = parse({ hotMix: r.data.hotMix });
-  assert.ok(again.success);
-  assert.deepEqual(again.data.hotMix, r.data.hotMix);
-  assert.deepEqual(repairHotMix(r.data.hotMix), r.data.hotMix);
-  const hm = hotMixOf({ hotMix: r.data.hotMix });
-  assert.equal(hm?.phraseBars, 32);
-  assert.equal(hm?.phraseMix, true);
-  assert.equal(hotMixOf(ON())?.phraseBars, 8);
-  assert.equal(hotMixOf(ON())?.phraseMix, false);
+  for (const phraseBars of [12, 0, 64, 'x']) {
+    assert.equal(parse({ hotMix: { enabled: true, phraseBars } }).success, false, String(phraseBars));
+    assert.equal(repairHotMix({ enabled: true, phraseBars }).phraseBars, 16);
+  }
 });
 
 test('the load path repairs before the schema, so a stale block costs the value, not the show', () => {
   const repaired = repairShowForLoad({ name: 'Mix', personaId: 'p', hotMix: { enabled: true, maxStepPct: 99, curve: [{ at: 'x', bpm: 1 }] } }, null);
   const r = showSchema(ctx).safeParse(repaired);
   assert.ok(r.success);
-  assert.deepEqual(r.data.hotMix, { enabled: true, maxStepPct: 3, curve: [], closeRequests: true, phraseBars: 8, phraseMix: false });
+  assert.deepEqual(r.data.hotMix, { ...OFF, enabled: true });
   assert.equal(repairShowForLoad({ name: 'Mix', personaId: 'p' }, null).hotMix, undefined);
 });
 

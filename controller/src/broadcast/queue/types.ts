@@ -350,19 +350,17 @@ export interface QueueItem {
   // `mixIn` rides the INCOMING one: its downbeat cue-in and its start stretch.
   // Both carry the pair's id, which radio.liq matches before it stretches the
   // incoming track; planned when the outgoing item drains with its successor.
-  // The bass timings for the mixer's bass move (radio.liq, HOT MIX BASS MOVE):
-  // with the bass pots (music/bass-pot-policy.ts) every seam stamps
-  // `bassBuild` on A (its bass tamed over the build, liq_mix_bass="build");
-  // on an older mixer a phrase-mix seam stamps `bassRide` (ridden down over the
-  // overlap, "ride"). `punchSec` on B: output seconds after B starts at which
-  // its bass swaps in (liq_mix_punch).
+  // With the mixer's bass pots (music/bass-pot-policy.ts) the seam also stamps
+  // `bassBuild` on A (its bass tamed over the build, liq_mix_bass="build") and
+  // `punchSec` on B (output seconds after B starts at which its bass swaps
+  // in, liq_mix_punch).
   // `safeFallback`: the safe transition measured to the planned cut, for a
   // partner that does not arrive (safe-out-policy.ts fallbackForPlannedCut),
   // annotated beside the mix stamps as liq_safe_out/liq_safe_lead; it never
-  // moves the cut.
+  // moves the cut. Every planned mixOut carries one.
   // `phrase`: the plan placed the seam on both tracks' phrases (phrase mix),
   // read only by the seam record (queue/pure.ts hotMixSeamTier).
-  mixOut?: (MixOutStamps & { outCueSec: number; safeFallback?: SafeFallback; phrase?: boolean }) | null;
+  mixOut?: (MixOutStamps & { outCueSec: number; safeFallback: SafeFallback; phrase?: boolean }) | null;
   // `waitSec`: the beat-phase shift its cue-in could not take (hotMixSeam.shiftInCue).
   mixIn?: (MixInStamps & { inCueSec: number; waitSec?: number }) | null;
   // DJ Hot Mix safe transition (music/safe-out-policy.ts), for a Hot Mix seam

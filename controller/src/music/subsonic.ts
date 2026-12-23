@@ -1350,8 +1350,8 @@ export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cu
   // DJ Hot Mix seam (music/hot-mix-seam.ts, radio.liq HOT MIX SEAMS). The
   // outgoing track carries the pair id, the overlap and, on a split seam, its
   // end ramp; the incoming one the same id and its start stretch. Times are
-  // output seconds since the track started, factors to six decimals. An older
-  // mixer ignores every key and crossfades over liq_cross_duration.
+  // output seconds since the track started, factors to six decimals. The
+  // planner stamps them only on a mixer that built the stretch.
   if (opts.mixOut) {
     fields.push(`liq_mix_out="${escAnnotate(opts.mixOut.id)}"`);
     fields.push(`liq_mix_lead="${opts.mixOut.leadSec.toFixed(4)}"`);
@@ -1368,13 +1368,10 @@ export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cu
       fields.push(`liq_mix_out_late="${opts.mixOutLateSec.toFixed(6)}"`);
     }
     // The bass pots (music/bass-pot-policy.ts): the outgoing bass tamed over
-    // the build, then swapped out. Without them, a phrase-mix seam on an older
-    // mixer rides its bass down over the overlap.
+    // the build, then swapped out. Without them both basses play through.
     if (opts.mixOut.bassBuild && Number.isFinite(opts.mixOut.bassBuild.buildSec) && opts.mixOut.bassBuild.buildSec >= 0) {
       fields.push('liq_mix_bass="build"');
       fields.push(`liq_mix_build="${opts.mixOut.bassBuild.buildSec.toFixed(4)}"`);
-    } else if (opts.mixOut.bassRide) {
-      fields.push('liq_mix_bass="ride"');
     }
   }
   // A Hot Mix safe transition (radio.liq HOT MIX SAFE OUT): the outgoing bar
@@ -1398,7 +1395,7 @@ export function getAnnotatedUri(song, opts: { maxDurationSec?: number | null; cu
       && opts.mixCueLateSec > -CUE_EARLY_MAX_SEC && opts.mixCueLateSec < CUE_LATE_MAX_SEC) {
       fields.push(`liq_mix_cue_late="${opts.mixCueLateSec.toFixed(6)}"`);
     }
-    // Where its bass swaps in (the bass pots, or a phrase-mix seam's kick).
+    // Where its bass swaps in (the bass pots).
     if (opts.mixIn.punchSec != null && Number.isFinite(opts.mixIn.punchSec) && opts.mixIn.punchSec > 0) {
       fields.push(`liq_mix_punch="${opts.mixIn.punchSec.toFixed(4)}"`);
     }

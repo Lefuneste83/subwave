@@ -41,9 +41,11 @@ import { parseIntSafe, encodeCursor, decodeCursor } from './params.js';
 import { withStemBeatsWindows } from '../../music/stem-beats-extraction.js';
 import { requestStemBeatsAudition } from '../../music/analyzer.js';
 import { planStemBeatsPair } from '../../music/stem-beats-pair.js';
-import { listStemBeatsCandidates, prepareStemBeatsCues, prepareWholeBeatGrid, wholeBeatGridPrepareEnabled } from '../../music/whole-beat-grid.js';
+import { listStemBeatsCandidates, prepareStemBeatsCues, prepareWholeBeatGrid, wholeBeatGridPrepareEnabled, hotMixGridsEnabled } from '../../music/whole-beat-grid.js';
 import { beatGridLogSince, beatGridStatus, pauseBeatGridBackfill, startBeatGridBackfill, stopBeatGridBackfill } from '../../music/beat-grid-backfill.js';
 import { transitionRefreshDueIds } from '../../music/library-db/tracks.js';
+import { hotMixTempoCensus } from '../../music/hot-mix-grid.js';
+import { bulkPassRunning } from '../../music/tagger-lock.js';
 
 type ManualTagBody = z.output<ReturnType<typeof manualTagSchema>>;
 type OriginalYearBody = z.output<ReturnType<typeof originalYearSchema>>;
@@ -64,9 +66,19 @@ interface LibrarySong {
 
 export const router = express.Router();
 
-router.get('/library/beat-grids', requireAdmin, (_req, res) => res.json({
-  ...beatGridStatus(), latestStemPreparation: queue.latestStemPreparation(),
-}));
+// `?hotMix=1` (the show editor's Hot Mix section) also starts the count behind
+// `barLinesOwed`, in the background and at most every ten minutes; no other
+// reader pays for it.
+router.get('/library/beat-grids', requireAdmin, (req, res) => {
+  if (req.query.hotMix === '1' && hotMixGridsEnabled()) {
+    void hotMixTempoCensus().catch((err: unknown) => console.warn('[beat-grid] Hot Mix count failed', err));
+  }
+  return res.json({ ...beatGridStatus(), latestStemPreparation: queue.latestStemPreparation() });
+});
+
+// A library run holds the maintenance lock whoever started it: this process
+// (tagger.running) or `npm run tag` / `analyze` by hand (its pidfile).
+const libraryRunActive = () => tagger.running || bulkPassRunning();
 
 router.get('/library/stem-beats/candidates', requireAdmin, (_req, res) => {
   try {
@@ -87,8 +99,19 @@ router.patch('/library/beat-grids', requireAdmin, validateBody(beatGridSettingsB
 });
 
 router.post('/library/beat-grids/backfill', requireAdmin, validateBody(beatGridBackfillBodySchema, { messages: 'verbatim' }), (req, res) => {
-  const { limit, refresh, trackIds, refreshCues, cuesOnly, retaggedOnly } = req.body as BeatGridBackfillBody;
+  const { limit, refresh, trackIds, refreshCues, cuesOnly, retaggedOnly, halfBarDropsOnly } = req.body as BeatGridBackfillBody;
   if (!wholeBeatGridPrepareEnabled()) return res.status(409).json({ error: 'Beat This is off.' });
+  if (halfBarDropsOnly) {
+    // The drop of grids already stored, on its own: nothing else to combine.
+    if (refresh || trackIds || refreshCues || cuesOnly || retaggedOnly) {
+      return res.status(400).json({ error: 'The half-bar drop run takes only a limit.' });
+    }
+    if (!startBeatGridBackfill(limit, false, libraryRunActive, undefined, false,
+      (kind, message) => queue.log(kind, message), false, false, true)) {
+      return res.status(409).json({ error: 'Library maintenance is already running or the library is unavailable.' });
+    }
+    return res.status(202).json(beatGridStatus());
+  }
   if (((trackIds || cuesOnly) && !retaggedOnly) && (settings.get().transitions.stemsEnabled === false
     || settings.get().transitions.stemsStyle !== 'new-style'
     || settings.get().transitions.newStyleStemBeats !== true)) {
@@ -96,7 +119,7 @@ router.post('/library/beat-grids/backfill', requireAdmin, validateBody(beatGridB
   }
   const refreshIds = retaggedOnly ? transitionRefreshDueIds(0) : trackIds;
   if (retaggedOnly && !refreshIds?.length) return res.status(409).json({ error: 'No retagged tracks are waiting for transition refresh.' });
-  if (!startBeatGridBackfill(limit, refresh, () => tagger.running, refreshIds, retaggedOnly || refreshCues,
+  if (!startBeatGridBackfill(limit, refresh, libraryRunActive, refreshIds, retaggedOnly || refreshCues,
     (kind, message) => queue.log(kind, message), cuesOnly, retaggedOnly)) {
     return res.status(409).json({ error: 'Library maintenance is already running or the library is unavailable.' });
   }

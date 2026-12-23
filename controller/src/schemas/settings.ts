@@ -1271,7 +1271,7 @@ export const audioPatchSchema = settingsBlockOf({
   ),
   // Bars on the main segment (controller music/grid-policy.ts): off by default.
   barsOnMainSegment: settingsBoolLike(),
-  // Bars from the kicks (controller music/bar-phase-policy.ts): off by default.
+  // Bars from the kicks (controller music/structure-bar-phase-policy.ts): off by default.
   barsFromKicks: settingsBoolLike(),
   // Beat This's tempo for held grids (controller music/beat-this-tempo-policy.ts):
   // off by default.

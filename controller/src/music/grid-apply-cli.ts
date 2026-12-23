@@ -45,7 +45,7 @@
 //
 // With `audio.barsFromKicks` on (grid-policy.ts, the kick case), the run first
 // reads the kicks of each grid held only for its downbeat phase, and of each
-// trusted 2-beat-bar grid (bar-phase-policy.ts), from the structure stored for
+// trusted 2-beat-bar grid (structure-bar-phase-policy.ts), from the structure stored for
 // it, and stores the verdict on the grid row (kick_shift / kick_verdict /
 // kick_at, the only writer):
 //   - a provisional structure (measured on the model's line): the phase the
@@ -71,7 +71,7 @@ import * as db from './library-db.js';
 import * as embeddings from './embeddings.js';
 import * as settings from '../settings.js';
 import { gridDecision, headRatio, headTempoOf, kickLineKey, type GridDecision, type KickVerdict } from './grid-policy.js';
-import { formatScores, resolveBarPhase, trustedShift } from './bar-phase-policy.js';
+import { formatScores, resolveBarPhase, trustedShift } from './structure-bar-phase-policy.js';
 import { gridPolicyOptions } from './grid-policy-options.js';
 import { soundWords } from './sound-line.js';
 import type { TrackGrid } from './library-db/grid.js';
@@ -184,7 +184,7 @@ export function kickOutcomeOf(id: string, g: TrackGrid, head: number | null): Ki
   }
   if (k.verdict === 'unconfirmed') return keep('unconfirmed', 'the moved line was not confirmed');
   // A move the policy no longer trusts (a one-beat move stored before
-  // bar-phase-policy held them): held on this measurement, like any other.
+  // structure-bar-phase-policy held them): held on this measurement, like any other.
   if (k.verdict === 'accepted' && k.shift == null && g.kickShift != null && !trustedShift(g.kickShift)) {
     return {
       label: 'held', group: k.group, entries: '', why: `a one-beat move (+${g.kickShift}) is not trusted`,

@@ -6,9 +6,14 @@ import { quietAfterMinutes, quietGateDecision, quietOnlyEnabled, type QuietState
 import { isHeld, servedFilter } from './held-rows.js';
 import { getDb, getDbNonce, getTrackLite, stemBeatsCuesReady } from './library-db.js';
 import { clearTransitionRefreshDue, transitionRefreshDueCount } from './library-db/tracks.js';
-import { cachedWholeBeatGrid, currentCuesSql, hasCueCoverage, onAirBeatGridPreparing, prepareStemBeatsCues, prepareWholeBeatGrid, wholeBeatGridEnabled, wholeBeatGridPrepareEnabled, wholeBeatGridShadow } from './whole-beat-grid.js';
+import {
+  cachedWholeBeatGrid, canMeasureBarStructures, currentCuesSql, gridEvidenceDue, hasCueCoverage, onAirBeatGridPreparing, prepareHalfBarDrop,
+  prepareStemBeatsCues, prepareWholeBeatGrid, wholeBeatGridEnabled, wholeBeatGridPrepareEnabled, wholeBeatGridShadow,
+} from './whole-beat-grid.js';
 import { stemBeatsDanceGenres } from './stem-beats-eligibility.js';
-import { CURRENT_GRID_SQL, GRID_LIBRARY_ROWS_SQL, beatGridCounts, requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
+import { halfBarDropClear } from './grid-fit.js';
+import { countedBarLinesOwed, expireHotMixCensus } from './hot-mix-grid.js';
+import { CURRENT_GRID_SQL, GRID_LIBRARY_ROWS_SQL, MISSING_GRID_SQL, beatGridCounts, requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 import { config } from '../config.js';
 import { refreshCapabilities, sidecarConcurrency } from './analyzer.js';
 import { analyzerJobActive, analyzerJobWaiting } from './analyzer-job-slot.js';
@@ -38,13 +43,19 @@ const libraryRows = GRID_LIBRARY_ROWS_SQL;
 type Backfill = {
   startedAt: number;
   endedAt?: number;
-  kind: 'beat-grid' | 'stem-beats-selection' | 'stem-beats' | 'retagged-refresh';
+  kind: 'beat-grid' | 'stem-beats-selection' | 'stem-beats' | 'retagged-refresh' | 'half-bar-drops';
   status: 'running' | 'cancelling' | 'cancelled' | 'complete' | 'failed';
   total: number;
   ready: number;
   sparse: number;
   skipped: number;
   failed: number;
+  // The half-bar drop run: drops measured clear enough (15 dB) to place the
+  // bar line, grids that gained their kicks, and bar structures measured;
+  // `ready` counts every grid measured.
+  clearDrops: number;
+  kicksMeasured: number;
+  structuresMeasured: number;
   prepareCues: boolean;
   prepareBlend: boolean;
   cuesPrepared: number;
@@ -86,7 +97,7 @@ export function beatGridStatus() {
     pickTimeDevice: settings.get().audio.beatGridPickTimeDevice,
     prepareCues: newStyle && transitions.newStyleStemBeats === true,
     prepareBlend: newStyle && transitions.newStyleStemBlends === true,
-    counts: beatGridCounts(), job: job && { ...job, elapsedMs: (job.endedAt ?? Date.now()) - job.startedAt },
+    counts: beatGridCounts(), barLinesOwed: countedBarLinesOwed(), job: job && { ...job, elapsedMs: (job.endedAt ?? Date.now()) - job.startedAt },
   };
 }
 
@@ -111,6 +122,7 @@ export function startBeatGridBackfill(
   log?: (kind: 'analyze' | 'warn', message: string) => void,
   cuesOnly = false,
   retaggedOnly = false,
+  halfBarDropsOnly = false,
 ) {
   if (job?.status === 'running' || job?.status === 'cancelling' || maintenanceRunning()) return false;
   const db = getDb();
@@ -127,31 +139,36 @@ export function startBeatGridBackfill(
   const prepareBlend = settings.get().transitions.stemsEnabled !== false
     && settings.get().transitions.stemsStyle === 'new-style'
     && settings.get().transitions.newStyleStemBlends === true;
-  if (((selectedScan && !retaggedOnly) || cuesOnly) && !prepareCues) return false;
+  if (((selectedScan && !retaggedOnly) || cuesOnly) && !prepareCues && !halfBarDropsOnly) return false;
   const cueMissing = `(${currentGrid}) AND g.status = 'ready'
     AND NOT ${currentCuesSql()}`;
-  const gridEligible = cuesOnly ? '0' : refresh ? 'g.track_id IS NOT NULL' :
-    `NOT coalesce((${currentGrid}) AND g.status IN ('ready', 'sparse'), 0)`;
+  const gridEligible = cuesOnly ? '0' : refresh ? 'g.track_id IS NOT NULL' : MISSING_GRID_SQL;
   const cueEligible = prepareCues ? (cuesOnly && refreshCues
     ? `(${currentGrid}) AND g.status = 'ready'`
     : cueMissing) : '0';
-  const eligible = `(${gridEligible}) OR (${cueEligible})`;
   // Fork (B47): a file the analyzer judged too damaged is left out of grid
   // work until it changes (beat-grid-damage-policy.ts); a refresh re-measures
   // stored grids only, which such a file never has.
-  const damageHeld = !refresh && hasGridDamageTable(db) ? DAMAGE_HOLDS_SQL : '0';
+  // The bar-line run reads stored grids only, which such a file never has.
+  const damageHeld = !refresh && !halfBarDropsOnly && hasGridDamageTable(db) ? DAMAGE_HOLDS_SQL : '0';
   const logId = `beat-grids-${Date.now().toString(36)}`;
+  // The half-bar drop run (whole-beat-grid.ts, THE HALF-BAR DROP and THE
+  // KICKS, THE BAR STRUCTURE) walks only current ready grids; which of them
+  // want a drop, their kicks, their bar structure or its percussion phase is the controller's fit
+  // and trust rules, read per row (gridEvidenceDue). An analyzer that cannot
+  // measure structures leaves the run to the drops and kicks.
+  const eligible = halfBarDropsOnly ? `(${currentGrid}) AND g.status = 'ready'` : `(${gridEligible}) OR (${cueEligible})`;
   const run: Backfill = {
     startedAt: Date.now(),
-    kind: retaggedOnly ? 'retagged-refresh' : cuesOnly ? 'stem-beats' : selectedScan ? 'stem-beats-selection' : 'beat-grid',
-    status: 'running', total: 0, ready: 0, sparse: 0, skipped: 0, failed: 0,
+    kind: halfBarDropsOnly ? 'half-bar-drops' : retaggedOnly ? 'retagged-refresh' : cuesOnly ? 'stem-beats' : selectedScan ? 'stem-beats-selection' : 'beat-grid',
+    status: 'running', total: 0, ready: 0, sparse: 0, skipped: 0, failed: 0, clearDrops: 0, kicksMeasured: 0, structuresMeasured: 0,
     prepareCues, prepareBlend, cuesPrepared: 0, noCues: 0, cueSkipped: 0, cueFailed: 0, cueError: null, lastGridMs: null, lastCueMs: null,
     waiting: false, paused: false, device: null, fallbackReason: null, error: null, logId,
   };
   job = run;
   runLog?.close();
   runLog = new RunLog({ runId: logId, holdMs: 0 });
-  say('info', cuesOnly ? 'Preparing Stem Beats cues: finding tracks…'
+  say('info', halfBarDropsOnly ? 'Measuring bar lines for Hot Mix: finding tracks…' : cuesOnly ? 'Preparing Stem Beats cues: finding tracks…'
     : refresh ? 'Re-measuring beat grids: finding tracks…' : 'Preparing beat grids: finding eligible tracks…');
   const nameOf = (id: string) => {
     try {
@@ -178,6 +195,7 @@ export function startBeatGridBackfill(
     let quiet: QuietState = { quietSince: null };
     let cueAnalyzerUnavailable = false;
     try {
+      const structures = halfBarDropsOnly && await canMeasureBarStructures();
       const window = db.prepare(`SELECT t.rowid, t.id, (${eligible}) AS eligible,
           (${gridEligible}) AS gridEligible, (${cueEligible}) AS cueEligible, (${damageHeld}) AS held
         ${libraryRows} WHERE t.rowid > ? ORDER BY t.rowid LIMIT 64`);
@@ -203,6 +221,10 @@ export function startBeatGridBackfill(
           from = rows[rows.length - 1].rowid;
           for (const row of rows) {
             if (!row.eligible || (served && !served(row.id))) continue;
+            if (halfBarDropsOnly) {
+              if (gridEvidenceDue(row.id, structures)) ids.push(row.id);
+              continue;
+            }
             // Fork (B47): a damage hold only ever stops grid work.
             if (row.held && !row.cueEligible) { damaged++; continue; }
             if (row.gridEligible || !row.cueEligible) {
@@ -219,15 +241,15 @@ export function startBeatGridBackfill(
       }
       if (!selected && limit > 0) ids.length = Math.min(ids.length, limit);
       run.total = ids.length;
-      log?.('analyze', `${cuesOnly ? 'Stem Beats cue preparation' : selectedScan ? 'Selected transition prep' : 'Transition-data backfill'}: ${run.total} track(s)${prepareCues && !cuesOnly ? ' with Stem Beats cue preparation' : ''}${prepareBlend && !cuesOnly ? ' with Stem Blend grid support' : ''}`);
+      log?.('analyze', halfBarDropsOnly ? `Bar-line measurement: ${run.total} grid(s) wanting a drop, their kicks${structures ? ' or their bar structure' : ' (this analyzer does not measure the bar structure; update the analyzer image)'}` : `${cuesOnly ? 'Stem Beats cue preparation' : selectedScan ? 'Selected transition prep' : 'Transition-data backfill'}: ${run.total} track(s)${prepareCues && !cuesOnly ? ' with Stem Beats cue preparation' : ''}${prepareBlend && !cuesOnly ? ' with Stem Blend grid support' : ''}`);
       // Fork: one lane per configured analyzer worker (beat-grid-backfill-policy.ts),
       // for the plain grid backfill only. A run with cue work (Stem Beats), a
       // selection or a retagged refresh keeps upstream's one-track-at-a-time loop.
-      const plainGrids = !prepareCues && !cuesOnly && !selectedScan && !retaggedOnly;
+      const plainGrids = !prepareCues && !cuesOnly && !selectedScan && !retaggedOnly && !halfBarDropsOnly;
       if (plainGrids) await refreshCapabilities().catch(() => {});
       const lanes = plainGrids ? backfillLanes(config.analyzer.concurrency, sidecarConcurrency()) : 1;
       logEvent('beatGrid.backfillStarted', { total: ids.length, lanes, refresh, ...(damaged ? { damagedHeld: damaged } : {}) });
-      say('info', `${ids.length.toLocaleString('en')} track${ids.length === 1 ? '' : 's'} to ${cuesOnly ? 'prepare cues for' : refresh ? 're-measure' : 'measure'}, ${lanes} at a time.`);
+      say('info', `${ids.length.toLocaleString('en')} track${ids.length === 1 ? '' : 's'} to ${halfBarDropsOnly ? 'measure bar lines for' : cuesOnly ? 'prepare cues for' : refresh ? 're-measure' : 'measure'}, ${lanes} at a time.`);
       if (damaged) {
         say('info', `${damaged.toLocaleString('en')} track${damaged === 1 ? '' : 's'} left out: too damaged to measure, file unchanged since (Damaged files report).`);
       }
@@ -322,6 +344,54 @@ export function startBeatGridBackfill(
           const track = trackNames.get(id) as { title: string | null; artist: string | null } | undefined;
           const label = [track?.title, track?.artist].filter(Boolean).join(' — ') || id;
           const started = performance.now();
+          if (halfBarDropsOnly) {
+            let result: Awaited<ReturnType<typeof prepareHalfBarDrop>>;
+            do {
+              result = await prepareHalfBarDrop(id, 'beat-grid', structures)
+                .catch(() => ({ outcome: 'failed' as const, reason: 'Half-bar drop request failed.' }));
+              if (result.outcome !== 'conflict' || (result.code !== 'grid-busy' && result.code !== 'stems-busy')) break;
+              run.waiting = true;
+              await delay(waitMs);
+            } while (run.status === 'running');
+            run.waiting = false;
+            if (run.status !== 'running' && result.outcome === 'conflict') break;
+            if (result.outcome === 'unavailable') throw new Error(result.reason);
+            if (result.outcome === 'measured') {
+              run.ready++;
+              const clear = result.drop != null && halfBarDropClear(result.drop);
+              if (clear) run.clearDrops++;
+              if (result.kicks) run.kicksMeasured++;
+              if (result.structure?.status === 'ok') run.structuresMeasured++;
+              const dropText = result.drop == null ? null
+                : `${result.drop.jumpDb == null ? 'none found' : `${result.drop.jumpDb} dB`}${clear ? ', bar line placed' : ', bars stay held'}`;
+              const kickText = result.kicks ? `kicks on ${result.kicks.hits.length} beats` : null;
+              const structureText = result.structure == null ? null
+                : result.structure.status === 'ok' ? `structure of ${result.structure.bars.kick.length} bars` : `no bar structure (${result.structure.reason})`;
+              const phaseText = result.phase == null ? null : result.phase.ok ? 'percussion phase' : `no percussion phase (${result.phase.reason})`;
+              const said = [dropText, kickText, structureText, phaseText].filter(Boolean).join('; ');
+              log?.('analyze', `Bar line for ${label}: ${said}`);
+              say('success', `Bar line · ${nameOf(id)} · ${said}`);
+            } else if (result.outcome === 'failed') {
+              run.failed++;
+              log?.('warn', `Bar line failed for ${label}: ${result.reason}`);
+              say('warning', `Bar line failed · ${nameOf(id)} · ${result.reason}`);
+            } else {
+              run.skipped++;
+              log?.('analyze', `Bar line skipped for ${label}${'reason' in result ? `: ${result.reason}` : ''}`);
+              say('info', `Bar line skipped · ${nameOf(id)}${'reason' in result ? ` · ${result.reason}` : ''}`);
+            }
+            logEvent('beatGrid.halfBarDrop', {
+              trackId: id, elapsedMs: Math.round(performance.now() - started), outcome: result.outcome,
+              beatMs: 'drop' in result ? result.drop?.beatMs ?? null : null,
+              jumpDb: 'drop' in result ? result.drop?.jumpDb ?? null : null,
+              kickBeats: 'kicks' in result ? result.kicks?.hits.length ?? null : null,
+              structure: 'structure' in result ? result.structure?.status ?? null : null,
+              percussionPhase: 'phase' in result ? result.phase?.ok ?? null : null,
+              reason: 'reason' in result ? result.reason : null,
+            });
+            if (run.status === 'running') await delay(yieldMs);
+            break;
+          }
           if (cuesOnly) {
             if (settings.get().transitions.stemsEnabled === false
                 || settings.get().transitions.stemsStyle !== 'new-style'
@@ -487,10 +557,14 @@ export function startBeatGridBackfill(
       }
       const cancelled = run.status === 'cancelling';
       run.status = cancelled ? 'cancelled' : 'complete';
-      say(cancelled ? 'warning' : 'success', run.kind === 'stem-beats'
+      say(cancelled ? 'warning' : 'success', run.kind === 'half-bar-drops'
+        ? `${cancelled ? 'Cancelled' : 'Done'}: ${run.ready} measured (${run.clearDrops} clear drops, ${run.kicksMeasured} with kicks, ${run.structuresMeasured} bar structures), ${run.skipped} skipped, ${run.failed} failed.`
+        : run.kind === 'stem-beats'
         ? `${cancelled ? 'Cancelled' : 'Done'}: ${run.cuesPrepared} cue-ready, ${run.noCues} no cues, ${run.cueSkipped} skipped, ${run.cueFailed} failed.`
         : `${cancelled ? 'Cancelled' : 'Done'}: ${run.ready} ready, ${run.sparse} no usable grid, ${run.skipped} skipped, ${run.failed} failed.`);
-      log?.('analyze', run.kind === 'stem-beats'
+      log?.('analyze', run.kind === 'half-bar-drops'
+        ? `Bar-line job ${run.status}: ${run.ready} measured (${run.clearDrops} drops clear enough to place the bar line, ${run.kicksMeasured} with their kicks, ${run.structuresMeasured} bar structures), ${run.skipped} skipped, ${run.failed} failed`
+        : run.kind === 'stem-beats'
         ? `Stem Beats cue job ${run.status}: ${run.cuesPrepared} cue-ready, ${run.noCues} no cues, ${run.cueSkipped} skipped, ${run.cueFailed} failed`
         : `Transition-data job ${run.status}: ${run.ready} grids ready, ${run.sparse} sparse, ${run.skipped} skipped, ${run.failed} failed${run.prepareCues ? `; Stem Beats cues ${run.cuesPrepared} ready, ${run.noCues} empty, ${run.cueSkipped} skipped, ${run.cueFailed} failed` : ''}${run.prepareBlend ? '; Stem Blend timing uses the shared whole-track grids and saved acoustic outro cues' : ''}`);
     } catch (error) {
@@ -503,6 +577,7 @@ export function startBeatGridBackfill(
       runLog?.close();
       run.waiting = false;
       requestBeatGridCoverageRefresh({ now: true });
+      expireHotMixCensus();
     }
   })();
   return true;

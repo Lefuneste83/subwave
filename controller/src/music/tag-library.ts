@@ -45,6 +45,7 @@ import { vote, fuseNeighbours } from './tag-propagator.js';
 import { tagModelLabel } from './tag-library/tag-model-label.js';
 import { setCallLineMirror, setRawDebugStderrMirror } from '../llm/log.js';
 import { analysisStepDefs, runAnalysisPass } from './analyze.js';
+import { measureForHotMix } from './beat-grid-run.js';
 import { adoptAndPrune } from './id-rotation.js';
 import { reportProgress, reportCatalogueReady, sortedPhaseTimings } from './tagger-progress.js';
 import { planRun } from './rescan-scope.js';
@@ -645,10 +646,11 @@ async function main() {
   // Phase 5: ANALYZE (acoustic bpm/key/intro), the same pass as `npm run
   // analyze`. No-ops when no analysis backend is reachable, so it never blocks
   // a tag run.
+  const runLimit = flags.limit === Infinity ? undefined : flags.limit;
   if (plan.analyze) {
     try {
       await runAnalysisPass({
-        limit: flags.limit === Infinity ? undefined : flags.limit,
+        limit: runLimit,
         reAnalyze: flags.reAnalyze,
         rescan: flags.rescan,
         // Tri-state; undefined defers to settings.audio.vocalActivity / env.
@@ -738,6 +740,14 @@ async function main() {
       }
       lap('propagate');
     }
+  }
+
+  // Last, since a first import can take hours: what DJ Hot Mix reads of each
+  // new track, while a show has it on (beat-grid-run.ts). A re-scan redoes only
+  // what it names.
+  if (plan.analyze && !flags.rescan && !flags.reAnalyze) {
+    await measureForHotMix({ limit: runLimit });
+    lap('analyze');
   }
 
   finish(llmCalls, llmTagged, byLeg, timings);

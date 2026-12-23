@@ -109,15 +109,15 @@ test('the play record carries the tier, and a jingle in between still owns the s
 
 test('the capped-exit washout is no drop under a Hot Mix seam; an asked one is', () => {
   const auto: Record<string, unknown> = { washout: true, washoutAuto: true };
-  queue.noteHotMixExitDrops(auto as never);
+  queue['dropExitGestures'](auto as never);
   assert.equal(auto.mixDrops, undefined);
 
   const asked: Record<string, unknown> = { washout: true };
-  queue.noteHotMixExitDrops(asked as never);
+  queue['dropExitGestures'](asked as never);
   assert.deepEqual(asked.mixDrops, [{ effect: 'washout', reason: 'hot-mix' }]);
 
   const loop: Record<string, unknown> = { loop: true, washout: true, washoutAuto: true };
-  queue.noteHotMixExitDrops(loop as never);
+  queue['dropExitGestures'](loop as never);
   assert.deepEqual(loop.mixDrops, [{ effect: 'loop', reason: 'hot-mix' }]);
 });
 

@@ -1,6 +1,6 @@
 // A regular run (the GUI's Start tagging / Analyze audio, as a facet plan)
 // measuring the opt-in beat grid and structure while a show has Hot Mix on
-// (analyze.ts runPlannedRegularPass, the rule in beat-grid-run-policy.ts).
+// (analyze.ts runPlannedRegularPass, the rule in track-grid-run-policy.ts).
 //
 // Pinned here:
 //   - with Hot Mix on and an analyzer that reports both facets, a new track is

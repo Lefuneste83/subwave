@@ -1,8 +1,11 @@
 // Checks the controller's grid fit (src/music/grid-fit.ts) against a corpus
-// the analyzer's own fit answered (scripts/grid_fit_corpus.py), and prints
-// every difference. Fork plan I45 step 1.
+// of beat lists with the answers a Python reference fit gave for them, and
+// prints every difference. The committed corpus
+// (scripts/fixtures/grid-fit-parity.json) is frozen: it is a regression
+// oracle, so a change to the fit's arithmetic shows up here. `npm test --
+// grid-fit` runs compareCase over it; by hand:
 //
-//   npx tsx scripts/grid-fit-parity.ts <corpus.json> [--show N]
+//   npx tsx scripts/grid-fit-parity.ts scripts/fixtures/grid-fit-parity.json [--show N]
 //
 // Exit 0 when every case matches: the same pulse found or not, the same
 // segments to the µs (anchor, period, beats, downbeat), the same beats per

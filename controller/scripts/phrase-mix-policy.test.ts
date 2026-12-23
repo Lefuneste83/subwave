@@ -1,6 +1,6 @@
 // The phrase mix's placement on its own: where the transition starts in the
 // outgoing track, where the incoming one enters, how long it lasts, and every
-// reason it stands down (the queue then searches the seam as before),
+// reason it stands down (the queue then searches for the seam),
 // including an entry that would skip a main section or more than a DJ intro,
 // a real extended mix whose two-bar drum fills once sent the entry 4 min in,
 // the exit's mirror guards, and the exit's anchor (the last full phrase,
@@ -41,7 +41,7 @@ const A = (over: Partial<PhraseSide & { endSec: number; rawFull: readonly boolea
   const a = { points: points(150, 20, 100), runs: RUNS(150), cueInSec: 0, endSec: at(151), ...over };
   return { rawFull: fullOf(a.points), ...a };
 };
-// B like the operator's Aurora test track: a 64-bar intro, its first hard kick on bar 65.
+// B: a 64-bar DJ intro, its first hard kick on bar 65.
 const B = (over: Partial<PhraseSide> = {}) => ({ points: points(200, 65, 180), runs: RUNS(200), cueInSec: 0, ...over });
 const input = (bars: number, over: Partial<PhraseInput> = {}): PhraseInput => ({ bars, a: A(), b: B(), ...over });
 
@@ -259,7 +259,7 @@ test('a short outro moved back for its end is never refused as a skip', () => {
   assert.equal(w.aCutSec, at(148));
 });
 
-// Two aired records (26-29 Nov) whose last 16-bar run closed minutes before
+// Two aired records whose last 16-bar run closed minutes before
 // their end. One is built of 12-bar runs split by 4-bar breaks after its first
 // main section (6:07, 171 bars at 122 BPM): its last hard kick read bar 78 and
 // a 16-bar exit cut it at 3:05. The other plays its middle section on a kick

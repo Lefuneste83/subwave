@@ -185,7 +185,7 @@ test('a tolerated file keeps its grid, stamped, and is recorded as tolerated', a
     .get('tolerated-123') as { grid_json: string; grid_blob: Buffer; encoding_version: number };
   const stored = decodeWholeBeatGrid(row.grid_json, row.grid_blob, row.encoding_version) as Record<string, unknown>;
   assert.deepEqual(stored.decodeRepair, { frames: 3, ms: 78, positionsMs: [10_423, 18_286] }, 'the stamp survives the codec');
-  assert.equal(grids.savedWholeBeatGrid('tolerated-123')?.decodeRepair?.frames, 3);
+  assert.equal(grids.cachedWholeBeatGridEvidence('tolerated-123')?.grid.decodeRepair?.frames, 3);
   assert.partialDeepStrictEqual(damage('tolerated-123'), {
     verdict: 'tolerated', kind: 'mid', at_ms: 10_423, lost_frames: 3, lost_ms: 78, positions_json: '[10423,18286]',
     source_bytes: 123, source_sha256: SHA,

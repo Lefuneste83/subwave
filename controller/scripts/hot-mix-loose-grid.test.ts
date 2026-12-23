@@ -62,5 +62,5 @@ test('the safe transition reads no bar line off a loose grid: the tempo tag stan
   const sound = planSafeOut({ a: { ...g, residualMs: 4, endSec: 240 } });
   const loose = planSafeOut({ a: { ...g, residualMs: 115.5, endSec: 240 } });
   assert.equal(sound?.source, 'grid');
-  assert.equal(loose?.source, 'tempo tag');
+  assert.equal(loose?.source, 'tempo');
 });

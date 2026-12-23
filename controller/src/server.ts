@@ -266,7 +266,8 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
     const s = settings.get();
     const { rewroteMountFiles, rewroteHotMix } = await settings.ensureLiquidsoapSettingsFile();
     // DJ Hot Mix's tempo stretch follows the saved shows; a mixer started
-    // before this file said so has not built it, and Hot Mix seams wait.
+    // before the file said so has not built it (or still has it), and Hot Mix
+    // seams take the plain crossfade until it restarts. Said, never done.
     if (rewroteHotMix) {
       const line = '[settings] DJ Hot Mix tempo stretch switched to match the saved shows; it takes effect when the mixer next restarts';
       console.log(line);

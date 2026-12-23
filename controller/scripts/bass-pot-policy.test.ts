@@ -1,6 +1,7 @@
 // The DJ Hot Mix bass pots (music/bass-pot-policy.ts): the outgoing bass tamed
 // over the last 8 bars, the incoming bass swapped in at the outgoing end.
-// Chosen by blind set 8 (build acceptable 3/3).
+//
+// Run: `npm test -- bass-pot-policy`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { planBassPots, BUILD_BARS, SWAP_SEC } from '../src/music/bass-pot-policy.js';

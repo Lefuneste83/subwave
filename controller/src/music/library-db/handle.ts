@@ -76,6 +76,12 @@ export function cachedStatement(d: Database.Database, sql: string): Database.Sta
   return stmt;
 }
 
+// The same, on the open handle: for a read made once per candidate, where a
+// prepare() per call paused a pick for ~30 ms at a time (hot-mix-facts.ts).
+export function statementFor(sql: string): Database.Statement {
+  return cachedStatement(requireDb(), sql);
+}
+
 export function getEmbeddingDim(): number | null {
   return currentEmbeddingDim;
 }

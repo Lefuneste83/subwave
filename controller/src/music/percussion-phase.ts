@@ -5,9 +5,18 @@
 // on-beat percussion (hats, claps), which sits a track-specific distance from
 // the grid (here 0 to ~25 ms before or after it). So two grids aligned beat
 // for beat sound right for some pairs and 15-20 ms off for others. Measured
-// per side and differenced, this agreed with the operator's ear on 13 of 15
-// seams; a kick-attack correction (tried first, removed) disagreed on 5 of 8,
-// once by 27 ms on air (music.md, the seam).
+// per side and differenced, this agreed with a listener's blind verdict on 13
+// of 15 seams; a kick-attack correction (tried first, dropped) disagreed on 5
+// of 8, once by 27 ms on air.
+//
+// The sign. The drift is incoming minus outgoing, B - A, in ms: positive means
+// the INCOMING percussion lands LATE against the outgoing one. It is the sign
+// the clip verifier's kick drift uses (controller/scripts/clip_qa.py,
+// `kick_drift_ms`; schemas/transitions.ts clipQaSchema `kickDriftMs`) and the
+// one `fx-render-test.sh hotmix` prints, so a Hot Mix seam's drift and a stem
+// clip's read the same way round. This one is measured on the on-beat
+// percussion above 2 kHz, before the seam airs; the verifier's on the kick
+// band of a rendered clip.
 //
 // The measure: the audio above 2 kHz, its envelope's rises, folded over the
 // side's own grid beats within FOLD_SEC either way (every beat weighs the
@@ -26,7 +35,7 @@ import { spawn } from 'node:child_process';
 export const PHASE_SR = 22050;
 export const FOLD_SEC = 0.12;
 export const ON_BEAT_SEC = 0.06;
-// Fitted on the 15 seams the operator judged blind (17 Nov): real music puts
+// Fitted on 15 seams judged blind: real music puts
 // the fold's peak at 0.3-0.9 of the beats. At 0.35 the correction agrees with
 // the ear on 13 of 15; at 0.5 it left four seams heard offbeat on their grids.
 export const PEAK_MIN_SHARE = 0.35;
@@ -75,11 +84,12 @@ export function beatOffset(pcm: Int16Array | Float64Array, sr: number, fromSec: 
 }
 
 export type PhaseVerdict =
-  | { ok: true; lateSec: number; cueShiftSec: number }
+  | { ok: true; driftSec: number; cueShiftSec: number }
   | { ok: false; reason: string };
 
 // How far B's on-beat percussion lands after A's in OUTPUT seconds through the
-// overlap (`lateSec`), and the move of B's cue-in, in B's FILE seconds, that
+// overlap (`driftSec`, B - A: positive, B is late), and the move of B's
+// cue-in, in B's FILE seconds, that
 // cancels it (`cueShiftSec`, positive: start later in the file, so B plays
 // earlier). `r` is B's tempo factor through the overlap (liq_mix_tempo: output
 // seconds = file seconds / r); `q` is A's (1 unless A ramps on a split seam).
@@ -89,9 +99,12 @@ export function percussionPhase(a: BeatOffset | null, b: BeatOffset | null, r: n
     if (o.share < PEAK_MIN_SHARE) return { ok: false, reason: `no clear on-beat percussion in the ${side} track` };
     if (Math.abs(o.offsetSec) > ON_BEAT_SEC) return { ok: false, reason: `the ${side} track's percussion is off the beat` };
   }
-  const late = b!.offsetSec / r - a!.offsetSec / q;
-  if (Math.abs(late) > SHIFT_MAX_SEC) return { ok: false, reason: `${Math.round(late * 1000)} ms apart, past the ${SHIFT_MAX_SEC * 1000} ms cap` };
-  return { ok: true, lateSec: Math.round(late * 1e6) / 1e6, cueShiftSec: Math.round(late * r * 1e6) / 1e6 };
+  const drift = b!.offsetSec / r - a!.offsetSec / q;
+  if (Math.abs(drift) > SHIFT_MAX_SEC) {
+    const ms = Math.round(drift * 1000);
+    return { ok: false, reason: `drift ${ms >= 0 ? '+' : ''}${ms} ms (B - A), past the ${SHIFT_MAX_SEC * 1000} ms cap` };
+  }
+  return { ok: true, driftSec: Math.round(drift * 1e6) / 1e6, cueShiftSec: Math.round(drift * r * 1e6) / 1e6 };
 }
 
 // Decode [fromSec, toSec] of `source` (a file or an http URL) as mono s16 at

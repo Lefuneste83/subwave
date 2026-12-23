@@ -1,5 +1,5 @@
 // The DJ Hot Mix bass pots (pure): how each beat-mixed seam manages its two
-// basslines, the operator's rules (mix-design §2n). A DJ never plays two tracks
+// basslines. A DJ never plays two tracks
 // with significant bass at once: two basslines at partial level beat against
 // each other, the pumping a club room hides and radio does not. The crossfader
 // sets the tracks' relative level; each track's own low EQ pot (radio.liq DESK
@@ -8,15 +8,15 @@
 // highs; the outgoing pot is tamed down to its minimum over the last
 // BUILD_BARS bars, the build-up; and at the outgoing track's end, which every
 // Hot Mix seam puts on an incoming bar line, the incoming pot opens to 0 in the
-// mixer's 140 ms swap, just before that downbeat's kick. Chosen by blind set 8
-// (mix-design §2o): the build acceptable on all three pairs, the outgoing bass
-// held to the swap on none, the seam as it aired (both basses) on one.
+// mixer's 140 ms swap, just before that downbeat's kick. Chosen in a blind
+// listening test of three pairs: the build acceptable on all three, the
+// outgoing bass held to the swap on none, both basses through the blend on one.
 //
 // radio.liq's HOT MIX BASS MOVE reads the plan as liq_mix_bass="build" and
 // liq_mix_build (output seconds) on the outgoing track and liq_mix_punch (the
 // incoming track's own output seconds at the swap's downbeat) on the incoming
-// one. A mixer without the pots (no `hotmix_pots`) reads only the older
-// "ride", which the phrase mix alone stamps, and airs any other seam as before.
+// one. A mixer without the pots (no `hotmix_pots`) gets no bass stamp and airs
+// the seam with both basses, as before.
 
 // The build-up, in bars of the overlap counted back from the swap.
 export const BUILD_BARS = 8;

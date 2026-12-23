@@ -185,11 +185,11 @@ import {
   LIQ_OPUS_ENABLED_PATH,
   LIQ_STREAM_BITRATE_PATH,
   LIQ_STREAM_BUFFER_SECONDS_PATH,
-  hotMixStretchWanted,
   reconcileHotMixFile,
   reconcileStreamMountFiles,
   writeLiquidsoapSettings,
 } from './settings/liquidsoap.js';
+import { hotMixStretchWanted } from './music/hot-mix-policy.js';
 
 // ── public surface ─────────────────────────────────────────────────────────
 // Re-exported so every existing `from './settings.js'` import keeps working.
@@ -283,7 +283,6 @@ export {
   getScheduleOverride,
   guestEditorialNudge,
   guestEditorialNudgeFromGuests,
-  hotMixShow,
   languageDirective,
   onAirRosterClause,
   personaLanguages,
@@ -3079,7 +3078,9 @@ export async function update(patch) {
 // broadcast/jingle-rotate.ts), except the six listener-mount files, which are
 // reconciled with the saved stream settings under a hosted station's ceiling
 // (settings/liquidsoap.ts reconcileStreamMountFiles). Returns the mount files
-// that boot rewrote, so the caller can say the mixer needs a restart.
+// that boot rewrote, so the caller can say the mixer needs a restart, and
+// whether it brought liquidsoap_hotmix.txt in line with the saved shows (a
+// hand edit, a restored backup), which needs one too.
 export async function ensureLiquidsoapSettingsFile(): Promise<{ rewroteMountFiles: string[]; rewroteHotMix: boolean }> {
   const s = await load();
   if (

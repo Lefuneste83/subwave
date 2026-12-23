@@ -60,8 +60,8 @@ export function remainingSec(
 // transition's two bars plus its lead plus the slack). A track committed after
 // that instant misses the seam and the coast (auto.m3u) airs in its place, so
 // every pre-commit wait for a track coming out of such a seam is measured to the
-// seam's start. On air, a Hot Mix lead of about 32 s let a slow intro render
-// commit the planned partner 17-22 s after the mixer had switched to the coast.
+// seam's start. A Hot Mix lead of about 32 s once let a slow intro render commit
+// the planned partner 17-22 s after the mixer had switched to the coast.
 //
 // Only the controller-planned Hot Mix overlaps (the beat-matched seam and the
 // safe transition) are subtracted. A plain crossfade runs on the same `cross`
@@ -122,10 +122,13 @@ export function introRenderBudgetSec(remaining: number | null): number | null {
 }
 
 // The cue-landing probe's own ceiling (#2003): one ffprobe read of Y around its cue.
-// Most reads take 0.7-1 s over HTTP, but one FLAC took 1.95-2.01 s at every try
-// (30 Nov, Rendezvous at 77.4 s): the old 2 s ceiling timed it out and two Hot
-// Mix seams aired ~95 ms off. The drain still caps it by the commit reserve.
-export const CUE_PROBE_TIMEOUT_MS = 8000;
+export const CUE_PROBE_TIMEOUT_MS = 2000;
+// A DJ Hot Mix seam's ceiling. Most reads take 0.7-1 s over HTTP, but one FLAC
+// took 1.95-2.01 s at every try: a 2 s ceiling timed it out and two Hot Mix
+// seams aired ~95 ms off. A beat-matched seam stands down when the landing
+// stays unknown (unknownLandingAction), so it waits longer for the answer;
+// the drain still caps it by the commit reserve. Stem seams keep the 2 s.
+export const HOT_MIX_CUE_PROBE_TIMEOUT_MS = 8000;
 
 // What a seam does when its cue-in landing stays unknown (no answer from the
 // probe, a codec without a validated rule). A beat-matched Hot Mix seam aligned
@@ -159,8 +162,8 @@ function preCommitBudgetMs(remaining: number | null, ceilingMs: number): number 
 
 // Cue-landing probe budget, in ms. Zero skips the probe: no stamp, and the
 // clip -> Y seam aligns on the cue as it did before the probe existed.
-export function cueProbeBudgetMs(remaining: number | null): number {
-  return preCommitBudgetMs(remaining, CUE_PROBE_TIMEOUT_MS);
+export function cueProbeBudgetMs(remaining: number | null, seam: LandingSeam = 'stem seam'): number {
+  return preCommitBudgetMs(remaining, seam === 'stem seam' ? CUE_PROBE_TIMEOUT_MS : HOT_MIX_CUE_PROBE_TIMEOUT_MS);
 }
 
 // The Hot Mix beat-phase check's ceiling (music/percussion-phase.ts): two

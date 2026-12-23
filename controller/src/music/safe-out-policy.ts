@@ -5,10 +5,10 @@
 // air, so the overlap carries no outgoing bass: the outgoing track plays on to
 // one of its bar lines, its bass pot goes to its minimum in 140 ms just
 // before the incoming track enters at full on its first downbeat AT that bar
-// line, and the outgoing highs fade over one bar after it. Chosen by the
-// operator's blind set 5 (mix-design §2m): acceptable on all three pairs,
-// against 2 for an echo out, 1 for a quick cut and 1 for the plain crossfade
-// as it aired; the pot's single cut then replaced a two-bar bass ride (§2o).
+// line, and the outgoing highs fade over one bar after it. Blind listening
+// tests chose it over an echo out, a quick cut and the plain crossfade, and a
+// later blind check kept the pot's single cut over a two-bar bass ride
+// (liquidsoap/CLAUDE.md, HOT MIX SAFE OUT).
 //
 // Times are file seconds, which are output seconds at a track's end: the safe
 // transition stretches nothing, and a track mixed in has glided back to its
@@ -16,25 +16,24 @@
 // two stamps on the outgoing track: `liq_safe_out` (its bar, seconds) and
 // `liq_safe_lead` (from the incoming track's first sample to the outgoing end:
 // one bar plus the incoming pre-roll); the buffer is two bars more.
-import { downbeats, IN_DOWNBEAT_MAX_SEC, periodOf, segStart, trustedSegments } from './hot-mix-seam.js';
-import type { GridSegment } from './library-db/grid.js';
+import { downbeats, IN_DOWNBEAT_MAX_SEC, periodOf, segStart, trustedSegments, type SeamSegment } from './hot-mix-seam.js';
 
 // The incoming track starts this far before its downbeat, so a cue-in landing
 // a codec frame late (up to ~93 ms, liquidsoap/CLAUDE.md CUE-IN LANDING) still
 // plays its first kick whole.
 export const PRE_ROLL_SEC = 0.1;
-// No grid and no usable tempo tag: a bar of 120 BPM.
+// No grid and no usable tempo: a bar of 120 BPM.
 export const FALLBACK_BAR_SEC = 2;
 // The bars buffered before the bar line: once the bass ride, now the outgoing
 // track played on before its pot's cut. The mixer's buffer counts them.
 export const RIDE_BARS = 2;
 
 export interface SafeSide {
-  segments?: GridSegment[] | null;
+  segments?: SeamSegment[] | null;
   beatsPerBar?: number | null;
   bpm?: number | null;
   // The grid fit's median beat residual: a loose fit has no trusted bar line
-  // (hot-mix-seam.ts MAX_RESIDUAL_MS), and the tempo tag stands in.
+  // (hot-mix-seam.ts MAX_RESIDUAL_MS), and the tempo stands in.
   residualMs?: number | null;
 }
 export interface SafeInput {
@@ -54,10 +53,10 @@ export interface SafePlan {
   // keep its own (no trusted downbeat within IN_DOWNBEAT_MAX_SEC).
   inCueSec: number | null;
   // What the bar and the bar line were measured from, for the booth line.
-  source: 'grid' | 'tempo tag' | 'fallback';
+  source: 'grid' | 'tempo' | 'fallback';
 }
 
-// A tempo tag folded into 70-180 BPM: a double- or half-time tag is the same bar.
+// A tempo folded into 70-180 BPM: a double- or half-time reading is the same bar.
 function barFromBpm(bpm: number | null | undefined): number | null {
   if (!bpm || !Number.isFinite(bpm) || bpm <= 0) return null;
   let b = bpm;
@@ -86,7 +85,7 @@ export function planSafeOut(input: SafeInput): SafePlan | null {
   if (barSec == null) {
     const tag = barFromBpm(a.bpm);
     barSec = tag ?? FALLBACK_BAR_SEC;
-    source = tag ? 'tempo tag' : 'fallback';
+    source = tag ? 'tempo' : 'fallback';
     entrySec = a.endSec - barSec;
     if (entrySec - RIDE_BARS * barSec < aFloor) return null;
   }

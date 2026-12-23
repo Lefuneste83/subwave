@@ -88,7 +88,7 @@ export interface TrackGrid {
   // own (kept) and what the grid wrote over it; both null when not written.
   headOutroJson: string | null;
   gridOutroJson: string | null;
-  // The kick case's verdict (music/grid-policy.ts, bar-phase-policy.ts),
+  // The kick case's verdict (music/grid-policy.ts, structure-bar-phase-policy.ts),
   // written only by `npm run grid-apply`: the accepted move of the bar line in
   // beats, the verdict, and the measured_at it was reached on (a verdict on
   // another measurement is ignored). All null until then.

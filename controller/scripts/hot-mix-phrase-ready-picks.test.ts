@@ -1,13 +1,14 @@
 // A Hot Mix show's phrase-ready preference through the real pick paths, with
 // only HTTP stubbed: the Agentic discovery tools, the Track Shortlist built
 // through them, the stateless pool, and the enqueue that stamps the chosen
-// tier. The structure rows are real library rows read through the reader
+// tier. The bars are real library rows read through the reader
 // (music/phrase-ready.ts).
 //
-// The rules pinned here: with the switch on, the tracks a phrase mix can place
-// come first on every path and carry `phrase_ready`, nothing is dropped; with
-// it off (absent or false), nothing about the pick changes: no flag, no
-// clause, the order the paths gave before.
+// The rules pinned here: with the preference on, as a Hot Mix show has it, the
+// tracks a phrase mix can place come first on every path and carry
+// `phrase_ready`, nothing is dropped; with it or the phrase mix off, no flag,
+// no clause, the order the paths gave before. And whatever the persona, a Hot
+// Mix pick is asked for no transition effect: the mixer owns every seam.
 // Run: `npm test -- hot-mix-phrase-ready-picks`.
 
 import assert from 'node:assert/strict';
@@ -15,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after, before, beforeEach } from 'node:test';
 import { chatCompletionResponse } from './test-utils/llm.js';
+import { barsOf, storeBarsOf, storeSteadyTrack } from './test-utils/hot-mix-track.js';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 
 const stateRoot = createTempDir(join(tmpdir(), 'subwave-phrase-ready-picks-'));
@@ -25,12 +27,13 @@ delete process.env.ADMIN_PASS;
 
 const settings = await import('../src/settings.js');
 const library = await import('../src/music/library.js');
-const db = await import('../src/music/library-db.js');
 const blocklist = await import('../src/music/blocklist.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { pickViaPool, clearPoolCache } = await import('../src/music/picker.js');
 const { clearPlaylistCache } = await import('../src/music/show-playlist.js');
-const { livePickerScope } = await import('../src/broadcast/dj-agent.js');
+const { effectEventClause, livePickerScope } = await import('../src/broadcast/dj-agent.js');
+const { PICK_SCHEMA, PICK_SCHEMA_HOT_MIX, pickSchemaBase } = await import('../src/broadcast/dj-agent/schemas.js');
+const { effectsGuidance } = await import('../src/llm/internal/prompts/picker.js');
 const { buildPickerTools } = await import('../src/llm/internal/tools/picker/index.js');
 const { buildShortlist } = await import('../src/music/shortlist.js');
 const { shortlistCandidateForPick } = await import('../src/broadcast/dj-agent/shortlist-pick.js');
@@ -43,46 +46,9 @@ type Song = { id: string; title: string; artist: string; duration: number; genre
 let seq = 0;
 const song = (id: string): Song => ({ id, title: id, artist: `Act ${++seq}`, duration: 300, genre: 'House', genres: [{ name: 'House' }] });
 
-// A library row with an applied steady grid at `bpm` (a Hot Mix tempo).
-function measure(id: string, bpm: number) {
-  db.upsertTrackMeta(id, { title: id, artist: `Act ${id}`, album: 'Album', duration: 300 } as never);
-  db.upsertTrackAnalysis(id, { bpm, musicalKey: '8A', loudnessLufs: -9, source: 'full' } as never);
-  const decodedMs = 300_000;
-  const periodUs = 60_000_000 / bpm;
-  const beats = Math.round((0.95 * decodedMs * 1000) / periodUs) + 1;
-  const slowUs = periodUs * 1.1;
-  db.writeGridResult(id, {
-    grid: {
-      version: 1, engine: 'beat_this', model: 'final0', bpm, beatsPerBar: 4,
-      segments: [
-        { anchorMs: 0, periodUs, beats, downbeatMs: 0 },
-        { anchorMs: (beats * periodUs) / 1000, periodUs: slowUs, beats: Math.max(2, Math.round((0.05 * decodedMs * 1000) / slowUs)), downbeatMs: null },
-      ],
-      coverage: 0.97, residualMs: 5, downbeatAgreement: 0.84, downbeatHalfbar: null, downbeatDropDb: null, downbeatPhase: null,
-      mainShare: 0.95, decodedMs,
-    },
-  });
-}
-
-// Stored structure: 140 bars of 2 s from 0.5 s, the full section on bars
-// first..130, measured on `gridAt` (the track's current grid by default).
-function structure(id: string, first: number, gridAt?: string) {
-  const n = 140;
-  const full = (i: number) => i + 1 >= first && i + 1 <= 130;
-  const arr = (on: number, off: number) => Array.from({ length: n }, (_, i) => (full(i) ? on : off));
-  db.writeStructure(id, {
-    version: 1, decodedMs: null,
-    bars: {
-      runs: [[500, 2_000_000, n]],
-      kick: arr(0, -20), kicks: arr(4, 0), bass: arr(0, -30), mid: arr(0, -20),
-      high: arr(-6, -20), level: arr(0, -20), melody: arr(10, 10),
-    },
-  }, gridAt ?? db.getGrid(id)!.measuredAt);
-}
-
 // Four candidates inside a ±6 % window around 124, the nearest tempo first:
-// none has a structure, short has a 4-bar intro, older was measured on an
-// older grid, ready has a 32-bar intro on its current grid.
+// none has no bars, short has a 4-bar intro, older's bars were measured on a
+// grid measured again since, ready has a 32-bar intro.
 const NONE = song('none-124');
 const SHORT = song('short-125');
 const OLDER = song('older-126');
@@ -103,11 +69,12 @@ before(async () => {
   } as never);
   await blocklist.load();
   await library.load();
-  measure('on-air-124', 124);
-  measure('none-124', 124);
-  measure('short-125', 125); structure('short-125', 5);
-  measure('older-126', 126); structure('older-126', 33, '2026-01-01T00:00:00.000Z');
-  measure('ready-127', 127); structure('ready-127', 33);
+  await settings.update({ audio: { wholeTrackBeatGrids: true } } as never);
+  for (const [id, bpm] of [['on-air-124', 124], ['none-124', 124], ['short-125', 125], ['older-126', 126], ['ready-127', 127]] as const) await storeSteadyTrack(id, bpm);
+  await storeBarsOf('short-125', 125, barsOf(125, 140, 5, 130));
+  await storeBarsOf('older-126', 126, barsOf(126, 140, 33, 130));
+  await storeSteadyTrack('older-126', 126);
+  await storeBarsOf('ready-127', 127, barsOf(127, 140, 33, 130));
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
     if (url.hostname === 'phrase-ready-model.invalid') {
@@ -163,9 +130,9 @@ async function onAir(hotMix: Record<string, unknown>) {
   return settings.resolveActiveShow();
 }
 
-const ON = { phraseMix: true, preferPhraseReady: true };
-const OFF_ABSENT = { phraseMix: true };
-const OFF_FALSE = { phraseMix: true, preferPhraseReady: false };
+const ON = {};
+const OFF = { preferPhraseReady: false };
+const NO_PHRASE = { phraseMix: false };
 
 function stubQueue() {
   const q = Object.create(queue);
@@ -214,24 +181,21 @@ async function agenticSeen(hotMix: Record<string, unknown>) {
 }
 
 test('agentic: the tools offer phrase-ready first, flag it, and drop nothing', async () => {
-  const off = await agenticSeen(OFF_ABSENT);
+  const off = await agenticSeen(OFF);
   const on = await agenticSeen(ON);
-  assert.equal(on.scope.phraseReadyBars, 8);
+  assert.equal(on.scope.phraseReadyBars, 16);
   assert.deepEqual(ids(on.answer), ['ready-127', 'short-125', ...ids(off.answer).filter((id) => id !== 'ready-127' && id !== 'short-125')]);
   assert.deepEqual([...ids(on.answer)].sort(), [...ids(off.answer)].sort(), 'the same tracks, only reordered');
   assert.deepEqual(flagged(on.answer), [['ready-127', true]]);
 });
 
-test('agentic: switched off (absent or false) the scope, order and payload are unchanged', async () => {
-  const absent = await agenticSeen(OFF_ABSENT);
-  const off = await agenticSeen(OFF_FALSE);
+test('agentic: switched off, or with the phrase mix off, the scope carries nothing and the order is the same', async () => {
+  const absent = await agenticSeen(OFF);
+  const off = await agenticSeen(NO_PHRASE);
   assert.equal(absent.scope.phraseReadyBars, null);
   assert.equal(off.scope.phraseReadyBars, null);
   assert.deepEqual(flagged(absent.answer), []);
   assert.equal(JSON.stringify(off.answer), JSON.stringify(absent.answer));
-  // And the order is the one a show without the phrase mix gets.
-  const plain = await agenticSeen({});
-  assert.equal(JSON.stringify(plain.answer), JSON.stringify(absent.answer));
 });
 
 // ─── The Track Shortlist ────────────────────────────────────────────────────
@@ -245,7 +209,7 @@ async function shortlistOf(hotMix: Record<string, unknown>) {
 }
 
 test('shortlist: the fit order, then phrase-ready first, and the model reads the flag', async () => {
-  const off = await shortlistOf(OFF_ABSENT);
+  const off = await shortlistOf(OFF);
   const on = await shortlistOf(ON);
   assert.equal(ids(on.candidates)[0], 'ready-127');
   assert.equal(ids(on.candidates)[1], 'short-125');
@@ -267,7 +231,7 @@ async function poolRun(hotMix: Record<string, unknown>) {
 }
 
 test('pool: phrase-ready first after the soft re-rank, flagged, and the guidance names the flag', async () => {
-  await poolRun(OFF_ABSENT);
+  await poolRun(OFF);
   const [offOffered] = offered;
   const [offSystem] = systems;
   offered = []; systems = [];
@@ -281,22 +245,44 @@ test('pool: phrase-ready first after the soft re-rank, flagged, and the guidance
   assert.equal(systems[0].replace(PHRASE_READY_CLAUSE, ''), offSystem, 'the clause is the only change to the system prompt');
 });
 
-test('pool: switched off, the request bytes are the same whether the switch is absent or false', async () => {
-  await poolRun(OFF_ABSENT);
-  await poolRun(OFF_FALSE);
+test('pool: switched off, the request bytes are the same as with the phrase mix off', async () => {
+  await poolRun(OFF);
+  await poolRun(NO_PHRASE);
   assert.equal(bodies.length, 2);
   assert.equal(bodies[1], bodies[0]);
   assert.ok(!bodies[0].includes('phrase_ready'));
   assert.ok(!bodies[0].includes('phrase-mix'));
 });
 
-test('prompt: the shared show line changes only for a show with the switch on', () => {
+test('prompt: the shared show line gains the clause only while the preference stands', () => {
   const base = { name: 'Night Mix', topic: '', genres: ['House'] };
   const before = showMusicLean(base);
-  assert.equal(showMusicLean({ ...base, hotMix: { enabled: true, phraseMix: true } }), before);
-  assert.equal(showMusicLean({ ...base, hotMix: { enabled: true, phraseMix: true, preferPhraseReady: false } }), before);
-  assert.equal(showMusicLean({ ...base, hotMix: { enabled: false, phraseMix: true, preferPhraseReady: true } }), before);
-  assert.equal(showMusicLean({ ...base, hotMix: { enabled: true, phraseMix: true, preferPhraseReady: true } }), before + PHRASE_READY_CLAUSE);
+  for (const hotMix of [{ enabled: false }, { enabled: true, ...OFF }, { enabled: true, ...NO_PHRASE }]) {
+    assert.equal(showMusicLean({ ...base, hotMix }), before);
+  }
+  assert.equal(showMusicLean({ ...base, hotMix: { enabled: true } }), before + PHRASE_READY_CLAUSE);
+});
+
+// ─── No transition choice on a Hot Mix pick ─────────────────────────────────
+
+test('a DJ-mode persona is asked for a transition on any show but a Hot Mix one: prompt, schema and nudge', async () => {
+  await settings.update({ personas: settings.get().personas.map((p: any, i: number) => (i ? p : { ...p, djMode: true })) } as never);
+  try {
+    const mix = await onAir(ON);
+    const plain = { ...mix, hotMix: undefined };
+    assert.equal(settings.pickEffectsActive(mix), false);
+    assert.equal(settings.pickEffectsActive(plain), true, 'the persona is in DJ mode');
+    assert.equal(effectsGuidance(mix), '');
+    assert.notEqual(effectsGuidance(plain), '');
+    assert.equal(pickSchemaBase(mix), PICK_SCHEMA_HOT_MIX);
+    assert.equal(pickSchemaBase(plain), PICK_SCHEMA);
+    assert.equal(effectEventClause('', mix), '');
+    assert.notEqual(effectEventClause('', plain), '');
+    await poolRun(ON);
+    assert.ok(!bodies[0].includes('"transition"'), 'the pool asks for no transition');
+  } finally {
+    await settings.update({ personas: settings.get().personas.map((p: any, i: number) => (i ? p : { ...p, djMode: false })) } as never);
+  }
 });
 
 // ─── The queued pick's telemetry ────────────────────────────────────────────
@@ -322,7 +308,7 @@ test('enqueue: a pick on a show with the switch on carries its tier to the queue
 });
 
 test('enqueue: switched off, the push and the log are what they were', async () => {
-  const off = await enqueue(OFF_ABSENT, READY);
+  const off = await enqueue(OFF, READY);
   assert.equal('phraseReadyTier' in off.pushed[0], false);
   assert.deepEqual(off.logs.find((l) => l.kind === 'ai-pick')?.meta, { reason: 'Fixture', source: 'pool' });
   assert.ok(!off.logs.some((l) => /phrase-ready/.test(l.line)));

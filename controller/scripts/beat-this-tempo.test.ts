@@ -8,7 +8,7 @@
 //     the head, never with the switch off, never when the grid passes whole;
 //   - the band equals the gate's refinement band;
 //   - the write: the tempo only (the head's beats and bars stay), the head's
-//     tempo kept, Hot Mix gets no mix tempo from it;
+//     tempo kept;
 //   - the switch off again: grid-apply writes the head's tempo back; a revert
 //     does too, and marks the row reverted.
 // Run: npm test -- beat-this-tempo
@@ -25,7 +25,6 @@ const db = await import('../src/music/library-db.js');
 const P = await import('../src/music/beat-this-tempo-policy.js');
 const { gridDecision, GRID_WRITE_GATE } = await import('../src/music/grid-policy.js');
 const { setGridPolicyOptions } = await import('../src/music/grid-policy-options.js');
-const { mixTempoOf } = await import('../src/music/hot-mix-policy.js');
 const { runGridApply } = await import('../src/music/grid-apply-cli.js');
 await db.open({ embeddingDim: 8, adoptStoredDim: true });
 
@@ -96,7 +95,7 @@ const row = (id: string) => db.requireDb().prepare(
   'SELECT t.bpm, t.beats_json AS beats, t.bars_json AS bars, g.applied, g.head_bpm AS head FROM tracks t JOIN track_grid g ON g.track_id = t.id WHERE t.id = ?',
 ).get(id) as { bpm: number; beats: string; bars: string; applied: number; head: number | null };
 
-test('the write: the tempo alone, the head kept, no Hot Mix tempo', () => {
+test('the write: the tempo alone, the head kept', () => {
   setGridPolicyOptions({ beatThisTempo: true });
   seed('fine', 123.0);
   db.writeGridResult('fine', { grid: answer(121.4) });
@@ -111,7 +110,6 @@ test('the write: the tempo alone, the head kept, no Hot Mix tempo', () => {
   assert.equal(f.head, 123.0, 'the head tempo kept');
   assert.deepEqual(JSON.parse(f.beats), HEAD_BEATS, 'the head beats stay');
   assert.deepEqual(JSON.parse(f.bars), HEAD_BARS, 'the head bars stay');
-  assert.equal(mixTempoOf({ bpm: f.bpm, grid: { status: 'ok', applied: 2 } }), null, 'no mix tempo');
 
   assert.equal(row('double').bpm, 92.4);
   assert.equal(row('double').applied, 2);

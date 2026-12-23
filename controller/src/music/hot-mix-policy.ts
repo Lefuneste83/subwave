@@ -1,80 +1,79 @@
-// DJ Hot Mix (a per-show switch, show.hotMix): a show mixed like a DJ set, so
-// consecutive tracks must sit close in tempo. This module owns every decision
-// the switch makes; the pick paths, the request route and the show editor only
-// ask it.
+// DJ Hot Mix: what a show's `hotMix` block switches on. The one place a show
+// is judged a Hot Mix show, and every decision the switch makes, for every
+// reader: the planner at the pair drain (broadcast/queue.ts planHotMixSeam),
+// the drain's hold (pairDrainActive), the grid-timing refusal
+// (broadcast/grid-transition-policy.ts), the mixer file (settings/liquidsoap.ts,
+// liquidsoap_hotmix.txt), the pick paths' tempo window (music/picker.ts,
+// llm/internal/tools/picker/scope.ts, broadcast/dj-agent.ts), the request gate
+// (util/requests-open.ts) and the show editor's count (music/show-candidates.ts).
+// Pure.
 //
-// The tempo a mix can trust (`mixTempoOf`). The stored `tracks.bpm` of a track
-// whose whole-track grid was not applied is the analyzer's quick estimate over
-// the first 40 s, quantised to the tempogram's lags (99.4, 103.4, 107.7, 112.3,
-// 117.5, 123.0, ... about 5 % apart around 120): a 3 % step cannot be judged on
-// it, and a track it reads wrongly (a 125 BPM groove stored as 99.4) passes or
-// fails the step on a number that is not its tempo. So a Hot Mix judgement asks
-// the beat grid (library-db/grid.ts) one question: was it written over the
-// stored values (applied)? If so the tempo is `tracks.bpm`, which is the grid's
-// own; anything else is unknown, and the track is out of a Hot Mix pick like
-// any unmeasured track. Hot Mix thus reads the one decision grid-policy.ts
-// gridDecision makes, and adds none of its own: a grid passing it is applied
-// after every grid answer (and `npm run grid-apply` covers older rows), a grid
-// that refines the head's tempo included.
+// The block is read through the load path's own repair (schemas/show.ts
+// repairHotMix), so a malformed block reads as off here exactly as it loads.
+// Off is the default everywhere: no show carries the block until an operator
+// turns it on, and with none on nothing here answers true, so the drain, the
+// stamps, the picks and every state file stay as they were.
 //
-// What stays unknown, and why. A steady grid held by its coverage disagrees
-// with the head metrically (stored against grid at about double, half, 3/2,
-// 3/4 or some other ratio), and one of the two is wrong. An earlier resolver
-// trusted the grid there; the operator then blind-tested a random sample of
-// these tracks against a click at each tempo, and the grid was right about four
-// times in five, the stored tempo the rest (one of them a 99.4 stored against a
-// 125 grid, squarely in a house set's range). Four in five is not good enough
-// for a 3 % step: a wrong tempo puts a beat mix on a wrong grid, which is worse
-// than leaving the track out. A grid the operator reverted (applied -1) is
-// unknown too: the operator said it is wrong. A grid without the write (no grid,
-// unsteady, failed, double time) is unknown as before. Nothing stored is
-// rewritten, and no other reader (a show without Hot Mix, the effects, the
+// The tempo a mix can trust (`mixTempoOf`). A show mixed like a DJ set needs
+// consecutive tracks close in tempo, and the seams are beat-matched on the
+// tracks' fitted whole-track grids (music/hot-mix-grid.ts). The picks judge
+// the step on the SAME tempo the seams are planned on: the fitted grid's,
+// when music/fitted-grid-policy.ts trusts it under HOT_MIX_GRID_OPTIONS, else
+// unknown. Never the stored `tracks.bpm`: without a trusted grid it is the
+// analyzer's quick estimate over the first 40 s, quantised to the tempogram's
+// lags (99.4, 103.4, 107.7, 112.3, 117.5, 123.0, ... about 5 % apart around
+// 120), so a 3 % step cannot be judged on it, and a track it reads wrongly (a
+// 125 BPM groove stored as 99.4) passes or fails the step on a number that is
+// not its tempo. A track whose grid the policy holds (a metrical disagreement
+// with the head estimate on too little coverage, an unsteady tempo, a likely
+// double time) is unknown for the same reason: a wrong tempo puts a beat mix
+// on a wrong grid, which is worse than leaving the track out. Nothing stored
+// is rewritten, and no other reader (a show without Hot Mix, the effects, the
 // tagging words) sees this: it is the Hot Mix view only.
 //
 // The step limit. A pick may sit at most `maxStepPct` away from its anchor,
 // octave-safe: 64 BPM reads as 128, so a half-time breakdown track is not
 // "far" from a 128 groove. The default (±3 %) is the gap a DJ closes by syncing
-// the incoming track alone, leaving the outgoing one untouched; past it a mix
-// splits the difference between both, and past about twice it no beat mix
-// sounds smooth (mix-design.md, the operator's rule). The station never
-// stretches a whole track.
+// the incoming track alone, leaving the outgoing one untouched; past it the
+// seam planner splits the difference between both, and past twice it takes
+// the safe transition (music/hot-mix-seam.ts). The station never stretches a
+// whole track.
 //
 // The anchor. A show with a curve (a few points of position in %, BPM over its
 // running time) anchors every pick on the curve's tempo at the pick's forecast
-// air position (`targetBpmAt`), never on the track before it: a DJ picks close
-// to the target and keeps the set there. Anchoring on the predecessor let the
+// air position (`curveBpmAt`), never on the track before it: a DJ picks close
+// to the target and keeps the set there. Anchoring on the predecessor lets the
 // set drift: each pick sits up to a step from the last one, so a show that
-// opens after a 96 BPM track crawls toward its 122 curve a step at a time, and
-// a pick pulled to the target during a seam and back to its own tempo after it
-// takes the next window further away. Two consecutive picks can then differ by
-// up to twice the step, which the seam planner (hot-mix-seam.ts) mixes by
-// meeting halfway, and past that takes the safe transition. Inside the window
-// the tempos nearest the target are offered first. A show without a curve has
-// no target, so its anchor stays the predecessor's tempo (through the same
-// resolver), and the set wanders freely within the step.
+// opens after a 96 BPM track crawls toward its 122 curve a step at a time.
+// Two consecutive picks can then differ by up to twice the step, which the
+// seam planner mixes by meeting halfway. Inside the window the tempos nearest
+// the target are offered first. A show without a curve has no target, so its
+// anchor stays the predecessor's tempo (through the same resolver), and the
+// set wanders freely within the step.
 //
 // Failure directions, deliberately different per path:
-//   - a candidate with no usable tempo cannot be judged, so it is OUT of a Hot
-//     Mix pick (the switch promises mixable neighbours, and an unknown tempo is
-//     the one thing a mix cannot plan around);
-//   - without a curve, an anchor with no usable tempo (show start after an
+//   - a candidate with no trusted tempo cannot be judged, so it is OUT of a
+//     Hot Mix pick (the switch promises mixable neighbours, and an unknown
+//     tempo is the one thing a mix cannot plan around);
+//   - without a curve, an anchor with no trusted tempo (show start after an
 //     unmeasured track, the coast, an operator push) cannot anchor a step, so
 //     there is no window; a curve whose position is unknown stands aside the
 //     same way, anchoring on the predecessor;
 //   - the agent's discovery tools are HARD (a tool with nothing in the window
-//     contributes nothing), while the pool picker behind them never starves: it
-//     keeps the nearest tempos, compatible key first among near-equals. Only the
-//     auto.m3u coast, behind both, ignores tempo at all.
+//     contributes nothing), while the pool picker behind them never starves:
+//     it keeps the nearest tempos, compatible key first among near-equals.
+//     Only the auto.m3u coast, behind both, ignores tempo at all.
 //
 // Requests. A Hot Mix show closes listener requests unless the operator opens
 // them (hotMix.closeRequests, on by default): an ask is a tempo jump or an
-// unmixable pair by nature, and it would sit in the middle of a planned run. An
-// open show still applies the step to everything the DJ picks. The operator's
-// own queueing is a manual action and stays exempt, as every manual trigger is.
+// unmixable pair by nature, and it would sit in the middle of a planned run.
+// An open show still applies the step to everything the DJ picks. The
+// operator's own queueing and a steered playlist are manual actions and stay
+// exempt, as every manual trigger is (music/steer.ts steeredShow).
 
 import { keyCompat, type Analysis } from './mix.js';
-import type { GridApplied, GridStatus } from './library-db/grid.js';
-import { repairHotMix, type HotMixCurvePoint } from '../schemas/show.js';
+import { repairHotMix, type HotMixConfig, type HotMixCurvePoint } from '../schemas/show.js';
+import type { HotMixGridSide } from './hot-mix-grid.js';
 
 // Within this distance of the curve's tempo a candidate is on target: offered
 // ahead of the rest of the window.
@@ -84,40 +83,36 @@ const NEAREST_TIE_PCT = 1;
 // How many of the nearest tempos the never-starve fallback hands on.
 const NEAREST_KEEP = 8;
 
-// `phraseBars`: each seam's overlap, in bars; `phraseMix`: the seam placed on
-// the measured kicks (music/phrase-mix-policy.ts), searched for when off.
-export interface HotMix { maxStepPct: number; curve: HotMixCurvePoint[]; phraseBars: number; phraseMix: boolean }
-
 type HotMixShow = { hotMix?: unknown } | null | undefined;
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-// The show's switch, through the load path's own repair (schemas/show.ts), so a
-// saved show means the same thing here as in the editor. Malformed reads as off.
-export function hotMixOf(show: HotMixShow): HotMix | null {
-  const hm = repairHotMix(show?.hotMix);
-  return hm.enabled ? { maxStepPct: hm.maxStepPct, curve: hm.curve, phraseBars: hm.phraseBars, phraseMix: hm.phraseMix } : null;
+// The show's Hot Mix settings while it is on, else null.
+export function hotMixOf(show: object | null | undefined): HotMixConfig | null {
+  const hm = repairHotMix((show as HotMixShow)?.hotMix);
+  return hm.enabled ? hm : null;
 }
 
-export function takesRequests(show: HotMixShow): boolean {
-  const hm = repairHotMix(show?.hotMix);
+// Whether the mixer should build its tempo stretch: any saved show has Hot Mix
+// on. radio.liq reads the answer once, at startup (liquidsoap_hotmix.txt).
+export function hotMixStretchWanted(s: { shows?: unknown } | null | undefined): boolean {
+  return Array.isArray(s?.shows) && s.shows.some((show) => hotMixOf(show as object | null) != null);
+}
+
+// Whether listener requests stay open under this show's Hot Mix block: false
+// only for a Hot Mix show that closes them (header, Requests).
+export function takesRequests(show: object | null | undefined): boolean {
+  const hm = repairHotMix((show as HotMixShow)?.hotMix);
   return !(hm.enabled && hm.closeRequests);
 }
 
 const usableBpm = (bpm: unknown): number | null => (finite(bpm) && bpm > 0 ? bpm : null);
 
-// What the resolver reads of one track: its stored tempo and its grid row's
-// state (null when the track has none). Read by library.mixTempoFor.
-export interface MixTempoFacts {
-  bpm: number | null;
-  grid: { status: GridStatus; applied: GridApplied } | null;
-}
-
-// The tempo a Hot Mix judgement may use (header): the applied grid's, which is
-// the stored tempo, or null for unknown.
-export function mixTempoOf(f: MixTempoFacts | null | undefined): number | null {
-  const g = f?.grid;
-  return g && g.status === 'ok' && g.applied === 1 ? usableBpm(f!.bpm) : null;
+// The tempo a Hot Mix judgement may use (header): the fitted grid's tempo when
+// the policy trusts it (the side the seam planner reads, music/hot-mix-grid.ts
+// hotMixSideOf), else null for unknown.
+export function mixTempoOf(side: HotMixGridSide | null | undefined): number | null {
+  return side?.ok ? usableBpm(side.side.bpm) : null;
 }
 
 // `to` moved by whole octaves to sit nearest `from`: the tempo a mix would
@@ -156,14 +151,6 @@ export function curveBpmAt(curve: readonly HotMixCurvePoint[], position: number 
   return last.bpm;
 }
 
-// The show's target tempo at `position` (0..1 of its running time): the
-// curve's, or null for a show without Hot Mix, without a curve, or at an
-// unknown position. The one answer to "what tempo should the set be at now".
-export function targetBpmAt(show: HotMixShow, position: number | null): number | null {
-  const hm = hotMixOf(show);
-  return hm ? curveBpmAt(hm.curve, position) : null;
-}
-
 // What one pick may choose from: the step around `anchorBpm`, which is the
 // curve's tempo when `anchoredOn` is 'curve' (then also `targetBpm`) and the
 // predecessor's otherwise.
@@ -175,9 +162,10 @@ export interface TempoWindow {
 }
 
 // `predecessorBpm` is the track this pick follows, through mixTempoOf: read
-// only when the curve gives no target.
+// only when the curve gives no target. `position` is the pick's forecast air
+// position in the show's run (broadcast/show-boundary.ts showRunPosition).
 export function tempoWindowFor(
-  show: HotMixShow,
+  show: object | null | undefined,
   predecessorBpm: number | null | undefined,
   position: number | null,
 ): TempoWindow | null {
@@ -242,14 +230,14 @@ export function nearestTempoFallback<T>(
 // at in a Hot Mix pick: the window's anchor tempo (the curve's, with one) and
 // the predecessor's key, so the nearest tempo to the target comes first and
 // the key breaks near-ties. Outside Hot Mix, the predecessor's analysis as is.
-export function hotMixRankTarget(w: TempoWindow | null, predecessor: Analysis | null): Analysis | null {
+export function hotMixRankTarget<A extends Analysis>(w: TempoWindow | null, predecessor: A | null): A | Analysis | null {
   if (!w) return predecessor;
   return { ...(predecessor ?? { key: null }), bpm: w.anchorBpm };
 }
 
 // Whether a tempo can ever fit a window of this curve: inside the step around
 // the curve's lowest-to-highest tempo, octave-safe. The show editor's count.
-export function withinCurveReach(bpm: number | null | undefined, hm: HotMix): boolean {
+export function withinCurveReach(bpm: number | null | undefined, hm: Pick<HotMixConfig, 'curve' | 'maxStepPct'>): boolean {
   if (!hm.curve.length) return false;
   const lo = Math.min(...hm.curve.map((p) => p.bpm));
   const hi = Math.max(...hm.curve.map((p) => p.bpm));

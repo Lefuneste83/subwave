@@ -1,5 +1,5 @@
 // Bars study P2 + P4 (+ the P6 safety check): the bar line chosen by the kick
-// entries (music/bar-phase-policy.ts), on grids held only for their downbeat
+// entries (music/structure-bar-phase-policy.ts), on grids held only for their downbeat
 // phase, measured provisionally (music/grid-policy.ts, the kick case), behind
 // the operator switch `audio.barsFromKicks` (off by default). Pinned:
 //   - the resolver: every phase scored from one measurement of per-beat kicks,
@@ -32,15 +32,12 @@ import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 const stateDir = createTempDir(join(tmpdir(), 'subwave-bars-kicks-'));
 process.env.STATE_DIR = stateDir;
 const P = await import('../src/music/grid-policy.js');
-const K = await import('../src/music/bar-phase-policy.js');
+const K = await import('../src/music/structure-bar-phase-policy.js');
 const O = await import('../src/music/grid-policy-options.js');
 const settings = await import('../src/settings.js');
 const store = await import('../src/settings/store.js');
 const db = await import('../src/music/library-db.js');
 const C = await import('../src/music/grid-apply-cli.js');
-const T = await import('../src/music/transition-readiness.js');
-const TP = await import('../src/music/transition-readiness-policy.js');
-const { phraseReadyTiers, clearPhraseReadyCache } = await import('../src/music/phrase-ready.js');
 await settings.load();
 await db.open({ embeddingDim: 8, adoptStoredDim: true });
 
@@ -395,12 +392,6 @@ const idsFile = join(stateDir, 'kick-ids.txt');
 writeFileSync(idsFile, '# kick sample\nphase\ntwo\nplain\n');
 const apply = (dryRun = false, reportPath?: string) =>
   C.runGridApply({ revert: false, reembedMoved: false, dryRun, idsFile, ...(reportPath ? { reportPath } : {}) });
-const tierOf = (id: string) => { clearPhraseReadyCache(); return phraseReadyTiers([{ id, duration: 340 }], 8).get(id); };
-const readiness = (id: string) => {
-  const rows = db.requireDb().prepare(T.TRANSITION_ROWS_SQL).all('', 1000) as Array<{ id: string }>;
-  const r = rows.find((x) => x.id === id)!;
-  return TP.readinessOf(T.factsOf(r as never), O.gridPolicyOptions());
-};
 const grid = (id: string) => db.getGrid(id)!;
 const firstBar = (id: string) => (JSON.parse(cols(id).bars_json) as number[])[0];
 
@@ -432,9 +423,6 @@ test('G2 in the library: provisional, moved by the kicks, confirmed, rolled back
   db.writeStructureResult('phase', { structure: structureOf([2, 2, 2]) }, sg.gridAt);
   assert.equal(facet('phase')?.status, 'ok');
   assert.ok(!db.facetNeedsIds('structure').includes('phase'), 'settled');
-  assert.equal(tierOf('phase'), 2, 'phrase-ready does not read it');
-  assert.equal(readiness('phase').tier, 'beat');
-  assert.equal(readiness('phase').part, 'bars-held', 'Transitions: still bars held');
   assert.equal(P.gridDecision(grid('phase'), db.gridHeadTempo('phase'), O.gridPolicyOptions()).bars, false, 'History: bars unsure');
 
   // grid-apply reads the kicks: two beats on, the bars written from there.
@@ -455,23 +443,17 @@ test('G2 in the library: provisional, moved by the kicks, confirmed, rolled back
   assert.equal(P.gridDecision(grid('phase'), db.gridHeadTempo('phase'), O.gridPolicyOptions()).bars, true);
   // The provisional row is on the old line: due again, re-measured on the moved one.
   assert.ok(db.facetNeedsIds('structure').includes('phase'), 'the moved line is measured again');
-  assert.equal(tierOf('phase'), 2, 'the provisional row is never read');
   const moved = db.structureGridOf(grid('phase'), db.gridHeadTempo('phase'))!;
   assert.deepEqual([moved.gridAt, moved.provisional, moved.segments[0].downbeatMs], [`${at}#k2`, false, 480 + 2 * 483.871]);
-  assert.equal(readiness('phase').part, 'structure-older-grid');
   db.writeStructureResult('phase', { structure: structureOf([0, 0, 0]) }, moved.gridAt);
   // Its second pass confirms the line, and it is read.
   const second = apply();
   assert.match(second.summary, /moved and confirmed 1/);
   assert.equal(grid('phase').kickVerdict, 'accepted');
-  assert.notEqual(tierOf('phase'), 2, 'phrase-ready reads the structure on the moved line');
-  assert.notEqual(readiness('phase').part, 'bars-held');
   assert.equal(cols('plain').bars_json, plainBars, 'a trusted 4/4 grid is untouched');
 
   // Rollback: off refuses it at once; grid-apply writes today's bars back.
   await settings.update({ audio: { barsFromKicks: false } });
-  assert.equal(tierOf('phase'), 2, 'refused at once');
-  assert.equal(readiness('phase').part, 'bars-held');
   assert.equal(grid('phase').segments[0].downbeatMs, 480, 'the model\'s line again');
   const back = apply();
   assert.doesNotMatch(back.summary, /kicks/);
@@ -482,7 +464,6 @@ test('G2 in the library: provisional, moved by the kicks, confirmed, rolled back
   // The verdict and the structure are kept, unread: on again, read at once.
   assert.deepEqual([grid('phase').kickVerdict, grid('phase').kickShift], ['accepted', 2]);
   await settings.update({ audio: { barsFromKicks: true } });
-  assert.notEqual(tierOf('phase'), 2);
   apply();
   assert.equal(firstBar('phase'), Math.round(480 + 2 * 483.871));
   await settings.update({ audio: { barsFromKicks: false } });
@@ -522,19 +503,15 @@ test('P6: a trusted 2-beat grid whose kicks say two beats off is held, never mov
   assert.notEqual(gridBars, JSON.stringify(HEAD_BARS), 'trusted: the grid\'s bars');
   // Its structure, measured today (no masks), straddles twice.
   db.writeStructureResult('two', { structure: structureOf([2, 2], false) }, at);
-  assert.notEqual(tierOf('two'), 2, 'read today');
   await settings.update({ audio: { barsFromKicks: true } });
   const r = apply();
   assert.match(r.summary, /2-beat bars held 1 of 1 checked/);
   assert.equal(grid('two').kickVerdict, 'two-beats-off');
   assert.equal(grid('two').barShift, 0, 'never moved');
   assert.deepEqual(JSON.parse(cols('two').bars_json), HEAD_BARS, 'held: the head\'s bars');
-  assert.equal(tierOf('two'), 2, 'its structure is not read');
   assert.deepEqual(facet('two'), { status: 'unmeasurable', reason: 'no-bars' });
-  assert.equal(readiness('two').part, 'bars-held');
   // Off: trusted as today again.
   await settings.update({ audio: { barsFromKicks: false } });
-  assert.notEqual(tierOf('two'), 2);
   apply();
   assert.equal(cols('two').bars_json, gridBars);
   // A clean one is kept.
@@ -544,7 +521,6 @@ test('P6: a trusted 2-beat grid whose kicks say two beats off is held, never mov
   writeFileSync(idsFile, 'two-ok\n');
   assert.match(apply().summary, /2-beat bars held 0 of 1 checked/);
   assert.equal(grid('two-ok').kickVerdict, 'kept');
-  assert.notEqual(tierOf('two-ok'), 2);
   await settings.update({ audio: { barsFromKicks: false } });
 });
 
@@ -573,12 +549,10 @@ test('a one-beat move is held, and one stored before the rule is refused at once
   const r = apply();
   assert.match(r.summary, /held 1/);
   assert.deepEqual([grid('onebeat').kickVerdict, grid('onebeat').kickShift], ['held', null]);
-  assert.equal(tierOf('onebeat'), 2, 'its structure is not read');
   // A +3 move stored before the rule: its moved structure is not read, and
   // grid-apply stores it as held.
   db.setGridKick(db.requireDb(), 'onebeat', { shift: 3, verdict: 'accepted', at });
   db.writeStructureResult('onebeat', { structure: structureOf([0, 0]) }, `${at}#k3`);
-  assert.equal(tierOf('onebeat'), 2, 'refused before grid-apply runs');
   apply();
   assert.deepEqual([grid('onebeat').kickVerdict, grid('onebeat').kickShift], ['held', null]);
   assert.deepEqual(JSON.parse(cols('onebeat').bars_json), HEAD_BARS, 'the head\'s bars');

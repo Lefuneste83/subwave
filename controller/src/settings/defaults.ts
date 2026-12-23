@@ -805,7 +805,7 @@ export const DEFAULTS = {
     // then writes (on) or takes back (off) those tracks' beats and bars.
     barsOnMainSegment: false,
     // Bars study P2 + P4 (music/grid-policy.ts, the kick case;
-    // music/bar-phase-policy.ts): measure the structure provisionally on grids
+    // music/structure-bar-phase-policy.ts): measure the structure provisionally on grids
     // held only for their downbeat phase and let the kick entries choose the
     // bar line; hold a trusted 2-beat-bar grid whose kicks say two beats off.
     // Off: the decision before it, and every structure measured under it is

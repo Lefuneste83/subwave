@@ -1,7 +1,6 @@
-import type { JingleRotateOwner, JinglePlacement } from '@/lib/schemas.generated';
+import type { HotMixConfig, JingleRotateOwner, JinglePlacement } from '@/lib/schemas.generated';
 import type { JingleEntry } from '../settings/shared';
 
-import type { HotMixConfig } from '@/lib/schemas.generated';
 import {
   ALBUM_KINDS,
   ALBUM_KIND_LABELS,
@@ -101,14 +100,20 @@ export interface Show {
   closeRequests: boolean;
   /** Album kinds (Library → Era) never played on this show, e.g. 'dj-mix'. */
   excludedAlbumKinds: string[];
-  /** DJ Hot Mix: consecutive picks stay within `maxStepPct` of each other's
-   *  tempo, steered along the optional curve; requests close unless
-   *  `closeRequests` is off. `phraseBars` is each beat mix's overlap and
-   *  `phraseMix` places it on the tracks' measured kicks, and
-   *  `preferPhraseReady` (present only when on) ranks the picks it can place
-   *  first.
-   *  Off = the show picks as it always did. */
-  hotMix: HotMixConfig;
+  /** DJ Hot Mix: each pick stays within `maxStepPct` (octave-safe) of the
+   *  curve's tempo where it airs, or of the track before it with no curve; the
+   *  controller beat-matches the transitions, the incoming track synced by up
+   *  to the step (twice it split between the two), the safe transition
+   *  elsewhere; requests close unless `closeRequests` is false. `phraseBars`
+   *  is each overlap, `phraseMix` places it on the tracks' measured kicks and
+   *  `preferPhraseReady` offers the tracks it can place first. Absent reads as
+   *  off; numbers are held as typed while editing. */
+  hotMix?: Pick<HotMixConfig, 'enabled'> & Partial<Pick<HotMixConfig, 'phraseMix' | 'preferPhraseReady'>> & {
+    phraseBars?: number | string;
+    maxStepPct: number | string;
+    curve?: Array<{ at: number | string; bpm: number | string }>;
+    closeRequests?: boolean;
+  };
   /** The show airs as a produced episode: intro, feature segment, sign-off. */
   programme: boolean;
   /** Pin the feature segment to one skill. Empty = producer picks per episode.

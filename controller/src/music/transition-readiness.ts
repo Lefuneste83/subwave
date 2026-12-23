@@ -1,123 +1,102 @@
-// Library → Transitions: the count behind the tab. One pass over every track
-// (tracks + its grid and structure rows), each track classified by
-// music/transition-readiness-policy.ts, tallied overall and per Hot Mix show.
+// Settings → Beat grids → Hot Mix transitions: the count behind the card. One
+// pass over every track (its tempo, its whole-track grid and the bar structure
+// measured on it), each classified by music/transition-readiness-policy.ts with
+// the rules of the planner on air (hot-mix-side.ts, bar-structure.ts,
+// phrase-mix-policy.ts), tallied overall and per Hot Mix show.
 //
 // Cost and caching (the counts-line rule: a library-wide count never runs on
 // the read path). The route hands back the last snapshot at once (null before
 // the first) and asks for a refresh in the background when it may be stale.
 // The refresh starts after the request's turn, reads the library in keyset
 // chunks of CHUNK rows (never a held iterator: the connection must stay free
-// for the mixer's reads between chunks), and yields between them, so no block
-// on the controller's thread runs longer than one chunk. The heavy part is the
-// structure's bar arrays (a few KB a track), parsed only for a track that has
-// a Hot Mix tempo and trusted bars (`bars` is a getter the policy reads last).
+// for the mixer's reads between chunks), and yields by elapsed time
+// (util/slice-yielder.ts), since a first count fits every grid (a few ms each).
+// Each track's verdict is remembered on everything it depends on (the stored
+// grid's bytes and sizes, the head tempo, the structure's stamp and state), so
+// a recount fits and parses only what changed.
 //
 // When it recounts: the snapshot is looked at again on a poll once the
 // library committed anything and MIN_RECOUNT_MS passed (every play commits),
 // or after SLOW_TTL_MS, or at once when the Hot Mix shows changed. A look
-// first reads the inputs' key (row counts, newest grid and structure, applied
-// grids, stems, the stored tempos, the shows), a few index scans, and recounts
-// only when it moved.
+// first reads the inputs' key (row counts, newest grid and structure, stems,
+// the stored tempos, the shows, the grid switches), a few index scans, and
+// recounts only when it moved.
 
+import { createHash } from 'node:crypto';
 import * as db from './library-db.js';
-import { parseSegments, phaseSourceOrNull, type GridApplied, type GridStatus } from './library-db/grid.js';
-import { parseStoredBars, type StructureBars, type StructureStatus } from './library-db/structure.js';
 import * as settings from '../settings.js';
 import { hotMixOf } from './hot-mix-policy.js';
-import { gridPolicyKey, gridPolicyOptions } from './grid-policy-options.js';
-import { barsRulesOf, type BarsRules } from './hot-mix-bars-policy.js';
-import { ReadinessTally, emptyShowTiers, readinessOf, type ReadinessFacts, type ShowTally } from './transition-readiness-policy.js';
+import { barStructuresReady } from './library-db/bar-structure.js';
+import { readBarStructure, trustedBarLine } from './bar-structure.js';
+import { CURRENT_GRID_SQL } from './beat-grid-coverage.js';
+import { fitStoredGrid, storedBytes } from './fitted-grid.js';
+import { gridEvidenceOf, hotMixGridsEnabled, type GridEvidenceRow } from './whole-beat-grid.js';
+import { hotMixHeadBpm } from './hot-mix-grid.js';
+import { hotMixSideOf } from './hot-mix-side.js';
+import { sliceYielder } from '../util/slice-yielder.js';
+import { ReadinessTally, emptyShowTiers, readinessOf, type Readiness, type ReadinessStructure, type ShowTally } from './transition-readiness-policy.js';
 import type { TransitionReadiness } from '../schemas/transition-readiness.js';
 
-// The seam planner's `audio.hotMixTrustedBarsOnly` / `audio.hotMixFourBeatBarsOnly`
-// (hot-mix-bars-policy.ts).
-const hotMixBarsRules = (): BarsRules => barsRulesOf(settings.get()?.audio);
-
-const CHUNK = 500;
+const CHUNK = 50;
 const MIN_RECOUNT_MS = 60_000;
 const SLOW_TTL_MS = 30 * 60_000;
 
-interface Row {
+interface Row extends GridEvidenceRow {
   id: string;
   bpm: number | null;
   stems: number;
-  g_status: GridStatus | null;
-  g_applied: number | null;
-  g_bpm: number | null;
-  g_bpb: number | null;
-  g_segments: string | null;
-  g_coverage: number | null;
-  g_agree: number | null;
-  g_half: number | null;
-  g_drop: number | null;
-  g_phase: string | null;
-  g_main?: number | null;
-  g_resid?: number | null;
-  g_head?: number | null;
-  g_kshift?: number | null;
-  g_kverdict?: string | null;
-  g_kat?: string | null;
-  g_decoded: number | null;
-  g_at: string | null;
-  s_status: StructureStatus | null;
+  current: number | null;
+  status: string | null;
+  s_stamp: string | null;
+  s_status: string | null;
   s_reason: string | null;
-  s_grid_at: string | null;
-  s_bars: string | null;
 }
 
-// One chunk of the pass, after `id`. The tracks side walks
-// idx_tracks_transitions (id, bpm, stems_at) and never the wide rows; each
-// track's grid and structure rows are primary-key probes. Exported so a test
-// can pin the plan.
-export const TRANSITION_ROWS_SQL = `SELECT t.id AS id, t.bpm AS bpm, (t.stems_at IS NOT NULL) AS stems,
-    g.status AS g_status, g.applied AS g_applied, g.bpm AS g_bpm, g.beats_per_bar AS g_bpb,
-    g.segments_json AS g_segments, g.coverage AS g_coverage, g.downbeat_agreement AS g_agree,
-    g.downbeat_halfbar AS g_half, g.downbeat_drop_db AS g_drop, g.downbeat_phase AS g_phase,
-    g.main_share AS g_main, g.residual_ms AS g_resid, g.head_bpm AS g_head,
-    g.kick_shift AS g_kshift, g.kick_verdict AS g_kverdict, g.kick_at AS g_kat,
-    g.decoded_ms AS g_decoded, g.measured_at AS g_at,
-    s.status AS s_status, s.reason AS s_reason, s.grid_at AS s_grid_at,
-    CASE WHEN s.status = 'ok' THEN s.bars_json END AS s_bars
+// One chunk of the pass, after `id`: the structure's bars are read later, and
+// only for a track whose verdict needs them.
+const rowsSql = (structures: boolean) => `SELECT t.id AS id, t.bpm AS bpm, (t.stems_at IS NOT NULL) AS stems, t.file_size AS bytes,
+    (${CURRENT_GRID_SQL}) AS current, g.status AS status, g.revision, g.grid_json AS gridJson, g.grid_blob AS gridBlob,
+    g.encoding_version AS encodingVersion, g.source_bytes AS sourceBytes,
+    ${structures ? 's.stamp AS s_stamp, s.status AS s_status, s.reason AS s_reason' : 'NULL AS s_stamp, NULL AS s_status, NULL AS s_reason'}
   FROM tracks t
-  LEFT JOIN track_grid g ON g.track_id = t.id
-  LEFT JOIN track_structure s ON s.track_id = t.id
+  LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
+  ${structures ? 'LEFT JOIN track_bar_structures s ON s.track_id = t.id' : ''}
   WHERE t.id > ? ORDER BY t.id LIMIT ?`;
 
-const appliedOf = (v: number | null): GridApplied => (v === 1 ? 1 : v === 2 ? 2 : v === -1 ? -1 : 0);
+// Track id -> the key its verdict was reached on. Replaced whole by each pass,
+// so a removed track leaves with it.
+let verdicts = new Map<string, { key: string; value: Readiness }>();
 
-export function factsOf(r: Row): ReadinessFacts {
-  const grid = r.g_status == null ? null : {
-    status: r.g_status,
-    applied: appliedOf(r.g_applied),
-    bpm: r.g_bpm,
-    beatsPerBar: r.g_bpb,
-    segments: parseSegments(r.g_segments),
-    coverage: r.g_coverage,
-    downbeatAgreement: r.g_agree,
-    downbeatHalfbar: r.g_half,
-    downbeatDropDb: r.g_drop,
-    downbeatPhase: phaseSourceOrNull(r.g_phase),
-    mainShare: r.g_main ?? null,
-    residualMs: r.g_resid ?? null,
-    headBpm: r.g_head ?? null,
-    kickShift: r.g_kshift ?? null,
-    kickVerdict: r.g_kverdict ?? null,
-    kickAt: r.g_kat ?? null,
-    decodedMs: r.g_decoded,
-    measuredAt: r.g_at ?? '',
-  };
-  let parsed: StructureBars | null | undefined;
-  const json = r.s_bars;
-  const structure = r.s_status == null ? null : {
-    status: r.s_status,
-    reason: r.s_reason,
-    gridAt: r.s_grid_at,
-    get bars(): StructureBars | null {
-      if (parsed === undefined) parsed = parseStoredBars(json);
-      return parsed;
+function judge(r: Row): Readiness {
+  const head = hotMixHeadBpm(r.bpm);
+  const evidence = hotMixGridsEnabled() && r.revision ? gridEvidenceOf(r.id, r) : null;
+  if (!evidence) {
+    const grid = hotMixGridsEnabled() && r.current && r.status === 'sparse' ? 'sparse' : 'none';
+    return readinessOf({ headBpm: head, grid, fit: null, structure: () => ({ state: 'none' }) });
+  }
+  const fit = fitStoredGrid(evidence.grid);
+  const revision = r.revision!;
+  return readinessOf({
+    headBpm: head, grid: 'ready', fit,
+    structure: (): ReadinessStructure => {
+      if (r.s_stamp == null) return { state: 'none' };
+      const side = hotMixSideOf(fit, head);
+      if (trustedBarLine(revision, side)?.stamp !== r.s_stamp) return { state: 'other-line' };
+      if (r.s_status === 'unmeasurable') return { state: 'unmeasurable', reason: r.s_reason };
+      const read = r.s_status === 'ok' ? readBarStructure(r.id, revision, side) : null;
+      return read?.ok ? { state: 'ok', bars: read.bars } : { state: 'failed' };
     },
-  };
-  return { bpm: r.bpm, grid, structure };
+  });
+}
+
+function verdictOf(r: Row, next: typeof verdicts): Readiness {
+  const key = createHash('sha256').update(JSON.stringify([
+    hotMixGridsEnabled(), r.revision, r.current, r.status, r.bytes, r.sourceBytes, r.bpm, r.s_stamp, r.s_status, r.s_reason, storedBytes(r),
+  ])).digest('base64');
+  const known = verdicts.get(r.id);
+  const value = known?.key === key ? known.value : judge(r);
+  next.set(r.id, { key, value });
+  return value;
 }
 
 interface HotMixShowRef { id: string; name: string; hm: NonNullable<ReturnType<typeof hotMixOf>> }
@@ -146,19 +125,21 @@ export async function countTransitionReadiness(now = Date.now()): Promise<Transi
   const shows = hotMixShows();
   const showTallies: ShowTally[] = shows.map((s) => ({ ...s, tiers: emptyShowTiers(), outByStoredTempo: 0 }));
   const tally = new ReadinessTally(showTallies);
-  const opts = gridPolicyOptions();
-  const barsRules = hotMixBarsRules();
-  const stmt = db.requireDb().prepare(TRANSITION_ROWS_SQL);
+  const stmt = db.requireDb().prepare(rowsSql(barStructuresReady()));
+  const next: typeof verdicts = new Map();
+  const pause = sliceYielder();
   let after = '';
   for (;;) {
     const rows = stmt.all(after, CHUNK) as Row[];
     for (const r of rows) {
-      tally.add(readinessOf(factsOf(r), opts, barsRules), { stems: r.stems === 1, storedBpm: r.bpm });
+      tally.add(verdictOf(r, next), { stems: r.stems === 1, storedBpm: r.bpm });
+      if (pause.due()) await pause.now();
     }
     if (rows.length < CHUNK) break;
     after = rows[rows.length - 1].id;
-    await yieldTurn();
+    if (pause.due()) await pause.now();
   }
+  verdicts = next;
   const durationMs = Math.round(performance.now() - started);
   return {
     library: tally.library,
@@ -183,15 +164,12 @@ export async function countTransitionReadiness(now = Date.now()): Promise<Transi
 function inputsKey(showsKey: string): string {
   const d = db.requireDb();
   const one = (sql: string) => JSON.stringify(Object.values(d.prepare(sql).get() as object));
-  const rules = hotMixBarsRules();
-  const barsKey = `${rules.trustedBarsOnly ? 'trusted-bars-only' : 'any-bars'},${rules.fourBeatBarsOnly ? 'four-beat-only' : 'any-meter'}`;
   return [
     one('SELECT COUNT(*), MAX(rowid), TOTAL(bpm), SUM(stems_at IS NOT NULL) FROM tracks'),
-    one('SELECT COUNT(*), MAX(measured_at), TOTAL(applied), SUM(status = \'ok\') FROM track_grid'),
-    one('SELECT COUNT(*), MAX(measured_at), SUM(status = \'ok\') FROM track_structure'),
+    one('SELECT COUNT(*), MAX(measured_at), SUM(status = \'ready\'), TOTAL(length(grid_blob)) FROM whole_track_beat_grids'),
+    barStructuresReady() ? one('SELECT COUNT(*), MAX(measured_at), SUM(status = \'ok\') FROM track_bar_structures') : 'no structures',
     showsKey,
-    gridPolicyKey(),
-    barsKey,
+    String(hotMixGridsEnabled()),
   ].join('|');
 }
 
@@ -254,4 +232,5 @@ export function _passes(): number {
 export function _reset(): void {
   snap = null;
   passes = 0;
+  verdicts = new Map();
 }

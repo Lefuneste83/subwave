@@ -1,14 +1,17 @@
 // DJ Hot Mix through the real pick paths, with only HTTP stubbed: the Agentic
 // discovery tools (and so the Track Shortlist, which runs its searches through
-// them), the stateless pool behind them, a steer, the request route, and the
-// saved show across a cold load. The show is a real takeover, so what reaches
-// each path is what settings.resolveActiveShow says.
+// them), the stateless pool behind them, a steer, the request route, the show
+// editor's count and the saved show across a cold load. The show is a real
+// takeover, so what reaches each path is what settings.resolveActiveShow says,
+// and every tempo comes from a real stored whole-track grid, fitted on read.
 //
-// The rules pinned here: off is unchanged; the tools are HARD on the window; the
-// pool never starves, it takes the nearest tempos; every tempo is the Hot Mix
-// resolver's (the applied beat grid's, never the quick head estimate nor a
-// grid held on a metrical disagreement), and the model reads only that; a show with a curve anchors on the curve's tempo, not on the
-// track before; requests close by default and the toggle opens them.
+// The rules pinned here: off is unchanged; the tools are HARD on the window;
+// the pool never starves, it takes the nearest tempos; every tempo is the Hot
+// Mix resolver's (the fitted grid's when the policy trusts it for Hot Mix,
+// the one the seam planner reads; never the quick head estimate nor a grid
+// held on a metrical disagreement), and the model reads only that; a show
+// with a curve anchors on the curve's tempo, not on the track before; requests
+// close by default and the toggle opens them.
 // Run: `npm test -- hot-mix-pick-paths`.
 
 import assert from 'node:assert/strict';
@@ -37,7 +40,8 @@ const { clearPlaylistCache } = await import('../src/music/show-playlist.js');
 const { livePickerScope } = await import('../src/broadcast/dj-agent.js');
 const { buildPickerTools } = await import('../src/llm/internal/tools/picker/index.js');
 const { steeredShow } = await import('../src/music/steer.js');
-const { hotMixOf } = await import('../src/music/hot-mix-policy.js');
+const { hotMixOf, mixTempoOf } = await import('../src/music/hot-mix-policy.js');
+const { clearHotMixTempoMemo, hotMixGridFor, hotMixTempoCensus } = await import('../src/music/hot-mix-grid.js');
 const { router: requestRouter } = await import('../src/routes/request.js');
 const { router: publicRouter } = await import('../src/routes/public.js');
 const { requestsClosure } = await import('../src/util/requests-open.js');
@@ -51,29 +55,36 @@ const song = (id: string, bpm?: number): Song => ({
   ...(bpm === undefined ? {} : { bpm }),
 });
 
+// A whole-track grid as the analyzer stores it: a beat every period over 300 s,
+// a downbeat every fourth. `noisyFrom`: from that share of the track on, an
+// extra off-beat detection after every beat, which pulls the fit's coverage
+// under the gate (0.77 from 0.7) without moving its tempo. `steady`: from that
+// share on, the tempo drops by a fifth.
+function storedGrid(bpm: number, { noisyFrom = 1, steady = 1 } = {}) {
+  const beatsMs: number[] = [];
+  const p = 60_000 / bpm;
+  for (let t = 200; t < 299_999; t += t / 300_000 < steady ? p : p * 1.25) {
+    beatsMs.push(Math.round(t));
+    if (t / 300_000 >= noisyFrom) beatsMs.push(Math.round(t + p * 0.37));
+  }
+  beatsMs.sort((a, b) => a - b);
+  return {
+    status: 'ready', version: 1, backend: 'beat-this-onnx', model: 'small0',
+    modelSha256: '5cff50fb031bc4a43b036f0af4835cf60bf8d43e6ccc8a7e676ed89db53f6eaf',
+    preprocessingVersion: 1, durationMs: 300_000, source: { sha256: 'd'.repeat(64), bytes: 123, complete: true },
+    beatsMs, downbeatsMs: beatsMs.filter((_, i) => i % 4 === 0),
+  };
+}
+
 // A library row for `id`: the head analysis's quick tempo (`stored`), and a
-// whole-track grid at `grid` BPM, steady over `steady` of the track. A grid
-// with coverage 0.97 passes the write gate and is applied over the stored
-// tempo; with `coverage` under 0.8 it is measured but held.
-function measure(id: string, { stored, grid, steady = 0.95, coverage = 0.97 }: { stored: number; grid?: number; steady?: number; coverage?: number }) {
-  db.upsertTrackMeta(id, { title: id, artist: `Act ${id}`, album: 'Album', duration: 300 } as never);
+// stored whole-track grid at `grid` BPM (none when absent).
+let revision = 0;
+function measure(id: string, { stored, grid, noisyFrom, steady }: { stored: number; grid?: number; noisyFrom?: number; steady?: number }) {
+  db.upsertTrackMeta(id, { title: id, artist: `Act ${id}`, album: 'Album', duration: 300, fileSize: 123 } as never);
   db.upsertTrackAnalysis(id, { bpm: stored, musicalKey: '8A', loudnessLufs: -9, source: 'full' } as never);
   if (grid == null) return;
-  const decodedMs = 300_000;
-  const periodUs = 60_000_000 / grid;
-  const beats = Math.round((steady * decodedMs * 1000) / periodUs) + 1;
-  const slowUs = periodUs * 1.1;
-  db.writeGridResult(id, {
-    grid: {
-      version: 1, engine: 'beat_this', model: 'final0', bpm: grid, beatsPerBar: 4,
-      segments: [
-        { anchorMs: 0, periodUs, beats, downbeatMs: 0 },
-        { anchorMs: (beats * periodUs) / 1000, periodUs: slowUs, beats: Math.max(2, Math.round(((1 - steady) * decodedMs * 1000) / slowUs)), downbeatMs: null },
-      ],
-      coverage, residualMs: 5, downbeatAgreement: 0.84, downbeatHalfbar: null, downbeatDropDb: null, downbeatPhase: null,
-      mainShare: steady, decodedMs,
-    },
-  });
+  db.requireDb().prepare('INSERT OR REPLACE INTO whole_track_beat_grids (track_id, revision, grid_json) VALUES (?, ?, ?)')
+    .run(id, `r${++revision}`, JSON.stringify(storedGrid(grid, { noisyFrom, steady })));
 }
 
 // The fixtures' library rows, written once the library is open (before()).
@@ -95,6 +106,7 @@ before(async () => {
   await settings.load();
   await settings.update({
     tts: { enabled: false },
+    audio: { wholeTrackBeatGrids: true },
     llm: { provider: 'openai-compatible', model: 'hot-mix-test', baseUrl: 'http://hot-mix-model.invalid/v1', apiKey: 'test' },
   } as never);
   await blocklist.load();
@@ -156,7 +168,7 @@ async function onAir(show: Record<string, unknown>) {
   return settings.resolveActiveShow();
 }
 
-// The track on air, measured with an applied grid at `onAirBpm` (null: no
+// The track on air, measured with a trusted grid at `onAirBpm` (null: no
 // library row at all, its tempo unknown).
 function stubQueue(onAirBpm: number | null = 124) {
   const q = Object.create(queue);
@@ -200,10 +212,10 @@ test('agentic: the live scope measures the window from the track on air, and eve
 
 test('agentic: an explicit pick anchor, not the track on air, is what the step is measured from', async () => {
   await onAir(MIX);
-  measure('queued', { stored: 99.38, grid: 140 });
+  measure('queued', { stored: 137, grid: 140 });
   const { q } = stubQueue(124);
-  const { scope } = await livePickerScope(q, { pickAnchor: { id: 'queued', title: 'Queued', artist: 'Q', bpm: 99.38 } });
-  assert.equal(scope.tempoWindow?.anchorBpm, 140);
+  const { scope } = await livePickerScope(q, { pickAnchor: { id: 'queued', title: 'Queued', artist: 'Q', bpm: 137 } });
+  assert.equal(scope.tempoWindow?.anchorBpm, 140, "the grid's tempo, not the head's");
 });
 
 test('agentic: without a curve, an anchor known only by its quick estimate cannot anchor a step', async () => {
@@ -275,15 +287,15 @@ test('pool: with nothing inside the window it never starves, it takes the neares
 
 // The reproduction: a Hot Mix show with a curve opens after a show that ended
 // at 96 BPM. Its picks must sit on the curve's 122, not crawl up from 96, and a
-// track must pass on its applied grid's tempo, never on the quick head estimate
-// nor on a grid the write decision held.
+// track must pass on the tempo the seam planner trusts, never on the quick
+// head estimate nor on a grid the policy holds.
 const CURVED = { hotMix: { enabled: true, maxStepPct: 3, curve: [{ at: 0, bpm: 122 }, { at: 50, bpm: 124 }, { at: 75, bpm: 123 }, { at: 90, bpm: 122 }] } };
-// Stored 99.4 by the head estimate, 125 on a steady grid held by its coverage:
-// a metrical disagreement, so neither tempo is trusted and the track is out.
+// Stored 99.4 by the head estimate, 125 on a steady grid under the coverage
+// gate: a metrical disagreement, so neither tempo is trusted and the track is out.
 const GRID_HELD = song('grid-held', 99.38);
 // Stored 123.05 by the head estimate, 124 on a steady grid under the same
-// coverage: a refinement of the head's tempo, so the grid is applied and 124
-// is the tempo Hot Mix reads.
+// coverage: a refinement of the head's tempo, so the grid is trusted and 124 is
+// the tempo Hot Mix reads.
 const REFINED = song('refined', 123.05);
 // Stored 123.05 by the head estimate, never gridded.
 const NO_GRID = song('no-grid', 123.05);
@@ -292,18 +304,23 @@ const UNSTEADY = song('unsteady', 99.38);
 // Within one step of the predecessor, far from the curve.
 const NEAR_PREDECESSOR = song('near-predecessor', 98);
 seeds.push(() => {
-  measure('grid-held', { stored: 99.38, grid: 125, coverage: 0.786, steady: 0.917 });
-  measure('refined', { stored: 123.05, grid: 124, coverage: 0.786, steady: 0.917 });
+  measure('grid-held', { stored: 99.38, grid: 125, noisyFrom: 0.7 });
+  measure('refined', { stored: 123.05, grid: 124, noisyFrom: 0.7 });
   measure('no-grid', { stored: 123.05 });
-  measure('unsteady', { stored: 99.38, grid: 125, coverage: 0.786, steady: 0.4 });
+  measure('unsteady', { stored: 99.38, grid: 125, steady: 0.4 });
   measure('near-predecessor', { stored: 98, grid: 98 });
   measure('beyond-curve', { stored: 131, grid: 131 });
 });
 
-test('the fixture: the refinement is applied by the write path, the disagreement held', () => {
-  assert.equal(db.getGrid('refined')?.applied, 1);
-  assert.equal(db.getGrid('grid-held')?.applied, 0);
-  assert.equal(db.getGrid('unsteady')?.applied, 0);
+test('the picks and the seams read one tempo: the side the planner reads', () => {
+  for (const id of ['in-window', 'half-time', 'far', 'estimate-only', 'grid-held', 'refined', 'no-grid', 'unsteady', 'near-predecessor', 'beyond-curve']) {
+    const head = library.get(id)?.bpm ?? null;
+    assert.equal(library.mixTempoFor({ id }), mixTempoOf(hotMixGridFor(id, head)), id);
+  }
+  assert.equal(library.mixTempoFor({ id: 'refined' }), 124);
+  assert.equal(library.mixTempoFor({ id: 'grid-held' }), null);
+  assert.equal(library.mixTempoFor({ id: 'no-grid' }), null);
+  assert.equal(library.mixTempoFor({ id: 'unsteady' }), null);
 });
 
 test('curve: the agent\'s window is the step around the curve\'s tempo, whatever the previous show ended on', async () => {
@@ -319,7 +336,7 @@ test('curve: the agent\'s window is the step around the curve\'s tempo, whatever
   const { tools, seen } = buildPickerTools(scope) as any;
   await tools.randomSongs.execute({}, {});
   // The grid held on a metrical disagreement (125 against a stored 99.4) is
-  // out: only the applied grid's track is in, at the grid's own tempo.
+  // out: only the trusted grid's track is in, at the grid's own tempo.
   assert.deepEqual([...seen.keys()], ['refined']);
   assert.equal(seen.get('refined').bpm, 124);
 });
@@ -378,12 +395,17 @@ test('the predecessor the model reads carries the resolved tempo in a Hot Mix pi
   assert.equal(stored?.key, '8A');
 });
 
-test('the show editor counts what Hot Mix can judge, and what reaches the curve', () => {
+test('the show editor counts what Hot Mix can judge, and what reaches the curve', async () => {
+  clearHotMixTempoMemo();
+  const { tempos } = await hotMixTempoCensus();
+  assert.equal(tempos.get('refined'), 124);
+  assert.equal(tempos.has('grid-held'), false);
   const rows = ['grid-held', 'refined', 'no-grid', 'unsteady', 'near-predecessor', 'beyond-curve'].map((id) => ({ id }));
-  assert.equal(hotMixTempoNote(CURVED, rows),
-    'Hot Mix judges tempo on the applied beat grid only: 3 of 6 library tracks have a tempo it trusts, and the rest are left out of its picks. 1 of them sit within ±3% of the curve (122-124 BPM).');
-  assert.match(hotMixTempoNote(MIX, rows)!, /3 of 6 library tracks have a tempo it trusts, and the rest are left out of its picks\.$/);
-  assert.equal(hotMixTempoNote({}, rows), null);
+  assert.equal(hotMixTempoNote(CURVED, rows, tempos),
+    'Hot Mix judges tempo on the whole-track beat grid only: 3 of 6 library tracks have a tempo it trusts, and the rest are left out of its picks. 1 of them sit within ±3% of the curve (122-124 BPM).');
+  assert.match(hotMixTempoNote(MIX, rows, tempos)!, /3 of 6 library tracks have a tempo it trusts, and the rest are left out of its picks\.$/);
+  assert.match(hotMixTempoNote(MIX, rows, null)!, /whole-track beat grids, which are off/);
+  assert.equal(hotMixTempoNote({}, rows, tempos), null);
 });
 
 // ─── A steer ────────────────────────────────────────────────────────────────
@@ -402,12 +424,13 @@ const ask = () => realFetch(`${base}/request`, {
   method: 'POST', headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ text: 'Some Song by Some Act', name: 'Listener' }),
 });
+const MIXED_LIVE = 'Future Frequencies is mixed live, track into track, so requests are closed until the set ends.';
 
 test('requests: a Hot Mix show refuses them by default, naming the show', async () => {
   await onAir(MIX);
   const res = await ask();
   assert.equal(res.status, 503);
-  assert.match(((await res.json()) as any).message, /^Future Frequencies is mixed live/);
+  assert.equal(((await res.json()) as any).message, MIXED_LIVE);
 });
 
 test('requests: the toggle opens them, and a show without Hot Mix is untouched', async () => {
@@ -421,43 +444,17 @@ test('requests: the toggle opens them, and a show without Hot Mix is untouched',
   }
 });
 
-// ─── Telling the listener first ─────────────────────────────────────────────
-
 const stateRequests = async () => ((await (await realFetch(`${base}/state`)).json()) as any).requests;
 
 test('/state publishes the closure before anyone sends, with the same line the route refuses with', async () => {
   await onAir(MIX);
-  assert.deepEqual(await stateRequests(), { open: false, reason: 'show', message: "Future Frequencies is mixed live, track into track. Nothing is prerecorded, so requests are closed until the set ends." });
+  assert.deepEqual(await stateRequests(), { open: false, reason: 'show', message: MIXED_LIVE });
   await onAir({ hotMix: { enabled: true, closeRequests: false } });
   assert.deepEqual(await stateRequests(), { open: true });
   await onAir({});
   assert.deepEqual(await stateRequests(), { open: true });
 });
 
-test('the station switch closes them too, and outranks a show that would open them', async () => {
-  await onAir({});
-  await settings.update({ requests: { enabled: false } } as never);
-  try {
-    assert.deepEqual(await stateRequests(), { open: false, reason: 'station', message: 'Requests are temporarily closed.' });
-    const res = await ask();
-    assert.equal(res.status, 503);
-    assert.equal(((await res.json()) as any).message, 'Requests are temporarily closed.');
-  } finally {
-    await settings.update({ requests: { enabled: true } } as never);
-  }
-});
-
-test('requestsClosure: the one decision, pure', () => {
-  const mix = { name: 'Late Mix', hotMix: { enabled: true } };
-  assert.deepEqual(requestsClosure({ disabledByEnv: false, stationEnabled: undefined, show: null }), { open: true });
-  assert.deepEqual(requestsClosure({ disabledByEnv: true, stationEnabled: true, show: null }), { open: false, reason: 'station', message: 'Requests are temporarily closed.' });
-  assert.equal((requestsClosure({ disabledByEnv: false, stationEnabled: false, show: mix }) as any).reason, 'station');
-  assert.deepEqual(requestsClosure({ disabledByEnv: false, stationEnabled: true, show: mix }), { open: false, reason: 'show', message: "Late Mix is mixed live, track into track. Nothing is prerecorded, so requests are closed until the set ends." });
-  assert.match((requestsClosure({ disabledByEnv: false, stationEnabled: true, show: { hotMix: { enabled: true } } }) as any).message, /^This show is mixed live/);
-});
-
-// The fork reads Hot Mix through the generic switch (show.closeRequests): the
-// effective closure is either one, and a Hot Mix closure keeps its own line.
 test('requestsClosure: show.closeRequests and the Hot Mix rule, either one closes', () => {
   const on = (show: Record<string, unknown>) => requestsClosure({ disabledByEnv: false, stationEnabled: true, show: { name: 'Late Mix', ...show } });
   assert.deepEqual(on({ closeRequests: true, hotMix: { enabled: true, closeRequests: false } }), {
@@ -467,17 +464,32 @@ test('requestsClosure: show.closeRequests and the Hot Mix rule, either one close
   assert.match((on({ closeRequests: false, hotMix: { enabled: true } }) as any).message, /^Late Mix is mixed live/);
   assert.deepEqual(on({ closeRequests: false, hotMix: { enabled: true, closeRequests: false } }), { open: true });
   assert.deepEqual(on({ hotMix: { enabled: false, closeRequests: true } }), { open: true });
+  assert.match((requestsClosure({ disabledByEnv: false, stationEnabled: true, show: { hotMix: { enabled: true } } }) as any).message, /^This show is mixed live/);
+  assert.equal((requestsClosure({ disabledByEnv: false, stationEnabled: false, show: { hotMix: { enabled: true } } }) as any).reason, 'station');
+});
+
+test('a listener request already queued is dropped at the drain when it would air inside a Hot Mix show', async () => {
+  await onAir(MIX);
+  const item: any = { track: { id: 'x' }, requestedBy: 'Listener', source: 'request', sent: false };
+  // The drain's own rule (queue.closedShowHolding) reads the same decision.
+  assert.equal(queue.closedShowHolding({ ...item, selectionShowAt: Date.now() }, true)?.name, 'Future Frequencies');
+  await onAir({ hotMix: { enabled: true, closeRequests: false } });
+  assert.equal(queue.closedShowHolding({ ...item, selectionShowAt: Date.now() }, true), null);
+  // An operator push is never a listener request.
+  await onAir(MIX);
+  assert.equal(queue.closedShowHolding({ ...item, operator: true, selectionShowAt: Date.now() }, true), null);
 });
 
 // ─── The saved show ─────────────────────────────────────────────────────────
 
 test('the block survives a cold load, and reaches the resolved show the pick paths read', async () => {
-  await onAir({ hotMix: { enabled: true, maxStepPct: 4, curve: [{ at: 100, bpm: 130 }, { at: 0, bpm: 120 }], closeRequests: false, phraseBars: 16, phraseMix: true } });
+  await onAir({ hotMix: { enabled: true, maxStepPct: 4, curve: [{ at: 100, bpm: 130 }, { at: 0, bpm: 120 }], closeRequests: false } });
   setCache(null);
   await settings.load();
   const stored = settings.get().shows.find((s: any) => s.id === 's_mix');
   assert.deepEqual(stored.hotMix, {
-    enabled: true, maxStepPct: 4, curve: [{ at: 0, bpm: 120 }, { at: 100, bpm: 130 }], closeRequests: false, phraseBars: 16, phraseMix: true,
+    enabled: true, maxStepPct: 4, curve: [{ at: 0, bpm: 120 }, { at: 100, bpm: 130 }], closeRequests: false,
+    phraseBars: 16, phraseMix: true, preferPhraseReady: true,
   });
   assert.deepEqual(settings.resolveActiveShow()?.hotMix, stored.hotMix);
 });

@@ -35,8 +35,8 @@ import { sweepKeepLastFromDisk } from '../broadcast/pick-stems.js';
 import {
   planAcoustics, planStateFacets, placeableTailIds, TAIL_RETAKE_FACETS, type AcousticsPlan, type PlanInput, type WorkRequest,
 } from './acoustics-plan.js';
-import { hotMixStretchWanted } from '../settings/liquidsoap.js';
-import { beatGridRunDecision, newTracksFirst } from './beat-grid-run-policy.js';
+import { hotMixStretchWanted } from './hot-mix-policy.js';
+import { beatGridRunDecision, newTracksFirst } from './track-grid-run-policy.js';
 import { stageKeep, stageKey, type StageStep } from './stage-policy.js';
 import { regularStemWorkingMode, stemsEnabled } from '../broadcast/regular-stem-mode.js';
 import { servedFilter } from './held-rows.js';
@@ -209,7 +209,7 @@ export function audioEmbeddingWanted(): boolean {
 }
 
 // A show has Hot Mix on, so a regular run measures the beat grid and the
-// structure (beat-grid-run-policy.ts). Read by /library/coverage too, so the
+// structure (track-grid-run-policy.ts). Read by /library/coverage too, so the
 // panel shows those rows on the same rule. Unreadable settings read as off.
 export function beatGridWanted(): boolean {
   try {
@@ -227,17 +227,21 @@ interface QuietConfig {
   minutes: number;
 }
 
-async function readQuietConfig(): Promise<QuietConfig> {
-  let audio: any = null;
+// The settings as saved now, for a run in its own process.
+export async function savedSettings(): Promise<any> {
   try {
-    audio = JSON.parse(await readFile(`${config.stateDir}/settings.json`, 'utf8'))?.audio;
+    return JSON.parse(await readFile(`${config.stateDir}/settings.json`, 'utf8'));
   } catch {
     try {
-      audio = settings.get()?.audio;
+      return settings.get();
     } catch {
-      audio = null;
+      return null;
     }
   }
+}
+
+async function readQuietConfig(): Promise<QuietConfig> {
+  const audio = (await savedSettings())?.audio ?? null;
   const enabled = quietOnlyEnabled(process.env.ANALYZE_QUIET_ONLY, audio);
   return { enabled, minutes: quietAfterMinutes(audio) };
 }
@@ -252,7 +256,7 @@ interface QuietGate {
 
 // Block until the gate allows the next track. Sits BETWEEN tracks, so only the
 // next compute waits. Unbounded by design (Stop button / admin toggle).
-async function waitForQuiet(gate: QuietGate, progress: { done: number; total: number }): Promise<void> {
+async function waitForQuiet(gate: QuietGate, progress: { done: number; total: number }, label = 'Analysing audio'): Promise<void> {
   for (;;) {
     const quiet = await readQuietConfig();
     // Skip the probe while off; the pure helper still resets the quiet clock.
@@ -269,7 +273,7 @@ async function waitForQuiet(gate: QuietGate, progress: { done: number; total: nu
         gate.paused = false;
         runlog.note('The stream is quiet again: analysis resumes.');
         // The per-track reporter only fires every 25 tracks, so restore now.
-        reportProgress({ phase: 'analyze', label: 'Analysing audio', done: progress.done, total: progress.total });
+        reportProgress({ phase: 'analyze', label, done: progress.done, total: progress.total });
       }
       return;
     }
@@ -287,6 +291,12 @@ async function waitForQuiet(gate: QuietGate, progress: { done: number; total: nu
     });
     await new Promise((r) => setTimeout(r, QUIET_POLL_MS));
   }
+}
+
+// The same gate for another per-track step of a run (beat-grid-run.ts).
+export function createQuietWait(label: string): (progress: { done: number; total: number }) => Promise<void> {
+  const gate: QuietGate = { state: { quietSince: null }, paused: false };
+  return (progress) => waitForQuiet(gate, progress, label);
 }
 
 export interface AnalyzeStats {
@@ -710,7 +720,7 @@ function logRegularPlan(plan: AcousticsPlan): void {
 
 // The opt-in beat grid, then the structure, for every track that needs them
 // (`--where needs`, the tracks this run just analysed first), while a show
-// has Hot Mix on (beat-grid-run-policy.ts decides, and gives each skipped
+// has Hot Mix on (track-grid-run-policy.ts decides, and gives each skipped
 // step its reason). The structure is measured on the grid stored when it is
 // planned, so its plan is made only once the grid step has written: planned
 // together, a new track has no grid yet (`no-grid`) and would wait a whole run

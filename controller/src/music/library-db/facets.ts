@@ -66,7 +66,7 @@ export function isAnalysisFacet(f: Facet): f is AnalysisFacet {
 // Opt-in facets, with their own state and failure history
 // (library-db/grid.ts): measured by an explicit `--facets` run, and by a
 // regular run only while a show has Hot Mix on (analyze.ts runBeatGridSteps,
-// music/beat-grid-run-policy.ts), never by the legacy pass; never given the
+// music/track-grid-run-policy.ts), never by the legacy pass; never given the
 // track's shared analysis failure count, never counted as a library problem
 // when unmeasurable. The whole-track beat grid is one (heavy analyzer
 // only; a track with no steady pulse has none, and that is no fault), and so is

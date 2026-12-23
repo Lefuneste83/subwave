@@ -1,40 +1,26 @@
-// Where a track's main part starts and ends, from its measured bars (the
-// `structure` facet, library-db/structure.ts). Pure: the stored per-bar
-// arrays in, bar numbers out (1-based, bar 1 = the first bar line of the
-// track's own beat grid).
+// Where a track's main part starts and ends, from its measured bars
+// (bar-structure.ts). Pure: the stored per-bar arrays in, bar numbers out
+// (1-based, bar 1 = the first bar line of the track's own grid).
 //
-// Why: the operator's DJ recipe for a transition between two tracks on one
-// grid. The outgoing track leaves after its LAST hard kick plus N bars; the
-// incoming one enters N bars before its FIRST hard kick, with its bass punched
-// in on that kick. The phrases count from those kicks, never from bar 1
-// (music/phrase-mix-policy.ts says why). Only a Hot Mix show with its opt-in
-// `phraseMix` reads this: with the facet never run, or the switch off,
-// nothing a station plays changes.
+// Why: a DJ mixes the outgoing track out after its LAST hard kick, and brings
+// the incoming one in N bars before its FIRST, its bass punched in on that
+// kick. The points are rules, never stored, so a rule change re-reads nothing.
+// Nothing on air reads them yet.
 //
-// The rules, ported from the offline prototype the operator validated by ear
-// (scratch/onair/trim/structure.py):
-//   - a FULL bar is a full section: hard kick (kick level >= HARD_KICK_DB),
-//     bass present (measured > FULL_BASS_DB: stored >= it), mids (>= FULL_MID_DB) and a kick on at
-//     least FULL_MIN_KICKS beats. Up to FILL_BARS non-full bars between two
-//     full ones are a fill and count as full; three in a row break the run. A
-//     producer's drum fill at the end of a phrase is often two bars long (the
-//     kick dropped 7-11 dB): a one-bar tolerance split such a track's main
-//     sections into runs of 14-15 bars, none long enough to count, and put its
-//     first hard kick after the last breakdown, minutes into the record.
+// The rules, validated by ear:
+//   - a FULL bar is a full section: hard kick (kick >= HARD_KICK_DB), bass
+//     present, mids (>= FULL_MID_DB) and a kick on at least FULL_MIN_KICKS
+//     beats. Up to FILL_BARS non-full bars between two full ones are a fill and
+//     count as full; three in a row break the run. A drum fill at the end of a
+//     phrase is often two bars long (the kick dropped 7-11 dB): a one-bar
+//     tolerance split such a track's main sections into runs of 14-15 bars,
+//     none long enough to count, and put its first hard kick after the last
+//     breakdown, minutes into the record.
 //   - the full section starts at the first run of >= FULL_RUN_BARS full bars
-//     (`fullSectionStart`), and ends at the last bar of the last such run
-//     (`lastHardKick`). `firstFullPhrase` is the first bar of the first run of
-//     at least a phrase (PHRASE_BARS) of full bars, which may be a shorter
-//     groove before the full section: a phrase-mix entry never skips a
-//     phrase of it (music/phrase-mix-policy.ts). `lastFullPhrase` is its
-//     mirror, the last bar of the last such run, which may be a main section
-//     after the last 16-bar run (a record built of 12-bar runs split by
-//     4-bar breaks, or a closing section whose mids or kick sit under the
-//     full levels): a phrase-mix exit never skips a phrase of it either, and
-//     counts its phrases from it, since a DJ mixes out after the record's
-//     last real groove, not its last long one; only an exit from the last
-//     hard kick that already lands in an outro keeps that anchor (the replay
-//     numbers are in music/phrase-mix-policy.ts).
+//     (`fullSectionStart`) and ends at the last bar of the last such run
+//     (`lastHardKick`). `firstFullPhrase` and `lastFullPhrase` are the same two
+//     ends for runs of a single phrase (PHRASE_BARS): a shorter groove before
+//     or after the full section that a phrase placement must not skip.
 //   - the first hard kick is where the kick RETURNS: the bar after the last
 //     dip (>= DIP_MIN_BARS consecutive bars with the kick below HARD_KICK_DB)
 //     within the DIP_LOOKBACK_BARS bars before the full section; with no such
@@ -43,11 +29,9 @@
 //     puts the hard kick where a DJ hears it, not where the arrangement fills.
 //   - intro = the bars before the first hard kick, outro = the bars after the
 //     last one.
-// The levels are dB against the track's own loud bars (90th percentile), so
-// the thresholds read the same on a quiet master and a loud one. A stored
-// level is the 0.5 dB step at or below the measurement (the worker floors it),
-// so `>=` a threshold on the 0.5 dB grid is exact, and "bass above -12 dB"
-// reads as a stored step >= -12 (a measurement of exactly -12.0 aside).
+// Levels are dB against the track's own loud bars, stored as the 0.5 dB step at
+// or below the measurement, so `>=` a threshold on that step is exact, and
+// "bass above -12 dB" reads as a stored step >= -12.
 
 export const HARD_KICK_DB = -4;
 export const FULL_BASS_DB = -12;
@@ -58,13 +42,8 @@ export const FILL_BARS = 2;
 export const DIP_LOOKBACK_BARS = 24;
 export const DIP_MIN_BARS = 4;
 export const PHRASE_BARS = 8;
-// A bar whose whole band sits this far below the loud bars is silent (the
-// prototype's test; stored as `level`).
-export const SILENT_DB = -35;
 
-export const isSilentBar = (level: number): boolean => level < SILENT_DB;
-
-// The per-bar arrays the rules read (library-db/structure.ts StructureBars).
+// The per-bar arrays the rules read (schemas/beat-grid.ts BarStructure).
 export interface StructureRuleInput {
   kick: readonly number[];   // kick level, dB vs the loud bars
   kicks: readonly number[];  // beats of the bar with a kick hit
@@ -86,8 +65,8 @@ export interface StructurePoints {
 const barCount = (b: StructureRuleInput) => Math.min(b.kick.length, b.kicks.length, b.bass.length, b.mid.length);
 
 // The bars that meet the full levels on their own, no fill tolerance. Index
-// i = bar i + 1. The phrase exit reads them to tell an outro
-// (music/phrase-mix-policy.ts).
+// i = bar i + 1. A phrase exit reads them to tell an
+// outro.
 export function rawFullBars(b: StructureRuleInput): boolean[] {
   const n = barCount(b);
   const raw: boolean[] = [];
@@ -156,28 +135,6 @@ export function structurePoints(b: StructureRuleInput): StructurePoints {
     introBars: first,
     outroBars: n - 1 - last,
   };
-}
-
-// The phrase start (bars 1, 9, 17, …) nearest `bar`, the earlier one on a
-// tie; within the track when `bars` is given.
-export function snapToPhraseStart(bar: number, bars?: number): number {
-  const k = Math.max(0, Math.ceil((bar - 1) / PHRASE_BARS - 0.5));
-  let s = 1 + k * PHRASE_BARS;
-  if (bars != null) while (s > bars && s > 1) s -= PHRASE_BARS;
-  return s;
-}
-
-// The phrase end (bars 8, 16, 24, …) nearest `bar`, the earlier one on a tie,
-// never before the first; within the track when `bars` is given (a track
-// shorter than one phrase: its last bar).
-export function snapToPhraseEnd(bar: number, bars?: number): number {
-  const k = Math.max(1, Math.ceil(bar / PHRASE_BARS - 0.5));
-  let e = k * PHRASE_BARS;
-  if (bars != null) {
-    while (e > bars && e > PHRASE_BARS) e -= PHRASE_BARS;
-    if (e > bars) e = bars;
-  }
-  return e;
 }
 
 // Where bar `bar` (1-based) starts, ms, through the stored runs

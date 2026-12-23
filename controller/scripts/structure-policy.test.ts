@@ -1,5 +1,5 @@
-// The hard-kick and phrase rules over a track's measured bars
-// (music/structure-policy.ts; the `structure` facet's stored arrays). Pure:
+// The hard-kick rules over a track's measured bars
+// (music/structure-policy.ts; the arrays bar-structure.ts stores). Pure:
 // synthetic arrays only. Pinned:
 //   - a full-section bar needs a hard kick, bass, mids and a kick on most
 //     beats; up to two non-full bars between two full ones are a fill, not a
@@ -7,12 +7,12 @@
 //   - the full section is the first run of >= 16 full bars, and the first hard
 //     kick moves back to where the kick returns after the last dip of >= 4
 //     bars in the 24 bars before it (a 1-2 bar fill is no dip);
-//   - the operator's reference track: first hard kick at bar 65;
+//   - a reference track: first hard kick at bar 65;
 //   - a kick at full strength from bar 1;
 //   - no full run at all: no points;
 //   - the first run of a phrase (8) of full bars, which may come before the
 //     full section;
-//   - phrase snapping (8-bar phrases counted from bar 1) and the bar -> ms map.
+//   - the bar -> ms map.
 // Run: `npm test -- structure-policy`.
 
 import test from 'node:test';
@@ -32,7 +32,7 @@ function set(b: Bars, key: keyof Bars, from: number, to: number, v: number): Bar
   return b;
 }
 
-test('the constants are the approved ones', () => {
+test('the constants are the ones validated by ear', () => {
   assert.equal(P.HARD_KICK_DB, -4);
   assert.equal(P.FULL_BASS_DB, -12);
   assert.equal(P.FULL_MID_DB, -5.5);
@@ -41,9 +41,6 @@ test('the constants are the approved ones', () => {
   assert.equal(P.DIP_LOOKBACK_BARS, 24);
   assert.equal(P.DIP_MIN_BARS, 4);
   assert.equal(P.PHRASE_BARS, 8);
-  assert.equal(P.SILENT_DB, -35);
-  assert.equal(P.isSilentBar(-35.5), true);
-  assert.equal(P.isSilentBar(-35), false);
 });
 
 test('a full bar needs all four conditions; a gap of up to two bars is tolerated, three are not', () => {
@@ -87,8 +84,6 @@ test('the reference track: the hard kick is bar 65', () => {
   assert.equal(s.lastHardKick, 144);
   assert.equal(s.introBars, 64);
   assert.equal(s.outroBars, 16);
-  assert.equal(P.snapToPhraseStart(s.firstHardKick!, n), 65);
-  assert.equal(P.snapToPhraseEnd(s.lastHardKick!, n), 144);
 });
 
 test('a kick at full strength from bar 1', () => {
@@ -133,27 +128,6 @@ test('arrays of unequal length are read to the shortest', () => {
   const b = full(20);
   b.mid = b.mid.slice(0, 17);
   assert.equal(P.structurePoints(b).bars, 17);
-});
-
-test('phrase snapping counts 8-bar phrases from bar 1', () => {
-  // Starts are 1, 9, 17…; the nearest, the earlier one on a tie.
-  assert.equal(P.snapToPhraseStart(1), 1);
-  assert.equal(P.snapToPhraseStart(4), 1);
-  assert.equal(P.snapToPhraseStart(5), 1, 'tie: the earlier phrase');
-  assert.equal(P.snapToPhraseStart(6), 9);
-  assert.equal(P.snapToPhraseStart(66), 65);
-  // Ends are 8, 16, 24…
-  assert.equal(P.snapToPhraseEnd(8), 8);
-  assert.equal(P.snapToPhraseEnd(11), 8);
-  assert.equal(P.snapToPhraseEnd(12), 8, 'tie: the earlier phrase');
-  assert.equal(P.snapToPhraseEnd(13), 16);
-  assert.equal(P.snapToPhraseEnd(3), 8, 'never before the first phrase end');
-  // Kept within the track.
-  assert.equal(P.snapToPhraseStart(99, 100), 97);
-  assert.equal(P.snapToPhraseEnd(99, 100), 96);
-  assert.equal(P.snapToPhraseEnd(103, 100), 96, 'a phrase end past the track: the last one inside it');
-  assert.equal(P.snapToPhraseStart(103, 100), 97);
-  assert.equal(P.snapToPhraseEnd(5, 6), 6, 'a track shorter than a phrase: its last bar');
 });
 
 test('bar starts map through the stored runs', () => {

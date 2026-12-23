@@ -23,6 +23,7 @@ import { mixTempoOf } from './hot-mix-policy.js';
 import { timingTempoUnknown } from './timing-tempo-policy.js';
 import * as settings from '../settings.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
+import { hotMixHeadBpm, hotMixTempoFor } from './hot-mix-grid.js';
 
 let loaded = false;
 
@@ -219,13 +220,20 @@ export function bpmKeyFor(track: any): { bpm: number | null; key: string | null;
   };
 }
 
+// The library row's tempo, null before the library is loaded: get(id)?.bpm
+// without the rest of the row.
+export function storedBpm(id: string): number | null {
+  return loaded ? db.getTrackBpm(id) : null;
+}
+
 // The tempo a DJ Hot Mix judgement may use (music/hot-mix-policy.ts
-// mixTempoOf): the applied beat grid's, never the quick head estimate, a held
-// grid or a file tag. Null for a track with no library row, no id, or no
-// applied grid.
+// mixTempoOf): the fitted whole-track grid's, when the policy trusts it for
+// Hot Mix (music/hot-mix-grid.ts, the side the seam planner reads), never the
+// quick head estimate, a held grid or a file tag. Null for a track with no
+// library row, no id, or no trusted grid.
 export function mixTempoFor(track: any): number | null {
   if (!loaded || !track?.id) return null;
-  return mixTempoOf(db.mixTempoFacts(track.id));
+  return hotMixTempoFor(track.id, hotMixHeadBpm(storedBpm(track.id), track.bpm));
 }
 
 // Whether on-air timing must treat this track's stored tempo as unknown
@@ -240,7 +248,7 @@ export function timingTempoUnknownFor(track: any): boolean {
 }
 
 // What a History row of a DJ Hot Mix seam shows beside its tier: the track's
-// Hot Mix tempo (mixTempoFor, the applied grid's) and the key it opens in, the
+// Hot Mix tempo (mixTempoFor, the fitted grid's) and the key it opens in, the
 // one the seam mixed into (Camelot). Read now, not at air time: a later
 // re-analysis shows here. Nulls for a track with neither.
 export function historyMixFacts(trackId: string | null | undefined): { mixBpm: number | null; mixKey: string | null } {
@@ -258,18 +266,6 @@ export function historyMixFacts(trackId: string | null | undefined): { mixBpm: n
 export function pickAnalysisFor(track: any, hotMix: boolean): ReturnType<typeof bpmKeyFor> {
   const a = bpmKeyFor(track);
   return hotMix ? { ...a, bpm: mixTempoFor(track) } : a;
-}
-
-// Ids → their Hot Mix tempo, for the show editor's count: every applied grid
-// in one pass (a track missing from the map has none).
-export function mixTempoById(): Map<string, number> {
-  const out = new Map<string, number>();
-  if (!loaded) return out;
-  for (const [id, facts] of db.measuredMixTempoFacts()) {
-    const bpm = mixTempoOf(facts);
-    if (bpm != null) out.set(id, bpm);
-  }
-  return out;
 }
 
 // The records for a page of ids, in the order asked, less what a pick may not

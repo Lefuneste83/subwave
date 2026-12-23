@@ -138,7 +138,7 @@ test('the backfill runs one lane per worker, leaves the on-air slot free and yie
   assert.equal(job.ready, ids.length, 'every track measured once');
   assert.equal(job.failed, 0);
   assert.equal(maxInFlight, POOL + 1, 'the lanes plus the one on-air preparation, never more');
-  for (const id of ids) assert.equal(grids.savedWholeBeatGrid(id)?.status, 'ready', id);
+  for (const id of ids) assert.equal(grids.cachedWholeBeatGridEvidence(id)?.grid.status, 'ready', id);
 
   // The run's live log: a start, one line per track, the wait for on-air work
   // said once with its end, and the summary; closed when the run ends.

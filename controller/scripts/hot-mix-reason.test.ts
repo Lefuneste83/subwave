@@ -1,7 +1,7 @@
 // Every sentence the Hot Mix planners write lands on a reason code, never
 // 'other' (music/hot-mix-reason.ts). The sentences are the planners' own
-// (phrase-mix-policy.ts, hot-mix-seam.ts, safe-out-policy.ts, queue.ts
-// planHotMixSeam), as the booth log shows them, numbers filled in. A planner
+// (phrase-mix-policy.ts, bar-structure.ts, hot-mix-side.ts, hot-mix-seam.ts,
+// queue.ts planHotMixSeam), as the booth log shows them, numbers filled in. A planner
 // that gains a sentence adds it here and to the rules.
 //
 // Run: `npm test -- hot-mix-reason`.
@@ -34,28 +34,28 @@ const CASES: Array<[string, string]> = [
   ["stretch past the mixer's range", 'tempo-gap'],
   ['the incoming track is too short for the mix', 'too-short'],
   ["no downbeat near the incoming track's start", 'no-downbeat'],
-  ['the mixer has no bass move: rebuild the broadcast image', 'mixer'],
-  ['the mixer has not built the tempo stretch: restart the mixer', 'mixer'],
-  ['a track outside the library', 'not-in-library'],
-  ['no beat grid measured', 'no-grid'],
+  ['the mixer has not built the bass pots', 'mixer'],
+  ['the mixer has not built the tempo stretch: it builds them at its next restart while a show has Hot Mix on', 'mixer'],
+  ['outgoing track: a track outside the library', 'not-in-library'],
+  ['incoming track: no beat grid measured', 'no-grid'],
+  ['incoming track: no beat grid measured (whole-track beat grids are off)', 'no-grid'],
+  ['outgoing track: no beat grid fitted (no-steady-grid)', 'no-grid'],
+  ['outgoing track: beat grid unreadable (closed)', 'no-grid'],
+  ['incoming track: beat grid tempo not trusted (coverage 0.55)', 'grid-unsteady'],
+  ["the outgoing track's beat grid fits loosely (beats 14 ms off it)", 'grid-unsteady'],
+  ["no downbeat window for the overlap in the outgoing track's grid", 'grid-unsteady'],
+  ['no safe fallback fits before the planned cut', 'too-short'],
   ['the outgoing track has no known length', 'no-length'],
+  ['outgoing track: bar line not trusted (bars: downbeat agreement 0.55)', 'bars-unsure-out'],
+  ['incoming track: bar line not trusted', 'bars-unsure-in'],
+  ['incoming track: bar structure not measured', 'no-structure-in'],
+  ['outgoing track: bar structure measured on another bar line', 'no-structure-out'],
+  ['outgoing track: bar structure failed (decode)', 'no-structure-out'],
 ];
 
 test('every planner sentence has its code', () => {
   for (const [why, code] of CASES) assert.equal(hotMixReasonOf(why), code, why);
   for (const [, code] of CASES) assert.ok((HOT_MIX_REASONS as readonly string[]).includes(code), code);
-});
-
-test('a missing structure says whether the bars were trusted, per side', () => {
-  const trusted = () => true;
-  const unsure = () => false;
-  assert.equal(hotMixReasonOf('no structure measured on the incoming track', trusted), 'no-structure-in');
-  assert.equal(hotMixReasonOf('no structure measured on the outgoing track', unsure), 'bars-unsure-out');
-  assert.equal(hotMixReasonOf("the incoming track's structure was measured on an older beat grid", unsure), 'bars-unsure-in');
-  // Only the side the sentence names is asked.
-  const asked: string[] = [];
-  hotMixReasonOf('no structure measured on the outgoing track', (side) => { asked.push(side); return true; });
-  assert.deepEqual(asked, ['out']);
 });
 
 test('a sentence no rule knows is "other", never a wrong code', () => {

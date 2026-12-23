@@ -13,7 +13,7 @@
 //     stems, where needs. Loudness and edges never ride it: in the facet
 //     protocol `loudness` IS the whole-file measurement, so it belongs to lane 1
 //     (wide, no Python models), never to the model pool.
-// Then, only while a show has Hot Mix on (beat-grid-run-policy.ts), the
+// Then, only while a show has Hot Mix on (track-grid-run-policy.ts), the
 // opt-in beat grid and the structure, each its own `where needs` plan over the
 // library, the tracks lane 2 just read first: the grid, then the structure
 // planned from the state AFTER the grid step wrote, since a structure is

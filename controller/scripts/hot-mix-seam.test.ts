@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+// The DJ Hot Mix seam planner (src/music/hot-mix-seam.ts), pure: who
+// stretches, where the overlap sits on the two fitted grids (searched, or named
+// by a phrase window), and the tempo profile the mixer plays, checked against
+// radio.liq's own rule integrated.
+//
+// Run: `npm test -- hot-mix-seam`.
 import {
   GLIDE_SEC, OVERLAP_BEATS, RAMP_BEATS, SYNC_MAX_PCT, WINDOW_MATCH_SEC,
   incomingStamps, outAt, planHotMixSeam, profileOf, punchAfterShift, shiftInCue, srcAt,
@@ -155,8 +161,8 @@ test('an outgoing track that was mixed in: its ramp and overlap land on its own 
 test('a beat-phase shift the cue-in cannot take before the file starts becomes a wait', () => {
   assert.deepEqual(shiftInCue(0.2, -0.015), { inCueSec: 0.185, waitSec: 0 });
   assert.deepEqual(shiftInCue(0.2, 0.03), { inCueSec: 0.23, waitSec: 0 });
-  // A downbeat on the first sample, the kick wanting B 15 ms sooner (on air,
-  // 15 Nov): the cue stays at 0 and B waits the 15 ms instead.
+  // A downbeat on the first sample, the kick wanting B 15 ms sooner: the cue
+  // stays at 0 and B waits the 15 ms instead.
   assert.deepEqual(shiftInCue(0, -0.015), { inCueSec: 0, waitSec: 0.015 });
   assert.deepEqual(shiftInCue(0.01, -0.025), { inCueSec: 0, waitSec: 0.015 });
 });
@@ -179,6 +185,64 @@ test('the seam into B stands on a downbeat at the top of the file, where the que
   assert.deepEqual(incomingStamps(null, 0, null), { mixIn: null, cueLateSec: null });
 });
 
+// The punch moves with B's audio: a beat-phase shift that starts B later in
+// its file brings the first hard kick that much earlier after B starts, at B's
+// opening tempo; a shift the cue could not take (waitSec) is waited in the
+// mixer, so it counts the other way. The mixer then takes its own cue-in
+// landing off in B's time (radio.liq, HOT MIX BASS MOVE).
+test('the punch follows the cue-in a beat-phase shift moved', () => {
+  // 16 s planned at r = 0.975, cue moved 15 ms later in the file: the kick
+  // comes 15 / 0.975 ms sooner.
+  assert.equal(punchAfterShift(16, 100, 100.015, 0, 0.975), round4(16 - 0.015 / 0.975));
+  // Moved earlier: later.
+  assert.equal(punchAfterShift(16, 100, 99.98, 0, 1), 16.02);
+  // Clamped at the file's start: the cue is 0, the wait holds B back 20 ms of
+  // file, the same as a cue at -0.02.
+  assert.equal(punchAfterShift(16, 0, 0, 0.02, 1), 16.02);
+  // No shift: the plan's own.
+  assert.equal(punchAfterShift(16, 100, 100, 0, 0.98), 16);
+});
+const round4 = (x: number) => Math.round(x * 1e4) / 1e4;
+
+// An intro the beat tracker split: a short first segment (here 12 beats, the
+// first ~6 s) before the main one. The first downbeat cannot hold eight bars
+// in its segment; the next segment's first downbeat, still inside the 30 s the
+// seam may skip, can. On one station's Hot Mix shows, 12 of 35 unsynced seams
+// were this case.
+test('an incoming intro split into a short segment: the seam enters on the main segment', () => {
+  const p = 60 / 124;
+  const b = {
+    bpm: 124, beatsPerBar: 4,
+    segments: [
+      { anchorMs: 300, periodUs: 60e6 / 124, beats: 12, downbeatMs: 300 },
+      { anchorMs: (0.3 + 13 * p) * 1000, periodUs: 60e6 / 124 * 1.0002, beats: 500, downbeatMs: (0.3 + 13 * p) * 1000 },
+    ],
+  };
+  const v = planHotMixSeam(pair(122, 124, { b: { ...b, cueInSec: 0, durationSec: 300 } }));
+  assert.ok(v.ok, JSON.stringify(v));
+  assert.ok(Math.abs(v.plan.inCueSec - (0.3 + 13 * p)) < 1e-3, `${v.plan.inCueSec}`);
+  // The first segment's downbeat still wins when its segment holds the overlap.
+  const long = planHotMixSeam(pair(122, 124));
+  assert.ok(long.ok && Math.abs(long.plan.inCueSec - 0.2) < 1e-6);
+  // A main segment past the 30 s the seam may skip: no seam, as before.
+  const far = { ...b, segments: [b.segments[0], { ...b.segments[1], anchorMs: 40_000, downbeatMs: 40_000 }] };
+  const f = planHotMixSeam(pair(122, 124, { b: { ...far, cueInSec: 0, durationSec: 300 } }));
+  assert.equal(f.ok, false);
+});
+
+test('held bars (no downbeat on either side) or a loose fit never plan a seam', () => {
+  const held = (g: ReturnType<typeof grid>) => ({ ...g, segments: g.segments.map((s) => ({ ...s, downbeatMs: null })) });
+  const a = planHotMixSeam(pair(120, 121, { a: { ...held(grid(120)), cueInSec: 0, endSec: 240, start: null } }));
+  assert.equal(a.ok, false);
+  assert.match((a as { reason: string }).reason, /no trusted beat grid on the outgoing track/);
+  const b = planHotMixSeam(pair(120, 121, { b: { ...held(grid(121, 0.2)), cueInSec: 0, durationSec: 300 } }));
+  assert.equal(b.ok, false);
+  assert.match((b as { reason: string }).reason, /no trusted beat grid on the incoming track/);
+  const loose = planHotMixSeam(pair(120, 121, { a: { ...grid(120), residualMs: 40, cueInSec: 0, endSec: 240, start: null } }));
+  assert.equal(loose.ok, false);
+  assert.match((loose as { reason: string }).reason, /fits loosely/);
+});
+
 // ─── The overlap length and the phrase window ───────────────────────────────
 
 test('a 16-bar overlap: 64 beats of A, cut on a bar line, every beat of both sides listed', () => {
@@ -192,8 +256,7 @@ test('a 16-bar overlap: 64 beats of A, cut on a bar line, every beat of both sid
   assert.ok(p.bOverlapBeats.length >= 64 && p.bOverlapBeats.length <= 65, `${p.bOverlapBeats.length}`);
   const barsFromDownbeat = (p.outCueSec - p.leadSec - 0.5) / 2;
   assert.ok(Math.abs(barsFromDownbeat - Math.round(barsFromDownbeat)) < 1e-6);
-  assert.equal(p.bPunchSec, undefined, 'no window, no punch');
-  // The default is today's eight bars.
+  // The planner's own default is eight bars.
   const d = planHotMixSeam(pair(120, 123));
   assert.ok(d.ok);
   assert.equal(d.plan.aOverlapBeats.length, OVERLAP_BEATS + 1);
@@ -213,7 +276,6 @@ test('a phrase window: A\'s overlap starts on its bar, B enters on its bar, far 
   assert.ok(Math.abs(p.inCueSec - bBar(57)) < 1e-3, `cue-in ${p.inCueSec}`);
   assert.ok(p.inCueSec > 30, 'no 30 s limit on a window');
   // B's first hard kick, 8 of its bars later, plays where A is cut.
-  assert.equal(p.bPunchSec, p.leadSec);
   assert.ok(Math.abs((bBar(65) - bBar(57)) / p.bStart.tempo - p.leadSec) < 1e-3);
   assert.ok(Math.abs(p.aOverlapBeats[0] - aBar(101)) < 1e-3);
   assert.ok(Math.abs(p.bOverlapBeats[0] - bBar(57)) < 1e-3);
@@ -229,7 +291,7 @@ test('a 16-bar phrase window', () => {
   const v = planHotMixSeam({ ...pair(120, 123), overlapBeats: 64, window: { aStartSec: aBar(101), bEntrySec: bBar(49) } });
   assert.ok(v.ok, JSON.stringify(v));
   assert.ok(Math.abs(v.plan.outCueSec - aBar(117)) < 1e-3);
-  assert.ok(Math.abs((bBar(65) - v.plan.inCueSec) / v.plan.bStart.tempo - v.plan.bPunchSec!) < 1e-3);
+  assert.ok(Math.abs((bBar(65) - v.plan.inCueSec) / v.plan.bStart.tempo - v.plan.leadSec) < 1e-3);
 });
 
 test('a split phrase window: A ramps over the bars before its window, the overlap stays on it', () => {
@@ -240,7 +302,6 @@ test('a split phrase window: A ramps over the bars before its window, the overla
   const prof = profileOf(null, v.plan.aEnd);
   assert.ok(Math.abs(outAt(prof, aBar(101)) - (v.plan.aEnd!.fromSec + v.plan.aEnd!.rampSec)) < 1e-3);
   assert.ok(Math.abs(v.plan.outCueSec - aBar(109)) < 1e-3);
-  assert.equal(v.plan.bPunchSec, v.plan.leadSec);
 });
 
 test('a phrase window the grids do not hold is no windowed seam', () => {
@@ -266,64 +327,4 @@ test('a phrase window the grids do not hold is no windowed seam', () => {
   const half = planHotMixSeam({ ...pair(124, 62), window: { aStartSec: 0.5 + 100 * 4 * 60 / 124, bEntrySec: 0.2 + 56 * 4 * 60 / 62 } });
   assert.equal(half.ok, false);
   assert.match((half as { reason: string }).reason, /octave/);
-});
-
-test('a phrase window on two-beat grids: the structure\'s four-beat bars are pairs of grid bars', () => {
-  const two = (bpm: number, anchor: number) => ({ ...grid(bpm, anchor), beatsPerBar: 2 });
-  const input: SeamInput = {
-    stepPct: 3,
-    a: { ...two(120, 0.5), cueInSec: 0, endSec: 240, start: null },
-    b: { ...two(123, 0.2), cueInSec: 0, durationSec: 300 },
-    window: { aStartSec: aBar(101), bEntrySec: bBar(57) },
-  };
-  const v = planHotMixSeam(input);
-  assert.ok(v.ok, JSON.stringify(v));
-  assert.ok(Math.abs(v.plan.outCueSec - aBar(109)) < 1e-3);
-  assert.ok(Math.abs(v.plan.inCueSec - bBar(57)) < 1e-3);
-  assert.equal(v.plan.bPunchSec, v.plan.leadSec);
-});
-
-// The punch moves with B's audio: a beat-phase shift that starts B later in
-// its file brings the first hard kick that much earlier after B starts, at B's
-// opening tempo; a shift the cue could not take (waitSec) is waited in the
-// mixer, so it counts the other way. The mixer then takes its own cue-in
-// landing off in B's time (radio.liq, HOT MIX BASS MOVE).
-test('the punch follows the cue-in a beat-phase shift moved', () => {
-  // 16 s planned at r = 0.975, cue moved 15 ms later in the file: the kick
-  // comes 15 / 0.975 ms sooner.
-  assert.equal(punchAfterShift(16, 100, 100.015, 0, 0.975), round4(16 - 0.015 / 0.975));
-  // Moved earlier: later.
-  assert.equal(punchAfterShift(16, 100, 99.98, 0, 1), 16.02);
-  // Clamped at the file's start: the cue is 0, the wait holds B back 20 ms of
-  // file, the same as a cue at -0.02.
-  assert.equal(punchAfterShift(16, 0, 0, 0.02, 1), 16.02);
-  // No shift: the plan's own.
-  assert.equal(punchAfterShift(16, 100, 100, 0, 0.98), 16);
-});
-const round4 = (x: number) => Math.round(x * 1e4) / 1e4;
-
-// An intro the beat tracker split: a short first segment (here 12 beats, the
-// first ~6 s) before the main one. The first downbeat cannot hold eight bars
-// in its segment; the next segment's first downbeat, still inside the 30 s the
-// seam may skip, can. Measured on air 16-19 Nov: 12 of the 35 unsynced seams
-// in Hot Mix shows were this, planned as plain crossfades.
-test('an incoming intro split into a short segment: the seam enters on the main segment', () => {
-  const p = 60 / 124;
-  const b = {
-    bpm: 124, beatsPerBar: 4,
-    segments: [
-      { anchorMs: 300, periodUs: 60e6 / 124, beats: 12, downbeatMs: 300 },
-      { anchorMs: (0.3 + 13 * p) * 1000, periodUs: 60e6 / 124 * 1.0002, beats: 500, downbeatMs: (0.3 + 13 * p) * 1000 },
-    ],
-  };
-  const v = planHotMixSeam(pair(122, 124, { b: { ...b, cueInSec: 0, durationSec: 300 } }));
-  assert.ok(v.ok, JSON.stringify(v));
-  assert.ok(Math.abs(v.plan.inCueSec - (0.3 + 13 * p)) < 1e-3, `${v.plan.inCueSec}`);
-  // The first segment's downbeat still wins when its segment holds the overlap.
-  const long = planHotMixSeam(pair(122, 124));
-  assert.ok(long.ok && Math.abs(long.plan.inCueSec - 0.2) < 1e-6);
-  // A main segment past the 30 s the seam may skip: no seam, as before.
-  const far = { ...b, segments: [b.segments[0], { ...b.segments[1], anchorMs: 40_000, downbeatMs: 40_000 }] };
-  const f = planHotMixSeam(pair(122, 124, { b: { ...far, cueInSec: 0, durationSec: 300 } }));
-  assert.equal(f.ok, false);
 });

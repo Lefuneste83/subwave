@@ -192,6 +192,52 @@ export function parseBeatGridProvenance(value: unknown): BeatGridProvenance | nu
   return result.success ? result.data : null;
 }
 
+// The half-bar drop a whole-track grid may carry: where the track's biggest
+// low-end change lands (ms, null when none was found) and its jump in dB,
+// measured by the analyzer on the grid line music/grid-fit.ts fitted
+// (halfBarDropLine), only for a grid in the half-bar case. Absent: none
+// measured (outside the case, or not yet), and the bars stay held.
+export const halfBarDropSchema = z.object({
+  beatMs: z.number().int().nonnegative().nullable(),
+  jumpDb: z.number().finite().nullable(),
+});
+
+// The kicks a whole-track grid may carry, measured by the analyzer on the
+// grid line music/grid-fit.ts fitted (the main segment: its anchor in ms and
+// period in µs, rounded as the fitted grid rounds them), one "1" (a kick) or
+// "0" per beat of that line, for a grid whose bars are held only for their
+// downbeat phase (music/fitted-grid-policy.ts, the kick case). Absent: none
+// measured.
+export const kickBeatsSchema = z.object({
+  anchorMs: z.number().int(),
+  periodUs: z.number().int().positive(),
+  hits: z.string().regex(/^[01]+$/).max(100_000),
+});
+
+// The per-bar structure of a track (analyze_worker.py measure_structure):
+// one value per bar, the levels in dB against the track's own loud bars, and
+// `runs` ([startMs, barUs, count]: `count` equal bars from startMs) mapping the
+// bars to seconds. The version is part of the stamp a stored one is read by
+// (music/bar-structure.ts), so a new one makes every stored row due again.
+export const BAR_STRUCTURE_VERSION = 1;
+const barLevelsSchema = z.array(z.number().min(-200).max(200));
+export const barStructureSchema = z.object({
+  structure_version: z.literal(BAR_STRUCTURE_VERSION),
+  runs: z.array(z.tuple([z.number().int().nonnegative(), z.number().int().positive(), z.number().int().positive()])).min(1),
+  kick: barLevelsSchema,
+  kicks: z.array(z.number().int().min(0).max(4)),
+  beatKicks: z.array(z.number().int().min(0).max(15)),
+  bass: barLevelsSchema,
+  mid: barLevelsSchema,
+  high: barLevelsSchema,
+  level: barLevelsSchema,
+  melody: barLevelsSchema,
+}).refine(({ structure_version: _, runs, ...arrays }) => {
+  const bars = runs.reduce((n, [, , count]) => n + count, 0);
+  return Object.values(arrays).every(a => a.length === bars);
+});
+export type BarStructure = z.infer<typeof barStructureSchema>;
+
 export const beatGridSourceSchema = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   bytes: z.number().int().positive(),
@@ -227,14 +273,6 @@ export function wholeTrackBeatGridSchemaFor(
     beatsMs: z.array(z.number().int().nonnegative()),
     downbeatsMs: z.array(z.number().int().nonnegative()),
     source: beatGridSourceSchema,
-    // Fork: the half-bar case's drop, measured by the analyzer on the audio
-    // (analyze_worker.py whole_grid_half_bar_drop) for music/grid-fit.ts to
-    // place the bar line with. Absent outside the case and on grids measured
-    // before it existed, whose bars then stay held.
-    halfBarDrop: z.object({
-      beatMs: z.number().int().nonnegative().nullable(),
-      jumpDb: z.number().finite().nullable(),
-    }).optional(),
     // Fork (B47): the frames a tolerant decode filled with silence at their
     // place (analyze_worker.py whole_grid_tolerant_pcm): how many, how long,
     // and where in the track. Absent on every grid decoded cleanly.
@@ -243,6 +281,8 @@ export function wholeTrackBeatGridSchemaFor(
       ms: z.number().int().nonnegative(),
       positionsMs: z.array(z.number().int().nonnegative()),
     }).optional(),
+    halfBarDrop: halfBarDropSchema.optional(),
+    kickBeats: kickBeatsSchema.optional(),
   }).refine(grid => {
     const beats = new Set(grid.beatsMs);
     const ready = grid.beatsMs.length >= 4 && grid.downbeatsMs.length >= 2;
@@ -291,6 +331,9 @@ export const beatGridBackfillBodySchema = z.preprocess(
     refreshCues: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
     cuesOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
     retaggedOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
+    // Only the half-bar drop of grids already stored (whole-beat-grid.ts
+    // prepareHalfBarDrop): no grid is measured again.
+    halfBarDropsOnly: z.boolean({ error: BEAT_GRID_BACKFILL_ERROR }).optional(),
   }, { error: BEAT_GRID_BACKFILL_ERROR }),
 );
 export type BeatGridBackfillBody = z.infer<typeof beatGridBackfillBodySchema>;
@@ -6626,36 +6669,39 @@ export const SHOW_MIN_TRACK_LENGTH_MAX = 3600;
 export const SHOW_ENERGY = ['low', 'medium', 'high'] as const;
 export const SHOW_VOCALS = ['instrumental', 'vocal'] as const;
 
-// DJ Hot Mix (music/hot-mix-policy.ts owns what the switch does). The step is
-// the widest tempo gap, in %, between a pick and its anchor: the curve's tempo
-// at the pick's air time, or the track before it when the show has no curve;
-// the default is the gap a DJ closes by syncing the incoming track alone,
-// leaving the outgoing one untouched. The curve is a few (position %, BPM)
-// points over the show's running time.
+// DJ Hot Mix (music/hot-mix-policy.ts owns what the switch does): the show's
+// seams are beat-matched by the controller's planner (music/hot-mix-seam.ts)
+// on a mixer that built its tempo stretch, and the safe transition airs where
+// they cannot be. The step is the widest tempo gap, in %, the planner syncs
+// by moving the incoming track alone; up to twice it the gap is split between
+// the two tracks, past that the seam takes the safe transition. The default
+// is the gap a DJ closes by syncing the incoming track alone. The same step
+// bounds the picks: each track the DJ picks for the show sits at most this far
+// (octave-safe) from its anchor, the curve's tempo where it airs, or the track
+// before it when the show has no curve.
 export const HOT_MIX_STEP_PCT_DEFAULT = 3;
 export const HOT_MIX_STEP_PCT_MIN = 1;
 export const HOT_MIX_STEP_PCT_MAX = 20;
+// The curve: a few (position % of the show's running time, BPM) points.
 export const HOT_MIX_CURVE_POINTS_MAX = 8;
 export const HOT_MIX_BPM_MIN = 40;
 export const HOT_MIX_BPM_MAX = 220;
 export type HotMixCurvePoint = { at: number; bpm: number };
-// `closeRequests` is the show's own toggle, on by default: an ask is a tempo jump
-// or an unmixable pair by nature, so a mixed show starts closed and the operator
-// may open it.
-// `phraseBars` is the overlap of every beat mix, in bars (8 = the 32 beats every
-// seam had before the field, so an absent one reads as it always did; 16 suits
-// radio). `phraseMix` places the seam on the tracks' measured kicks instead of
-// searching for it (music/phrase-mix-policy.ts): opt-in, off by default, because
-// without the mixer's bass move the placement alone lost the blind tests.
-// `preferPhraseReady` (meaningful only with `phraseMix`) ranks the picks a phrase
-// mix can place first (music/phrase-ready-policy.ts): the operator's rollback
-// switch, off by default. Stored only when on: absent is off, so a show saved
-// without it keeps its bytes.
+// `closeRequests` is the block's own toggle, on by default: a listener's ask is
+// a tempo jump or an unmixable pair by nature, so a mixed show starts closed
+// and the operator may open it (util/requests-open.ts).
+// `phraseBars` is how many bars two tracks overlap at a beat mix. `phraseMix`
+// places that overlap on the tracks' measured hard kicks instead of searching
+// for a window (music/phrase-mix-policy.ts), and `preferPhraseReady`
+// (meaningful only with it) offers the DJ the tracks it can place first
+// (music/phrase-ready-policy.ts). A show that turns Hot Mix on gets the whole
+// feature: both are on, and an absent key reads as on. A transition whose
+// tracks have no usable structure is searched for instead.
 export const HOT_MIX_PHRASE_BARS = [8, 16, 24, 32] as const;
-export const HOT_MIX_PHRASE_BARS_DEFAULT = 8;
+export const HOT_MIX_PHRASE_BARS_DEFAULT = 16;
 export type HotMixConfig = {
   enabled: boolean; maxStepPct: number; curve: HotMixCurvePoint[]; closeRequests: boolean;
-  phraseBars: number; phraseMix: boolean; preferPhraseReady?: true;
+  phraseBars: number; phraseMix: boolean; preferPhraseReady: boolean;
 };
 
 // What an era-suspect album IS, set (or confirmed) by the operator in Library →
@@ -6877,21 +6923,16 @@ function orderCurve(points: HotMixCurvePoint[]): HotMixCurvePoint[] {
   return [...byAt.entries()].sort((a, b) => a[0] - b[0]).map(([at, bpm]) => ({ at, bpm }));
 }
 
-const HOT_MIX_OFF: HotMixConfig = {
-  enabled: false, maxStepPct: HOT_MIX_STEP_PCT_DEFAULT, curve: [], closeRequests: true,
-  phraseBars: HOT_MIX_PHRASE_BARS_DEFAULT, phraseMix: false,
-};
-
 const isPhraseBars = (v: number): boolean => (HOT_MIX_PHRASE_BARS as readonly number[]).includes(v);
 
-// `preferPhraseReady` only when on (HotMixConfig): an off switch leaves no key.
-function withoutPreferOff(hm: Omit<HotMixConfig, 'preferPhraseReady'> & { preferPhraseReady?: true | undefined }): HotMixConfig {
-  const { preferPhraseReady, ...rest } = hm;
-  return preferPhraseReady === true ? { ...rest, preferPhraseReady } : rest;
-}
+// A Hot Mix toggle that is on by default: absent is on, only an explicit false
+// turns it off.
+const onUnlessFalse = () => z.unknown().optional().transform((v) => v !== false);
 
-// Absent is off with the defaults, so a show saved before the field reads as it
-// always did.
+// Absent stays absent: a show saved before the field, or never switched on,
+// keeps its bytes. Present, the switch reads `=== true` like every show
+// boolean and an out-of-bounds step, phrase length or curve point is REFUSED
+// on save; the load twin (repairHotMix) repairs it instead.
 const hotMixField = z.preprocess(
   nullToUndefined,
   z
@@ -6905,20 +6946,17 @@ const hotMixField = z.preprocess(
           .default(HOT_MIX_STEP_PCT_DEFAULT),
       ),
       curve: hotMixCurve,
-      // Tri-state on the wire, boolean once parsed: absent reads as the default
-      // (closed), only an explicit false opens requests.
-      closeRequests: z.unknown().optional().transform((v) => v !== false),
+      closeRequests: onUnlessFalse(),
       phraseBars: z.preprocess(
         (v) => numberLike(nullToUndefined(v)),
         z.number({ error: 'phrase length must be a number' })
           .refine(isPhraseBars, `phrase length must be ${HOT_MIX_PHRASE_BARS.join(', ')} bars`)
           .default(HOT_MIX_PHRASE_BARS_DEFAULT),
       ),
-      phraseMix: showBool(),
-      preferPhraseReady: z.unknown().optional().transform((v): true | undefined => (v === true ? true : undefined)),
+      phraseMix: onUnlessFalse(),
+      preferPhraseReady: onUnlessFalse(),
     })
-    .transform(withoutPreferOff)
-    .default(() => ({ ...HOT_MIX_OFF, curve: [] })),
+    .optional(),
 );
 
 export function showSchema(ctx: ShowSchemaContext) {
@@ -7132,8 +7170,8 @@ function showObjectSchema(ctx: ShowSchemaContext) {
       // a tag is typed by hand and must not vanish on save. The load twin
       // (repairShowTags) drops instead.
       tags: showTags,
-      // DJ Hot Mix: tempo-stepped picks and no listener requests (music/
-      // hot-mix-policy.ts). After tags, so the persisted key order before it is
+      // DJ Hot Mix: beat-matched seams planned by the controller (music/
+      // hot-mix-policy.ts). Absent unless set. After tags, so the persisted key order before it is
       // unchanged.
       hotMix: hotMixField,
       // Imaging allowlists: jingle filenames and bed names the automatic draws
@@ -7251,19 +7289,15 @@ export function repairShowTags(raw: unknown): string[] | undefined {
   return out;
 }
 
-/** The Hot Mix block, repaired: anything malformed reads as off, an
- *  out-of-bounds step or phrase length as the default, and an invalid curve
- *  point is dropped.
- *  Also how the pick paths read a resolved show (music/hot-mix-policy.ts), so
- *  the two can never disagree about what a saved show means. */
+/** The Hot Mix block, repaired: anything malformed reads as off and an
+ *  out-of-bounds or unreadable step or phrase length as the default. Also how the planner
+ *  reads a resolved show (music/hot-mix-policy.ts), so the two can never
+ *  disagree about what a saved show means. */
 export function repairHotMix(raw: unknown): HotMixConfig {
-  if (!raw || typeof raw !== 'object') return { ...HOT_MIX_OFF, curve: [] };
-  const rec = raw as {
-    enabled?: unknown; maxStepPct?: unknown; curve?: unknown; closeRequests?: unknown; phraseBars?: unknown; phraseMix?: unknown;
-    preferPhraseReady?: unknown;
-  };
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as { [K in keyof HotMixConfig]?: unknown };
   const step = Number(numberLike(rec.maxStepPct));
   const phraseBars = Number(numberLike(rec.phraseBars));
+  // A curve point out of bounds is dropped, never fatal.
   const points: HotMixCurvePoint[] = [];
   if (Array.isArray(rec.curve)) {
     for (const p of rec.curve) {
@@ -7281,8 +7315,8 @@ export function repairHotMix(raw: unknown): HotMixConfig {
     curve: orderCurve(points).slice(0, HOT_MIX_CURVE_POINTS_MAX),
     closeRequests: rec.closeRequests !== false,
     phraseBars: isPhraseBars(phraseBars) ? phraseBars : HOT_MIX_PHRASE_BARS_DEFAULT,
-    phraseMix: rec.phraseMix === true,
-    ...(rec.preferPhraseReady === true ? { preferPhraseReady: true as const } : {}),
+    phraseMix: rec.phraseMix !== false,
+    preferPhraseReady: rec.preferPhraseReady !== false,
   };
 }
 
@@ -7359,7 +7393,7 @@ export function repairShowForLoad(
     excludedPlaylistIds: repairShowStringList(raw.excludedPlaylistIds, {
       max: EXCLUDED_PLAYLISTS_PER_SHOW,
     }),
-    // Absent stays absent, so the schema's default (off) applies.
+    // Absent stays absent, so a show that never had the block keeps none.
     hotMix: raw.hotMix == null ? undefined : repairHotMix(raw.hotMix),
     allowedJingles: repairShowStringList(raw.allowedJingles, IMAGING_ALLOWLIST_REPAIR),
     allowedBeds: repairShowStringList(raw.allowedBeds, IMAGING_ALLOWLIST_REPAIR),
@@ -8161,7 +8195,7 @@ export const MIX_DROP_REASONS = [
   'bed',             // an instrumental bed replaced the seam it was chosen for
   'pause-talk',      // a pause-and-talk break replaced the seam it was chosen for
   'jingle-seam',     // a jingle aired between the two tracks; the mixer stood down
-  'hot-mix',         // a DJ Hot Mix seam beat-mixes the pair (music/hot-mix-seam.ts)
+  'hot-mix',         // a DJ Hot Mix seam (beat-matched or safe) owns the seam
 ] as const;
 
 export type MixDropReason = (typeof MIX_DROP_REASONS)[number];

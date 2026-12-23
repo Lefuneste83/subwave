@@ -247,7 +247,7 @@ test('a show-boundary cut is said once, by the drain, not again by the backgroun
   }
 });
 
-// Fork: the drain plans a Hot Mix show's seam itself, so a clip rendered ahead
+// The drain plans a Hot Mix show's seam itself, so a clip rendered ahead
 // of it would be thrown away after holding the analyzer for minutes.
 test('a pair picked for a Hot Mix show starts no background render', async () => {
   const selectionShow = q.selectionShow;

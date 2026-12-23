@@ -93,7 +93,7 @@
 // good beat grid and an unknown beat 1. With the switch on, its structure is
 // measured PROVISIONALLY on the model's own line (`provisional`: the structure
 // facet runs, every reader refuses it) and the kicks pick the line
-// (bar-phase-policy.ts): `npm run grid-apply` stores the verdict on the grid
+// (structure-bar-phase-policy.ts): `npm run grid-apply` stores the verdict on the grid
 // row (kick_shift, kick_verdict, kick_at = the measured_at it was reached on).
 // An accepted phase trusts the bars, moved by `kickShift` beats: getGrid hands
 // every reader the moved line (library-db/grid.ts), so the bars grid-apply
@@ -108,7 +108,7 @@
 // bars back.
 
 import type { GridSegment, TrackGrid } from './library-db/grid.js';
-import { trustedShift, type KickGroup } from './bar-phase-policy.js';
+import { trustedShift, type KickGroup } from './structure-bar-phase-policy.js';
 import { referenceSidesWithHead } from './tempo-reference-policy.js';
 import { beatThisTempoOnly } from './beat-this-tempo-policy.js';
 
@@ -332,7 +332,7 @@ function kickDecisionOf(g: GridShape, lineable: boolean, todayBars: boolean): Ki
     return { group, verdict, shift: null, provisional: false, held: verdict === 'two-beats-off' };
   }
   const s = g.kickShift;
-  // A one-beat move stored before bar-phase-policy stopped trusting them reads
+  // A one-beat move stored before structure-bar-phase-policy stopped trusting them reads
   // as no move: provisional, so its structure is refused until grid-apply
   // stores it as held.
   const shift = verdict === 'accepted' && s != null && Number.isInteger(s) && trustedShift(s) ? s : null;

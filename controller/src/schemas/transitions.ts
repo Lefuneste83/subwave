@@ -26,7 +26,7 @@ export const MIX_DROP_REASONS = [
   'bed',             // an instrumental bed replaced the seam it was chosen for
   'pause-talk',      // a pause-and-talk break replaced the seam it was chosen for
   'jingle-seam',     // a jingle aired between the two tracks; the mixer stood down
-  'hot-mix',         // a DJ Hot Mix seam beat-mixes the pair (music/hot-mix-seam.ts)
+  'hot-mix',         // a DJ Hot Mix seam (beat-matched or safe) owns the seam
 ] as const;
 
 export type MixDropReason = (typeof MIX_DROP_REASONS)[number];

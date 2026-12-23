@@ -1,8 +1,10 @@
 // The DJ Hot Mix safe transition's placement (music/safe-out-policy.ts): the
 // outgoing track cut one bar after one of its bar lines, the incoming track's
 // first downbeat on that bar line, two bars buffered before it, where the
-// mixer once rode the bass out (now one quick pot cut at the line). Chosen by
-// blind set 5 (bass-out acceptable 3/3).
+// mixer once rode the bass out (now one quick pot cut at the line), and the
+// fallback a planned seam arms for a partner that does not arrive.
+//
+// Run: `npm test -- safe-out-policy`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fallbackForPlannedCut, planSafeOut, safeCrossSec, PRE_ROLL_SEC, FALLBACK_BAR_SEC } from '../src/music/safe-out-policy.js';
@@ -43,9 +45,9 @@ test('no incoming downbeat within 30 s, or no incoming side: the incoming keeps 
   assert.equal(coast!.inCueSec, null);
 });
 
-test('no outgoing grid: the bar from the tempo tag, folded, the bar line a bar before the end', () => {
+test('no outgoing grid: the bar from the tempo, folded, the bar line a bar before the end', () => {
   const tag = planSafeOut({ a: { bpm: 62, endSec: 180 } });
-  assert.equal(tag!.source, 'tempo tag');
+  assert.equal(tag!.source, 'tempo');
   near(tag!.barSec, 4 * 60 / 124);
   near(tag!.outCueSec, 180);
   const none = planSafeOut({ a: { endSec: 180 } });
@@ -57,9 +59,9 @@ test('no outgoing grid: the bar from the tempo tag, folded, the bar line a bar b
 test('the ride stays inside the track; a track too short for it gets no plan', () => {
   assert.equal(planSafeOut({ a: { endSec: 5 } }), null);
   assert.equal(planSafeOut({ a: { endSec: 0 } }), null);
-  // a grid whose bar lines all sit too close to the cue-in falls back to the tag
+  // a grid whose bar lines all sit too close to the cue-in falls back to the tempo
   const p = planSafeOut({ a: { ...grid(120, 0.5, 8), endSec: 120, cueInSec: 0 } });
-  assert.equal(p!.source, 'tempo tag');
+  assert.equal(p!.source, 'tempo');
 });
 
 // A planned Hot Mix seam's fallback for a partner that does not arrive: the

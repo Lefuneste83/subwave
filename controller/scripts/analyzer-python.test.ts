@@ -51,6 +51,9 @@ const SUITES = [
   'analyzer_stage_cache_test.py', // run-scoped whole-file copies: one download per key, budget admits, copy decodes as the stream
   'pick_window_cache_test.py', // retained window identity and pick-time CPU selection
   'stem_beats_cues_test.py', // Stem Beats cue fitting, window extraction and renders; skips without librosa/soundfile
+  'analyzer_half_bar_drop_test.py', // the half-bar drop on a whole-track grid's line, no inference; skips without scipy/ffmpeg
+  'analyzer_kick_beats_test.py', // the kicks on a whole-track grid's line, asked with the drop; skips without scipy/ffmpeg
+  'analyzer_bar_structure_test.py', // kick, bass, mids and level per bar on a trusted bar line, no inference; skips without scipy/ffmpeg
 ];
 
 const probe = spawnSync('python3', ['--version'], { stdio: 'ignore' });

@@ -9,7 +9,7 @@ import {
   seamOverlapSec, seamWindowSec, unknownLandingAction,
   DRAIN_DEADLINE_SEC, HARD_DEADLINE_SEC, DEADLINE_PICK_COOLDOWN_SEC, STEM_BEATS_PICK_LEAD_SEC, STEM_BLEND_PICK_LEAD_SEC,
   DRAIN_COMMIT_RESERVE_SEC, MIN_PRERENDER_BUDGET_SEC, CUE_PROBE_TIMEOUT_MS, MOUNT_CHECK_TIMEOUT_MS,
-  MIXER_SEAM_SLACK_SEC, SEAM_HANDOFF_MARGIN_SEC,
+  MIXER_SEAM_SLACK_SEC, SEAM_HANDOFF_MARGIN_SEC, HOT_MIX_CUE_PROBE_TIMEOUT_MS,
 } from '../src/broadcast/drain-policy.js';
 
 // ── remainingSec ─────────────────────────────────────────────────────────────
@@ -254,10 +254,16 @@ assert.equal(drainAction({ pairDrain: true, hasSuccessor: false, remainingSec: s
   'a held track goes out once the seam into it is under the hard deadline');
 assert.equal(drainAction({ pairDrain: true, hasSuccessor: false, remainingSec: seamWindowSec(85, 32.1) }), 'hold');
 
-// ── unknownLandingAction (J28) ───────────────────────────────────────────────
-// A FLAC's probe took 1.95-2.01 s every time (30 Nov) and the old 2 s ceiling
-// timed it out: the ceiling leaves that read a wide margin.
-assert.ok(CUE_PROBE_TIMEOUT_MS >= 3 * 2010, 'the ceiling clears the slowest measured probe three times over');
+// ── unknownLandingAction ─────────────────────────────────────────────────────
+// A FLAC's probe took 1.95-2.01 s every time and a 2 s ceiling timed it out:
+// a Hot Mix seam's ceiling leaves that read a wide margin, and a stem seam
+// keeps its own 2 s.
+assert.ok(HOT_MIX_CUE_PROBE_TIMEOUT_MS >= 3 * 2010, 'the Hot Mix ceiling clears the slowest measured probe three times over');
+assert.equal(CUE_PROBE_TIMEOUT_MS, 2000, 'a stem seam keeps its ceiling');
+assert.equal(cueProbeBudgetMs(600), CUE_PROBE_TIMEOUT_MS, 'the default seam is the stem seam');
+assert.equal(cueProbeBudgetMs(600, 'stem seam'), CUE_PROBE_TIMEOUT_MS);
+assert.equal(cueProbeBudgetMs(600, 'Hot Mix'), HOT_MIX_CUE_PROBE_TIMEOUT_MS);
+assert.equal(cueProbeBudgetMs(600, 'Hot Mix exit'), HOT_MIX_CUE_PROBE_TIMEOUT_MS);
 // An unknown landing never leaves a beat-matched seam aligned blind.
 assert.equal(unknownLandingAction('Hot Mix'), 'drop-seam-in', 'the seam into the track stands down');
 assert.equal(unknownLandingAction('Hot Mix exit'), 'drop-seam-out', 'the seam out of the track stands down');

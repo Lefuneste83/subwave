@@ -15,9 +15,8 @@ import { warnLimiter, type WarnLimiter } from '../util/warn-limiter.js';
 import * as subsonic from '../music/subsonic.js';
 import * as mix from '../music/mix.js';
 import { planStemBeatsPair } from '../music/stem-beats-pair.js';
-import { cachedWholeBeatGrid, prepareStemPairEvidence, prepareQueuedWholeBeatGrid, prioritizeQueuedWholeBeatGrid, savedWholeBeatGrid, wholeBeatGridEnabled, wholeBeatGridPrepareEnabled, wholeBeatGridShadow } from '../music/whole-beat-grid.js';
+import { cachedWholeBeatGrid, prepareStemPairEvidence, prepareQueuedWholeBeatGrid, prioritizeQueuedWholeBeatGrid, wholeBeatGridEnabled, wholeBeatGridPrepareEnabled, wholeBeatGridShadow } from '../music/whole-beat-grid.js';
 import { cancelAnalyzerJobWait } from '../music/analyzer-job-slot.js';
-import * as wholeGridShadow from '../music/whole-grid-shadow.js';
 import { quietOnlyEnabled } from '../music/analyze-quiet-pure.js';
 import { bulkPassRunning } from '../music/tagger-lock.js';
 import * as library from '../music/library.js';
@@ -29,17 +28,14 @@ import { anyShowClosesRequests, showClosesRequests } from '../util/requests-open
 import * as silenceTrim from '../music/silence-trim.js';
 import * as hotMixSeam from '../music/hot-mix-seam.js';
 import { hotMixReasonOf } from '../music/hot-mix-reason.js';
-import { gridDecision, structureLineOf } from '../music/grid-policy.js';
-import { gridPolicyOptions } from '../music/grid-policy-options.js';
 import * as bassPots from '../music/bass-pot-policy.js';
 import * as safeOutPolicy from '../music/safe-out-policy.js';
-import * as hotMixBars from '../music/hot-mix-bars-policy.js';
 import * as percussionPhase from '../music/percussion-phase.js';
-import * as percPhasePolicy from '../music/percussion-phase-policy.js';
+import { STORED_MIN_SEC, seamPhaseOf } from '../music/percussion-phase-policy.js';
 import { hotMixOf } from '../music/hot-mix-policy.js';
-import { getGrid, getStoredPhaseRow, getStructure, gridHeadTempo } from '../music/library-db.js';
-import { phraseStructureOf, planPhraseWindow, type ExitAnchor, type PhraseWindow } from '../music/phrase-mix-policy.js';
-import type { StructurePoints } from '../music/structure-policy.js';
+import { hotMixHeadBpm, hotMixStructureFor, safeSideOf, type HotMixGridSide, type HotMixTrack } from '../music/hot-mix-grid.js';
+import { planPhraseSeam, type PhraseSeam } from '../music/phrase-mix-policy.js';
+import * as hotMixAirtime from './hot-mix-airtime.js';
 import * as cueLanding from '../music/cue-landing.js';
 import * as libraryMount from '../music/library-mount.js';
 import { capCueOutSec } from '../music/track-floor.js';
@@ -226,6 +222,7 @@ import {
   seamRecordAtPlay,
   pendingStemCueInSec,
   seamStartSec,
+  hotMixAnnotation,
   stemClipExtraSec,
   stemOutgoingLeadSec,
   voiceChannelFor,
@@ -604,72 +601,6 @@ const startNowKeeps = (i: QueueItem) => i.sent || !startNowDrops(i);
 
 // transitions far more often — a working DJ talks across most of them.
 
-// The phrase mix's window for one pair (music/phrase-mix-policy.ts decides;
-// this reads each side's structure). A structure counts only measured ('ok')
-// and on the grid the seam plans on: bars measured on an older grid would put
-// the window off its downbeats.
-type GridRow = NonNullable<ReturnType<typeof getGrid>>;
-
-// The head's tempo the grid decision compares a track's grid with
-// (grid-policy.ts headTempoOf), or null with no library.
-function headTempoFor(id: string | null | undefined): number | null {
-  if (!id) return null;
-  try { return gridHeadTempo(id); } catch { return null; }
-}
-
-// One side's stored percussion phase (music/percussion-phase-policy.ts), read
-// only on the structure the phrase mix reads (the same line as
-// phraseWindowOf): null with none, or one measured on another grid or
-// structure.
-function storedPhaseFor(id: string | null | undefined, grid: GridRow | null): percPhasePolicy.StoredPhase | null {
-  if (!id || !grid) return null;
-  try {
-    const st = getStructure(id);
-    if (st?.status !== 'ok') return null;
-    const line = structureLineOf(grid, headTempoFor(id), gridPolicyOptions());
-    return percPhasePolicy.storedPhaseOf(getStoredPhaseRow(id), { line, gridAt: st.gridAt, measuredAt: st.measuredAt });
-  } catch {
-    return null;
-  }
-}
-
-function phraseWindowOf(
-  bars: number,
-  seam: hotMixSeam.SeamInput,
-  [aId, aGrid]: [string, GridRow],
-  [bId, bGrid]: [string, GridRow],
-): { ok: true; window: PhraseWindow; exitAnchor: ExitAnchor; lastKick: number } | { ok: false; reason: string } {
-  const sideOf = (id: string, grid: GridRow, which: string):
-    { points: StructurePoints; runs: Array<[number, number, number]>; rawFull: boolean[] } | string => {
-    let st: ReturnType<typeof getStructure> = null;
-    try { st = getStructure(id); } catch { /* no library db */ }
-    // The structure is read only on the bar line the grid policy trusts
-    // (grid-policy.ts structureLineOf): none on bars only the main-segment
-    // case trusted with its switch now off (barsRevoked), on a grid whose
-    // structure is provisional or whose kicks hold its bars (the kick case),
-    // and the moved line's own on a line the kicks chose.
-    const line = structureLineOf(grid, headTempoFor(id), gridPolicyOptions());
-    if (line == null) return `no structure measured on the ${which} track`;
-    const s = phraseStructureOf(st, line);
-    if (!s.ok) {
-      return s.why === 'older-grid'
-        ? `the ${which} track's structure was measured on an older beat grid`
-        : `no structure measured on the ${which} track`;
-    }
-    return { points: s.points, runs: s.runs, rawFull: s.rawFull };
-  };
-  const a = sideOf(aId, aGrid, 'outgoing');
-  if (typeof a === 'string') return { ok: false, reason: a };
-  const b = sideOf(bId, bGrid, 'incoming');
-  if (typeof b === 'string') return { ok: false, reason: b };
-  const v = planPhraseWindow({
-    bars,
-    a: { ...a, cueInSec: seam.a.cueInSec, endSec: seam.a.endSec },
-    b: { points: b.points, runs: b.runs, cueInSec: seam.b.cueInSec },
-  });
-  return v.ok ? { ok: true, window: v.window, exitAnchor: v.exitAnchor, lastKick: a.points.lastHardKick! } : v;
-}
-
 // The names a pushed intro was written around: its track's credits, the
 // requester it greets, the track it back-announces and whatever its writer was
 // handed for it (speakable's `names`).
@@ -795,13 +726,23 @@ class Queue {
     voiceId: string; expectedAt: string; durationMs: number; text: string;
   }>();
   _overlayMixerStatus = async () => overlayMixerStatus(await liquidsoapControl.sendCommand('jingle_overlay_status'));
-  // Whether the running mixer built the Hot Mix stretch; a field so tests can stand one in.
+  // The running mixer's DJ Hot Mix capabilities (liquidsoap-control.ts, each
+  // failing closed), fields so tests can stand them in: the tempo stretch and
+  // the safe transition (both needed for any plan), and the bass pots.
   _hotMixStretchBuilt = () => liquidsoapControl.hotMixStretchBuilt();
-  // Whether it runs the bass move the phrase mix places seams for; a field too.
-  _hotMixBassBuilt = () => liquidsoapControl.hotMixBassBuilt();
   _hotMixSafeBuilt = () => liquidsoapControl.hotMixSafeBuilt();
-  // Whether it runs the per-track bass pots (music/bass-pot-policy.ts); a field too.
   _hotMixPotsBuilt = () => liquidsoapControl.hotMixPotsBuilt();
+  // One track's beat grid and measured bars as a Hot Mix seam reads them
+  // (music/hot-mix-grid.ts); a field too.
+  _hotMixTrackFor = (id: string, headBpm: number | null) => hotMixStructureFor(id, headBpm);
+  // The percussion read for the beat phase (music/percussion-phase.ts) and the
+  // file or stream it reads; fields too.
+  _measureBeatOffset = percussionPhase.measureBeatOffset;
+  _hotMixSource = (t: Track): string | null => {
+    try {
+      return subsonic.findLibraryFile(t) || (t.id ? subsonic.getRawStreamUrl(t.id) : null);
+    } catch { return null; }
+  };
   _onMusicStartedForJingles = jingleShowSync.onMusicStarted;
   _bedCatalog = beds.catalog;
   _bedGetPath = beds.getPath;
@@ -1252,16 +1193,23 @@ class Queue {
     }
   }
 
-  log(kind: string, message: string, meta: Record<string, unknown> = {}) {
+  log(kind: string, message: string, meta: Record<string, unknown> = {}, eventFields: Record<string, unknown> = {}) {
     const entry = { id: Date.now() + Math.random(), kind, message, meta, t: new Date().toISOString() };
     this.djLog.unshift(entry);
     this.djLog = this.djLog.slice(0, 200);
     console.log(`[${kind}] ${message}`);
     // The mixing lines (every Hot Mix seam planned or refused and why, stem
     // blends) also go to the day's events file: the ring above is lost on a
-    // restart, and a seam heard on air is judged after the fact. Message only;
+    // restart, and a seam heard on air is judged after the fact. The message, and
+    // a planned Hot Mix seam's figures (hotMixLog);
     // other kinds carry listener and speech detail and stay in memory.
-    if (kind === 'mix') logEvent('booth.mix', { message });
+    if (kind === 'mix') logEvent('booth.mix', { message, ...eventFields });
+  }
+
+  // A DJ Hot Mix booth line: the 'mix' line above, its `booth.mix` event with
+  // FIELDS beside the message (a planned seam's figures).
+  hotMixLog(message: string, fields: Record<string, unknown> = {}) {
+    this.log('mix', message, {}, fields);
   }
 
   // Format aired session speech for recap, or return null. prior reads the archived outgoing
@@ -1733,19 +1681,8 @@ class Queue {
   // Why the Hot Mix seam into `successor` stopped short of the phrase mix, as
   // the code its seam record keeps (music/hot-mix-reason.ts decides). The last
   // reason wins: a phrase miss, then a beat mix the planner refused.
-  noteHotMixWhy(successor: QueueItem, why: string, aGrid: ReturnType<typeof getGrid>, bGrid: ReturnType<typeof getGrid>, aId?: string | null) {
-    const grid = (side: 'in' | 'out') => (side === 'in' ? bGrid : aGrid);
-    const id = (side: 'in' | 'out') => (side === 'in' ? successor.track.id : aId);
-    successor.hotMixWhy = hotMixReasonOf(why, side => gridDecision(grid(side), headTempoFor(id(side)), gridPolicyOptions()).bars);
-  }
-
-  // A Hot Mix seam out of this track (the beat mix or the safe transition)
-  // takes its exit gesture back. A washout the DJ asked for is a drop; the
-  // controller's own capped-exit washout (washoutAuto) is not: nobody asked
-  // for it, and the seam record names the Hot Mix seam that took its place.
-  noteHotMixExitDrops(track: Track) {
-    if (!track.washoutAuto) this.noteDrop(track, 'washout', 'hot-mix');
-    this.noteDrop(track, 'loop', 'hot-mix');
+  noteHotMixWhy(successor: QueueItem, why: string) {
+    successor.hotMixWhy = hotMixReasonOf(why);
   }
 
   // Drop any transition-effect flags from a track (with a logged reason) so
@@ -2408,7 +2345,9 @@ class Queue {
       cur.cueInSec ?? null,
     );
     if (remaining == null) return remaining;
-    return remaining + stemOutgoingLeadSec(cur)
+    // Its output span, not its file span, while a Hot Mix stretch plays it
+    // (broadcast/hot-mix-airtime.ts); no stamps adds nothing.
+    return remaining + this.hotMixStretchSec(cur) + stemOutgoingLeadSec(cur)
       + stemClipExtraSec(this.history[0], cur, Number(settings.get()?.crossfadeDuration) || 0);
   }
 
@@ -2510,12 +2449,41 @@ class Queue {
   // decoded length when the source overstates it (music/track-duration.ts, the
   // ladder the cap and the drain read too), after any cue already stamped. An
   // unsent item has no cap or trim-tail cue yet, since the drain stamps those,
-  // so its span is that length until then. The one duration ladder every
-  // queue clock uses.
-  playableSecOf(item: QueueItem): number | null {
+  // so its span is that length until then. Then OUTPUT seconds: a Hot Mix
+  // tempo stretch plays it faster or slower than its file
+  // (broadcast/hot-mix-airtime.ts), its start stretch only behind the track
+  // that names its pair (PREV: the track before it on the timeline, found when
+  // not given). The one duration ladder every queue clock uses.
+  playableSecOf(item: QueueItem, prev: QueueItem | null | undefined = this.timelinePrevOf(item)): number | null {
+    const fileSpan = this.fileSpanSecOf(item);
+    if (fileSpan == null) return null;
+    return hotMixAirtime.airSpanSec(fileSpan, hotMixAirtime.startStretchOf(item, prev), hotMixAirtime.endStretchOf(item));
+  }
+
+  // ITEM's playable span in FILE seconds (playableSecOf before any stretch).
+  private fileSpanSecOf(item: QueueItem): number | null {
     const d = item.track ? knownDurationSec(item.track) : 0;
     if (!d) return null;
     return playableDurationSec(d, item.cueOutSec ?? null, item.cueInSec ?? null);
+  }
+
+  // What a Hot Mix stretch adds to ITEM's file span on air (negative when it
+  // plays faster): its output span less its file span, 0 with no stamps.
+  private hotMixStretchSec(item: QueueItem): number {
+    const fileSpan = this.fileSpanSecOf(item);
+    const air = this.playableSecOf(item);
+    return fileSpan != null && air != null ? air - fileSpan : 0;
+  }
+
+  // The track before ITEM on the timeline: the one ahead of it in `upcoming`,
+  // the track on air for the head of the queue, the last one played for the
+  // track on air. Null when ITEM is none of those.
+  private timelinePrevOf(item: QueueItem): QueueItem | null {
+    if (item === this.current) return this.history[0] ?? null;
+    const idx = this.upcoming.indexOf(item);
+    if (idx > 0) return this.upcoming[idx - 1];
+    if (idx === 0) return this.current;
+    return null;
   }
 
   // Seconds of hidden timeline (a bed, a pause-and-talk silence) that play
@@ -2653,14 +2621,14 @@ class Queue {
   }
 
   // A seam aligned on a cue-in whose landing nobody measured airs off by that
-  // landing (J28: a FLAC probe timed out and two seams aired ~95 ms apart).
+  // landing (a FLAC probe that timed out once aired two seams ~95 ms apart).
   // drain-policy.unknownLandingAction decides; this applies it on the queue.
   // INTO the item: its mix-in stamps go, so the mixer plays the outgoing
   // track's armed safe fallback ("planned partner missing"), and the item's
   // own exit, planned from the dropped cue-in and stretch, is planned again
   // from its plain start. Answers true when it did, so the drain probes the
-  // new cue-in. OUT of it: the successor's mix-in goes, unless the outgoing
-  // track carries no fallback for the mixer to play instead.
+  // new cue-in. OUT of it: the successor's mix-in goes, and the mixer plays
+  // this track's own fallback (every planned mixOut carries one).
   async settleUnknownLanding(item: QueueItem, seam: LandingSeam, reason: string, ctx: {
     trim: { cueInSec: number | null; cueOutSec: number | null };
     endSecs: Array<number | null | undefined>;
@@ -2672,69 +2640,72 @@ class Queue {
     if (action === 'drop-seam-in' && this.liveMixIn(item)) {
       delete item.mixIn;
       item.hotMixWhy = 'landing-unknown';
-      this.log('mix', `Hot Mix: the seam into "${item.track.title}" stands down (cue-in landing unknown: ${reason}): the outgoing track's safe transition plays it`);
+      this.hotMixLog(`Hot Mix: the seam into "${item.track.title}" stands down (cue-in landing unknown: ${reason}): the outgoing track's safe transition plays it`);
       if (next && !next.sent && (item.mixOut || item.safeOut)) {
-        // From the plain seam the first plan started from: its overlap must
-        // not linger as the crossfade if the new plan comes out plain.
-        if (item.crossSecBeforeSeam != null) item.track.crossSec = item.crossSecBeforeSeam;
-        else delete item.track.crossSec;
         await this.planHotMixSeam(item, next, ctx);
         return true;
       }
       return false;
     }
     if (action === 'drop-seam-out' && item.mixOut && next && !next.sent && next.mixIn?.id === item.mixOut.id) {
-      if (!item.mixOut.safeFallback) {
-        this.log('mix', `Hot Mix: "${item.track.title}" → "${next.track.title}" keeps its seam with an unknown exit landing (${reason}): no safe transition to fall back on`);
-        return false;
-      }
       delete next.mixIn;
       next.hotMixWhy = 'landing-unknown';
-      this.log('mix', `Hot Mix: the seam "${item.track.title}" → "${next.track.title}" stands down (the outgoing cue-in landing is unknown: ${reason}): the safe transition plays it`);
+      this.hotMixLog(`Hot Mix: the seam "${item.track.title}" → "${next.track.title}" stands down (the outgoing cue-in landing is unknown: ${reason}): the safe transition plays it`);
     }
     return false;
   }
 
-  // DJ Hot Mix seam (music/hot-mix-seam.ts decides; this gathers and stamps).
-  // Runs at the outgoing item's pair drain, after applyPairStamps, and before
-  // the stem blend, which it replaces: the plan cuts this item on a bar line
-  // the show's phrase length (eight bars by default) after the downbeat its
-  // successor starts on, and stamps the
-  // successor's downbeat cue-in and tempo stretch. Anything it cannot trust
-  // (no grid, a show-change cut, a gap past twice the step, a mixer without
-  // the stretch) leaves the plain crossfade, and says why in the booth log.
-  // The overlap is the show's phrase length; with its phrase mix on, the seam
-  // is first placed on both tracks' measured kicks (music/phrase-mix-policy.ts)
-  // and, when that cannot be, searched as before with one booth line saying why.
-  // Fork I45 step 3 (music/whole-grid-shadow.ts): the seam planned again on
-  // the fitted whole-track grids, compared and logged; nothing airs from it.
-  // Like for like: a phrase-placed seam is compared on its plain beat-mix plan.
-  private shadowHotMixSeam(
-    pairTitle: string, input: hotMixSeam.SeamInput, plainLive: hotMixSeam.SeamVerdict | null, phrase: boolean,
-    aId: string, aGrid: NonNullable<ReturnType<typeof getGrid>>, bId: string, bGrid: NonNullable<ReturnType<typeof getGrid>>,
-  ): void {
+  // One track of a Hot Mix seam: its fitted grid as music/hot-mix-grid.ts
+  // allows, against its head tempo (tracks.bpm), and the bars measured on it.
+  // Never throws.
+  private hotMixTrackFor(track: Track): HotMixTrack {
+    const none = (reason: string) => ({ side: { ok: false as const, reason }, structure: { ok: false as const, reason } });
+    if (!track.id) return none('a track outside the library');
+    let head: number | null = null;
     try {
-      const live = plainLive ?? hotMixSeam.planHotMixSeam(input);
-      const rec = wholeGridShadow.shadowSeam(input, live,
-        { stored: aGrid, whole: savedWholeBeatGrid(aId) }, { stored: bGrid, whole: savedWholeBeatGrid(bId) });
-      logEvent('hotMix.shadowSeam', { aId, bId, phrase, ...rec });
-      const what = rec.aSide !== 'fit' || rec.bSide !== 'fit'
-        ? `not compared (out: ${rec.aSide}; in: ${rec.bSide})`
-        : rec.same ? 'same plan'
-          : rec.live !== rec.shadow ? `live ${rec.live}${rec.liveReason ? ` (${rec.liveReason})` : ''}, shadow ${rec.shadow}${rec.shadowReason ? ` (${rec.shadowReason})` : ''}`
-            : `in cue ${rec.inCueDeltaMs} ms, out cue ${rec.outCueDeltaMs} ms, tempo ${rec.aBpmDelta}/${rec.bBpmDelta}${rec.otherBeat ? ', OTHER BEAT' : ''}`;
-      this.log('mix', `Hot Mix shadow ${pairTitle}: ${what}`);
+      head = hotMixHeadBpm(library.get(track.id)?.bpm, track.bpm);
+    } catch {
+      head = hotMixHeadBpm(track.bpm);
+    }
+    try {
+      return this._hotMixTrackFor(track.id, head);
     } catch (err) {
-      this.log('mix', `Hot Mix shadow ${pairTitle}: failed (${(err as Error).message})`);
+      return none(`beat grid unreadable (${(err as Error).message})`);
     }
   }
 
+  // DJ Hot Mix seam (music/hot-mix-seam.ts decides; this gathers and stamps).
+  // Runs at the outgoing item's pair drain, after applyPairStamps and before
+  // the stem blend, which it replaces, for a successor picked for a Hot Mix
+  // show (music/hot-mix-policy.ts). In order, each failing closed:
+  //   - a show-change cut, or an outgoing track of unknown length: the plain
+  //     crossfade, as any seam;
+  //   - the running mixer must have built the tempo stretch AND the safe
+  //     transition (liquidsoap-control.ts hotmix_status / hotmix_safe): else
+  //     no stamp at all, the plain crossfade as before Hot Mix;
+  //   - both tracks' fitted grids must trust tempo and bars, and the planner
+  //     must find a window within twice the show's step: else the safe
+  //     transition (stampSafeOut), never an unsynced overlap;
+  //   - with the show's phrase mix on, the seam is first placed on both
+  //     tracks' measured kicks (music/phrase-mix-policy.ts), and searched for
+  //     when it cannot be, with a booth line saying why;
+  //   - a plan is armed only with its safe fallback for a late partner
+  //     (safe-out-policy.ts fallbackForPlannedCut): no fallback, no plan.
+  // The plan cuts this item on a bar line the show's phrase length after the
+  // downbeat its successor starts on, and stamps the successor's downbeat cue-in, moved by
+  // the measured percussion drift (music/percussion-phase.ts), and its tempo
+  // stretch. Every outcome writes one booth line saying why.
   async planHotMixSeam(item: QueueItem, successor: QueueItem, ctx: {
     trim: { cueInSec: number | null; cueOutSec: number | null };
     endSecs: Array<number | null | undefined>;
     boundaryCueSec: number | null;
   }): Promise<void> {
-    if (item.crossSecBeforeSeam === undefined) item.crossSecBeforeSeam = item.track.crossSec ?? null;
+    // A re-plan (settleUnknownLanding) starts from the plain seam the first
+    // plan started from: its overlap must not linger as the crossfade.
+    if (item.crossSecBeforeSeam !== undefined && (item.mixOut || item.safeOut)) {
+      if (item.crossSecBeforeSeam != null) item.track.crossSec = item.crossSecBeforeSeam;
+      else delete item.track.crossSec;
+    }
     delete item.mixOut;
     delete item.safeOut;
     if (successor.sent) return;
@@ -2744,277 +2715,209 @@ class Queue {
     delete successor.hotMixWhy;
     const mixCfg = hotMixOf(this.selectionShow(successor));
     if (!mixCfg) return;
-    const pairTitle = `"${item.track.title}" → "${successor.track.title}"`;
-    const plain = (why: string) => this.log('mix', `Hot Mix: plain crossfade ${pairTitle} (${why})`);
-    if (ctx.boundaryCueSec != null) return plain('the show changes at this seam');
-    // From here the seam is Hot Mix's whatever it comes to, plain crossfade
-    // included: the seam record names how far it got (queue/pure.ts
-    // hotMixSeamTier). A show-change cut above stays the plain show fade.
+    if (item.crossSecBeforeSeam === undefined) item.crossSecBeforeSeam = item.track.crossSec ?? null;
     successor.hotMixSeam = true;
-    let aGrid: ReturnType<typeof getGrid> = null;
-    let bGrid: ReturnType<typeof getGrid> = null;
-    try {
-      if (item.track.id) aGrid = getGrid(item.track.id);
-      if (successor.track.id) bGrid = getGrid(successor.track.id);
-    } catch { /* no library db */ }
+    const pairTitle = `"${item.track.title}" → "${successor.track.title}"`;
+    const plain = (why: string) => {
+      this.noteHotMixWhy(successor, why);
+      this.hotMixLog(`Hot Mix: plain crossfade ${pairTitle} (${why})`);
+    };
+    if (ctx.boundaryCueSec != null) return plain('the show changes at this seam');
+    const ends = positiveCues(ctx.endSecs);
+    if (!ends.length) return plain('the outgoing track has no known length');
+    const [stretchBuilt, safeBuilt] = await Promise.all([this._hotMixStretchBuilt(), this._hotMixSafeBuilt()]);
+    if (!stretchBuilt || !safeBuilt) {
+      return plain(`the mixer has not built ${!stretchBuilt ? 'the tempo stretch' : 'the safe transition'}: it builds them at its next restart while a show has Hot Mix on`);
+    }
     const mixIn = this.liveMixIn(item);
     const aCues = positiveCues([mixIn?.inCueSec ?? this.liveSafeIn(item)?.inCueSec, ctx.trim.cueInSec]);
-    const ends = positiveCues(ctx.endSecs);
-    if (!ends.length) {
-      this.noteHotMixWhy(successor, 'the outgoing track has no known length', aGrid, bGrid, item.track.id);
-      return plain('the outgoing track has no known length');
-    }
+    const aCueInSec = aCues.length ? Math.max(...aCues) : 0;
+    const endSec = Math.min(...ends);
+    const { side: a, structure: aBars } = this.hotMixTrackFor(item.track);
+    const { side: b, structure: bBars } = this.hotMixTrackFor(successor.track);
     // Anything that cannot be beat-matched takes the safe transition instead
-    // of an unsynced overlap (music/safe-out-policy.ts), on a mixer that has it.
-    const safe = (why: string) => this.stampSafeOut(item, successor, {
-      why, pairTitle, aGrid, bGrid, endSec: Math.min(...ends), aCueInSec: aCues.length ? Math.max(...aCues) : 0,
-    });
-    if (!item.track.id || !successor.track.id) return safe('a track outside the library');
-    if (!(await this._hotMixStretchBuilt())) {
-      return safe('the mixer has not built the tempo stretch: restart the mixer');
-    }
-    if (aGrid?.status !== 'ok' || bGrid?.status !== 'ok') return safe('no beat grid measured');
-    // A side whose bar line the grid policy holds (`hotMixTrustedBarsOnly`),
-    // or read as other than four beats a bar (`hotMixFourBeatBarsOnly`), is
-    // never beat-mixed on its stored downbeats: the safe transition plays it
-    // (music/hot-mix-bars-policy.ts decides, phrase mix and beat mix alike).
-    const barsRules = hotMixBars.barsRulesOf(settings.get()?.audio);
-    const untrustedBars = hotMixBars.seamBarsRefusal(
-      hotMixBars.sideBarsOf(aGrid, headTempoFor(item.track.id), barsRules, gridPolicyOptions()),
-      hotMixBars.sideBarsOf(bGrid, headTempoFor(successor.track.id), barsRules, gridPolicyOptions()));
-    if (untrustedBars) return safe(untrustedBars);
+    // of an unsynced overlap (music/safe-out-policy.ts).
+    const safe = (why: string) => this.stampSafeOut(item, successor, { why, pairTitle, a, b, endSec, aCueInSec });
+    if (!a.ok) return safe(`outgoing track: ${a.reason}`);
+    if (!b.ok) return safe(`incoming track: ${b.reason}`);
+    if (!a.bars) return safe(`outgoing track: bar line not trusted (${a.held.join('; ')})`);
+    if (!b.bars) return safe(`incoming track: bar line not trusted (${b.held.join('; ')})`);
     const seamInput: hotMixSeam.SeamInput = {
       stepPct: mixCfg.maxStepPct,
-      overlapBeats: mixCfg.phraseBars * 4,
+      overlapBeats: mixCfg.phraseBars * (a.side.beatsPerBar ?? 4),
       a: {
-        segments: aGrid.segments, beatsPerBar: aGrid.beatsPerBar, bpm: aGrid.bpm, residualMs: aGrid.residualMs,
-        cueInSec: aCues.length ? Math.max(...aCues) : 0,
-        endSec: Math.min(...ends),
+        ...a.side,
+        cueInSec: aCueInSec,
+        endSec,
         start: mixIn ? { tempo: mixIn.tempo, holdSec: mixIn.holdSec, glideSec: mixIn.glideSec } : null,
       },
       b: {
-        segments: bGrid.segments, beatsPerBar: bGrid.beatsPerBar, bpm: bGrid.bpm, residualMs: bGrid.residualMs,
+        ...b.side,
         cueInSec: silenceTrim.resolveSilenceTrim(successor.track).cueInSec ?? 0,
         durationSec: knownDurationSec(successor.track),
       },
     };
-    let verdict: hotMixSeam.SeamVerdict | null = null;
-    let phrase: { window: PhraseWindow; exitAnchor: ExitAnchor; lastKick: number } | null = null;
+    const potsBuilt = await this._hotMixPotsBuilt();
+    let phrase: Extract<PhraseSeam, { ok: true }> | null = null;
     if (mixCfg.phraseMix) {
-      // A placed seam is the trim FOR the bass move: on a mixer without the
-      // move it would air as the trim alone, which lost the blind tests.
-      const placed = !(await this._hotMixBassBuilt())
-        ? { ok: false as const, reason: 'the mixer has no bass move: rebuild the broadcast image' }
-        : phraseWindowOf(mixCfg.phraseBars, seamInput, [item.track.id, aGrid], [successor.track.id, bGrid]);
-      let why = placed.ok ? '' : placed.reason;
-      if (placed.ok) {
-        const w = placed.window;
-        // The window's own length: the incoming intro may hold fewer bars
-        // than the show asks, and the kick lands on the cut only when the
-        // overlap is exactly the bars the window counted back.
-        const v = hotMixSeam.planHotMixSeam({
-          ...seamInput,
-          overlapBeats: w.bars * 4,
-          window: { aStartSec: w.aStartSec, bEntrySec: w.bEntrySec },
-        });
-        if (v.ok) {
-          verdict = v;
-          phrase = { window: w, exitAnchor: placed.exitAnchor, lastKick: placed.lastKick };
-        } else {
-          why = v.reason;
-        }
-      }
-      if (!phrase) {
-        this.log('mix', `Hot Mix: phrase mix not used for ${pairTitle} (${why}): beat mix as before`);
-        this.noteHotMixWhy(successor, why, aGrid, bGrid, item.track.id);
+      // The placement is the bass move's: without the swap on the incoming
+      // kick it lost the blind tests, so a mixer without the pots searches.
+      const placed = potsBuilt
+        ? planPhraseSeam(seamInput, mixCfg.phraseBars, aBars, bBars)
+        : { ok: false as const, reason: 'the mixer has not built the bass pots' };
+      if (placed.ok) phrase = placed;
+      else {
+        this.noteHotMixWhy(successor, placed.reason);
+        this.hotMixLog(`Hot Mix: phrase mix not used for ${pairTitle} (${placed.reason}): searching for the seam instead`);
       }
     }
-    verdict ??= hotMixSeam.planHotMixSeam(seamInput);
-    if (wholeBeatGridShadow()) this.shadowHotMixSeam(pairTitle, seamInput, phrase ? null : verdict, !!phrase, item.track.id, aGrid, successor.track.id, bGrid);
+    const verdict = phrase ?? hotMixSeam.planHotMixSeam(seamInput);
     if (!verdict.ok) return safe(verdict.reason);
     const plan = verdict.plan;
+    // The late partner's fallback, measured to the planned cut, which stays
+    // the cut whatever comes next (radio.liq HOT MIX SAFE OUT, "planned
+    // partner missing"). A plan is armed only with it.
+    const fallback = safeOutPolicy.fallbackForPlannedCut(safeOutPolicy.planSafeOut({
+      a: { ...a.side, endSec: plan.outCueSec, cueInSec: aCueInSec },
+      b: null,
+    }), plan.outCueSec, plan.aEnd?.tempo ?? 1);
+    if (!fallback) return safe('no safe fallback fits before the planned cut');
     // Where the ear hears the beat (music/percussion-phase.ts): a grid sits a
     // track-specific distance from the on-beat percussion the ear locks to,
     // so two grids aligned beat for beat can sound 15-20 ms off. Measure each
     // side's percussion against its own grid over the overlap's beats and move
-    // B's cue-in by the difference. Anything unclear (no time, no source, no
-    // clear on-beat percussion on either side, past the cap) stays grid on grid.
+    // B's cue-in by the drift (B - A). Anything unclear (no time, no source, no
+    // clear on-beat percussion on either side, past the cap) falls back to the
+    // phase stored with both tracks' bars (music/percussion-phase-policy.ts),
+    // and without one stays grid on grid.
     let phaseNote = 'beat phase unchecked: grid on grid';
+    let driftMs: number | null = null;
     let waitSec = 0;
     const plannedInCueSec = plan.inCueSec;
     const budgetMs = beatPhaseBudgetMs(this.remainingUntilItemNeeded(item));
-    let liveVerdict: percussionPhase.PhaseVerdict | null = null;
+    let live: percussionPhase.PhaseVerdict | null = null;
     if (budgetMs > 0) {
-      const sourceOf = (t: Track) => {
-        try {
-          return subsonic.findLibraryFile(t) || (t.id ? subsonic.getRawStreamUrl(t.id) : null);
-        } catch { return null; }
-      };
-      const aSrc = sourceOf(item.track);
-      const bSrc = sourceOf(successor.track);
+      const aSrc = this._hotMixSource(item.track);
+      const bSrc = this._hotMixSource(successor.track);
       if (aSrc && bSrc) {
         const [oa, ob] = await Promise.all([
-          percussionPhase.measureBeatOffset(aSrc, plan.aOverlapBeats, { timeoutMs: budgetMs }),
-          percussionPhase.measureBeatOffset(bSrc, plan.bOverlapBeats, { timeoutMs: budgetMs }),
+          this._measureBeatOffset(aSrc, plan.aOverlapBeats, { timeoutMs: budgetMs }),
+          this._measureBeatOffset(bSrc, plan.bOverlapBeats, { timeoutMs: budgetMs }),
         ]);
-        const v = percussionPhase.percussionPhase(oa.offset, ob.offset, plan.bStart.tempo, plan.aEnd?.tempo ?? 1);
-        liveVerdict = v;
-        if (v.ok) {
-          const moved = hotMixSeam.shiftInCue(plan.inCueSec, v.cueShiftSec);
-          plan.inCueSec = moved.inCueSec;
-          waitSec = moved.waitSec;
-          const ms = Math.round(v.lateSec * 1000);
-          phaseNote = `percussion ${ms >= 0 ? '+' : ''}${ms} ms apart on the grids, ${waitSec
-            ? `cue-in at the file's start and the incoming side waits ${Math.round(waitSec * 1000)} ms`
-            : 'cue-in moved'}`;
-        } else {
-          const why = !oa.offset ? oa.reason : !ob.offset ? ob.reason : v.reason;
+        live = percussionPhase.percussionPhase(oa.offset, ob.offset, plan.bStart.tempo, plan.aEnd?.tempo ?? 1);
+        if (!live.ok) {
+          const why = !oa.offset ? oa.reason : !ob.offset ? ob.reason : live.reason;
           phaseNote = `beat phase unknown (${why}): grid on grid`;
         }
       }
     }
-    // The stored percussion phase (music/percussion-phase-policy.ts decides):
-    // only with its switch on, only where the live check above refused or
-    // never ran, and the booth line names the source either way.
-    if (settings.get()?.audio?.percussionPhaseStored === true) {
-      const choice = percPhasePolicy.seamPhaseOf({
-        live: liveVerdict,
-        a: storedPhaseFor(item.track.id, aGrid),
-        b: storedPhaseFor(successor.track.id, bGrid),
-        aBeats: plan.aOverlapBeats,
-        bBeats: plan.bOverlapBeats,
-        r: plan.bStart.tempo,
-        q: plan.aEnd?.tempo ?? 1,
-      });
-      if (choice.source === 'stored') {
-        const ms = Math.round(choice.lateSec * 1000);
-        if (choice.cueShiftSec) {
-          const moved = hotMixSeam.shiftInCue(plan.inCueSec, choice.cueShiftSec);
-          plan.inCueSec = moved.inCueSec;
-          waitSec = moved.waitSec;
-        }
-        phaseNote = `percussion ${ms >= 0 ? '+' : ''}${ms} ms apart on the stored phases (${choice.windows.join(' → ')}), ${!choice.cueShiftSec
-          ? `under ${percPhasePolicy.STORED_MIN_SEC * 1000} ms: grid on grid`
-          : waitSec
-            ? `cue-in at the file's start and the incoming side waits ${Math.round(waitSec * 1000)} ms`
-            : 'cue-in moved'}`;
-      } else if (choice.source === 'none' && choice.reason) {
-        phaseNote = `${phaseNote}; stored phase refused (${choice.reason})`;
-      }
-      phaseNote = `${phaseNote}; phase source ${choice.source}`;
+    const phase = seamPhaseOf({
+      live,
+      a: aBars.ok ? aBars.phase ?? null : null,
+      b: bBars.ok ? bBars.phase ?? null : null,
+      aBeats: plan.aOverlapBeats, bBeats: plan.bOverlapBeats, r: plan.bStart.tempo, q: plan.aEnd?.tempo ?? 1,
+    });
+    if (phase.source !== 'none') {
+      const moved = hotMixSeam.shiftInCue(plan.inCueSec, phase.cueShiftSec);
+      if (phase.cueShiftSec) plan.inCueSec = moved.inCueSec;
+      waitSec = moved.waitSec;
+      driftMs = Math.round(phase.driftSec * 1000);
+      const on = phase.source === 'live' ? 'on the grids' : `on the stored phases (${phase.windows.join(' → ')})`;
+      phaseNote = `drift ${driftMs >= 0 ? '+' : ''}${driftMs} ms (B - A) ${on}, ${phase.source === 'stored' && !phase.cueShiftSec
+        ? `under ${STORED_MIN_SEC * 1000} ms: grid on grid`
+        : waitSec
+          ? `cue-in at the file's start and the incoming side waits ${Math.round(waitSec * 1000)} ms`
+          : 'cue-in moved'}`;
+    } else if (phase.reason) {
+      phaseNote += `; ${phase.reason}`;
     }
-    const potsBuilt = await this._hotMixPotsBuilt();
-    const safeBuilt = await this._hotMixSafeBuilt();
     if (!this.upcoming.includes(item) || !this.upcoming.includes(successor) || successor.sent) return;
     const id = randomBytes(4).toString('hex');
-    item.mixOut = { id, leadSec: plan.leadSec, end: plan.aEnd, outCueSec: plan.outCueSec, ...(phrase ? { phrase: true } : {}) };
-    // A partner that does not arrive in time (a late pick lets the coast in,
-    // a request lands between them) leaves the mixer this track's mix lead to
-    // fill with whatever comes: the safe transition, measured to the planned
-    // cut, which stays the cut (music/safe-out-policy.ts fallbackForPlannedCut,
-    // radio.liq HOT MIX SAFE OUT). Only for a mixer that has it; the planned
-    // partner's seam ignores it.
-    if (safeBuilt) {
-      const fallback = safeOutPolicy.fallbackForPlannedCut(safeOutPolicy.planSafeOut({
-        a: {
-          segments: aGrid.segments, beatsPerBar: aGrid.beatsPerBar, bpm: aGrid.bpm, residualMs: aGrid.residualMs,
-          endSec: plan.outCueSec, cueInSec: seamInput.a.cueInSec,
-        },
-        b: null,
-      }), plan.outCueSec, plan.aEnd?.tempo ?? 1);
-      if (fallback) {
-        item.mixOut.safeFallback = fallback;
-        this.log('mix', `Hot Mix: safe fallback armed for a late partner of "${item.track.title}": bar ${fallback.barSec}s, incoming ${fallback.leadSec}s before the cut`);
-      }
-    }
+    item.mixOut = { id, leadSec: plan.leadSec, end: plan.aEnd, outCueSec: plan.outCueSec, safeFallback: fallback, ...(phrase ? { phrase: true } : {}) };
     successor.mixIn = { id, ...plan.bStart, inCueSec: plan.inCueSec, ...(waitSec ? { waitSec } : {}) };
-    // The bass, for the mixer's bass move (radio.liq, HOT MIX BASS MOVE). With
-    // the bass pots, every seam (music/bass-pot-policy.ts): A's bass tamed over
-    // the build, B's swapped in at A's end. On an older mixer only a phrase-mix
-    // seam moves the bass: A's ridden down over the overlap, B's punched on its
-    // first hard kick. Either swap point moves with B's cue-in if the beat
-    // phase moved it.
+    // The bass, on a mixer with the pots (music/bass-pot-policy.ts): A's bass
+    // tamed over the build, B's swapped in at A's end. The swap point moves
+    // with B's cue-in if the beat phase moved it.
     let bassNote = '';
     const pots = potsBuilt
-      ? bassPots.planBassPots({
-        leadSec: plan.leadSec,
-        overlapBeats: phrase ? phrase.window.bars * 4 : seamInput.overlapBeats!,
-        beatsPerBar: aGrid.beatsPerBar,
-      })
+      ? bassPots.planBassPots({ leadSec: plan.leadSec, overlapBeats: plan.aOverlapBeats.length - 1, beatsPerBar: a.side.beatsPerBar })
       : null;
     if (pots) {
       item.mixOut.bassBuild = { buildSec: pots.buildSec };
       successor.mixIn.punchSec = hotMixSeam.punchAfterShift(pots.punchSec, plannedInCueSec, plan.inCueSec, waitSec, plan.bStart.tempo);
       bassNote = `; bass: outgoing tamed over ${pots.buildSec}s, incoming in at +${pots.punchSec}s`;
-    } else if (phrase && plan.bPunchSec != null) {
-      item.mixOut.bassRide = { fromSec: 0, toSec: plan.leadSec };
-      successor.mixIn.punchSec = hotMixSeam.punchAfterShift(plan.bPunchSec, plannedInCueSec, plan.inCueSec, waitSec, plan.bStart.tempo);
     }
-    // An older mixer ignores the mix stamps: it crossfades over the overlap.
+    // The mixer buffers the lead from the mix stamps (cross_stamps); the
+    // cross stamp says the same, for every reader of it.
     item.track.crossSec = plan.leadSec;
-    this.noteHotMixExitDrops(item.track);
-    delete item.track.washout;
-    delete item.track.washoutAuto;
-    delete item.track.washoutDelay;
-    delete item.track.loop;
-    delete item.track.loopBar;
+    this.dropExitGestures(item.track);
     const moves = plan.kind === 'split'
       ? `split: out ×${plan.aEnd!.tempo.toFixed(4)}, in ×${plan.bStart.tempo.toFixed(4)}`
       : `in ×${plan.bStart.tempo.toFixed(4)}, out untouched`;
     let phraseNote = '';
     if (phrase) {
-      const w = phrase.window;
-      const outAfter = w.aStartBar - 1;
-      // Which anchor the walk started after (phrase-mix-policy outgoingExit),
-      // and how far back from it the effective end moved the window. The last
-      // hard kick is logged either way: the replays match seams on it.
-      const a = phrase.exitAnchor;
-      const name = a.kind === 'last-hard-kick' ? 'last hard kick' : 'last full phrase';
-      const back = a.bar - outAfter;
-      const anchor = (back === 0 ? name : `${back} bars before the ${name}`)
-        + (a.kind === 'last-hard-kick' ? '' : ` at bar ${a.bar}; last hard kick bar ${phrase.lastKick}`);
-      phraseNote = `; phrase mix: out after bar ${outAfter} (${anchor}) +${w.bars} bars, in at bar ${w.bEntryBar}, first hard kick bar ${w.bPunchBar} at +${plan.leadSec}s`;
+      const { window: w, exitAnchor, lastHardKick } = phrase;
+      const back = exitAnchor.bar - (w.aStartBar - 1);
+      phraseNote = `; phrase mix: out after bar ${w.aStartBar - 1} (${back ? `${back} bars before the ` : ''}${exitAnchor.kind === 'last-hard-kick'
+        ? 'last hard kick' : `last full phrase at bar ${exitAnchor.bar}; last hard kick bar ${lastHardKick}`}) +${w.bars} bars, in at bar ${w.bEntryBar}, first hard kick bar ${w.bPunchBar} at +${plan.leadSec}s`;
     }
-    this.log('mix', `Hot Mix seam ${pairTitle}: ${plan.aBpm} → ${plan.bBpm} BPM (${plan.gapPct > 0 ? '+' : ''}${plan.gapPct} %), ${moves}; overlap ${plan.leadSec}s, cut ${plan.outCueSec}s, cue-in ${plan.inCueSec}s; ${phaseNote}${phraseNote}${bassNote}`);
+    this.hotMixLog(
+      `Hot Mix seam ${pairTitle}: ${plan.aBpm} → ${plan.bBpm} BPM (${plan.gapPct > 0 ? '+' : ''}${plan.gapPct} %), ${moves}; overlap ${plan.leadSec}s, cut ${plan.outCueSec}s, cue-in ${plan.inCueSec}s; ${phaseNote}${phraseNote}; safe fallback armed for a late partner: bar ${fallback.barSec}s, incoming ${fallback.leadSec}s before the cut${bassNote}`,
+      {
+        seam: 'beat', outId: item.track.id, inId: successor.track.id, kind: plan.kind, gapPct: plan.gapPct,
+        leadSec: plan.leadSec, outCueSec: plan.outCueSec, inCueSec: plan.inCueSec, driftMs,
+        safeFallback: fallback, bassBuildSec: pots?.buildSec ?? null, phraseBars: phrase?.window.bars ?? null, phaseSource: phase.source,
+      },
+    );
   }
 
   // DJ Hot Mix safe transition (music/safe-out-policy.ts decides; this gathers
-  // and stamps): a Hot Mix seam that cannot be beat-matched rides the outgoing
-  // bass out over two bars and lets the incoming track in at full on its
-  // first downbeat at the outgoing bar line (radio.liq HOT MIX SAFE OUT). An
-  // older mixer, or a track too short for the ride, keeps the plain crossfade.
+  // and stamps): a Hot Mix seam that cannot be beat-matched takes the outgoing
+  // bass out with its pot and lets the incoming track in at full on its first
+  // downbeat at the outgoing bar line (radio.liq HOT MIX SAFE OUT). Only ever
+  // reached on a mixer that built it (planHotMixSeam asked); a track too
+  // short for it keeps the plain crossfade.
   async stampSafeOut(item: QueueItem, successor: QueueItem, s: {
     why: string; pairTitle: string;
-    aGrid: ReturnType<typeof getGrid>; bGrid: ReturnType<typeof getGrid>;
+    a: HotMixGridSide; b: HotMixGridSide;
     endSec: number; aCueInSec: number;
   }): Promise<void> {
-    this.noteHotMixWhy(successor, s.why, s.aGrid, s.bGrid, item.track.id);
-    const plain = (why: string) => this.log('mix', `Hot Mix: plain crossfade ${s.pairTitle} (${why})`);
-    if (!(await this._hotMixSafeBuilt())) return plain(`${s.why}; the mixer has no safe transition: rebuild the broadcast image`);
-    const usable = (g: ReturnType<typeof getGrid>) => (g?.status === 'ok' ? g : null);
-    const a = usable(s.aGrid);
-    const b = usable(s.bGrid);
+    this.noteHotMixWhy(successor, s.why);
+    // A side with no trusted tempo times its bar from the track's own tempo.
+    const sideOf = (g: HotMixGridSide, track: Track) => safeSideOf(g, track.bpm);
     const plan = safeOutPolicy.planSafeOut({
-      a: { segments: a?.segments, beatsPerBar: a?.beatsPerBar, bpm: a?.bpm ?? item.track.bpm, residualMs: a?.residualMs, endSec: s.endSec, cueInSec: s.aCueInSec },
-      b: {
-        segments: b?.segments, beatsPerBar: b?.beatsPerBar, bpm: b?.bpm ?? successor.track.bpm, residualMs: b?.residualMs,
-        cueInSec: silenceTrim.resolveSilenceTrim(successor.track).cueInSec ?? 0,
-      },
+      a: { ...sideOf(s.a, item.track), endSec: s.endSec, cueInSec: s.aCueInSec },
+      b: { ...sideOf(s.b, successor.track), cueInSec: silenceTrim.resolveSilenceTrim(successor.track).cueInSec ?? 0 },
     });
-    if (!plan) return plain(`${s.why}; too short for the safe transition`);
+    if (!plan) {
+      this.hotMixLog(`Hot Mix: plain crossfade ${s.pairTitle} (${s.why}; too short for the safe transition)`);
+      return;
+    }
     if (!this.upcoming.includes(item) || !this.upcoming.includes(successor) || successor.sent) return;
     const id = randomBytes(4).toString('hex');
     item.safeOut = { id, barSec: plan.barSec, leadSec: plan.leadSec, outCueSec: plan.outCueSec };
     if (plan.inCueSec != null) successor.safeIn = { id, inCueSec: plan.inCueSec };
     // What the mixer buffers (cross_stamps sizes it from the stamps too).
     item.track.crossSec = safeOutPolicy.safeCrossSec(plan);
-    this.noteHotMixExitDrops(item.track);
-    delete item.track.washout;
-    delete item.track.washoutAuto;
-    delete item.track.washoutDelay;
-    delete item.track.loop;
-    delete item.track.loopBar;
-    this.log('mix', `Hot Mix: safe transition ${s.pairTitle} (${s.why}): outgoing bass out over 2 bars of ${plan.barSec}s (bar from the ${plan.source}), cut ${plan.outCueSec}s, ${plan.inCueSec != null ? `incoming at full on its first downbeat, cue-in ${plan.inCueSec}s` : 'incoming at full from its own cue-in'}`);
+    this.dropExitGestures(item.track);
+    this.hotMixLog(
+      `Hot Mix: safe transition ${s.pairTitle} (${s.why}): outgoing bass out with its pot, bar ${plan.barSec}s (from the ${plan.source}), cut ${plan.outCueSec}s, ${plan.inCueSec != null ? `incoming at full on its first downbeat, cue-in ${plan.inCueSec}s` : 'incoming at full from its own cue-in'}`,
+      { seam: 'safe', outId: item.track.id ?? null, inId: successor.track.id ?? null, why: s.why, barSec: plan.barSec, leadSec: plan.leadSec, outCueSec: plan.outCueSec, inCueSec: plan.inCueSec },
+    );
+  }
+
+  // A Hot Mix seam out of this track (the beat mix or the safe transition)
+  // takes its exit gesture back: the mixer stands every gesture down on it. A
+  // washout the DJ asked for is a drop; the controller's own capped-exit
+  // washout (washoutAuto) is not, since nobody asked for it.
+  private dropExitGestures(track: Track) {
+    if (track.washout && !track.washoutAuto) this.noteDrop(track, 'washout', 'hot-mix');
+    if (track.loop) this.noteDrop(track, 'loop', 'hot-mix');
+    delete track.washout;
+    delete track.washoutAuto;
+    delete track.washoutDelay;
+    delete track.loop;
+    delete track.loopBar;
   }
 
   // Say once, when it starts or its reason changes, that New Style Stems are
@@ -3191,9 +3094,9 @@ class Queue {
       successorIneligible: () => this.drainIneligible(successor),
       remainingSec: () => this.remainingUntilItemNeeded(item),
     }) != null) return;
-    // Fork: a Hot Mix show plans this seam itself at the drain, so a clip made
-    // now would be thrown away. If that plan is refused, the drain still
-    // renders the pair there.
+    // A Hot Mix show plans this seam itself at the drain, so a clip made now
+    // would be thrown away. If that plan is refused, the drain still renders
+    // the pair there.
     if (hotMixOf(this.selectionShow(successor)) != null) return;
     const trim = silenceTrim.resolveSilenceTrim(item.track);
     const inTrim = silenceTrim.resolveSilenceTrim(successor.track);
@@ -3530,11 +3433,16 @@ class Queue {
           successor = this.upcoming[this.upcoming.indexOf(item) + 1] ?? null;
           if (successor) {
             pairTiming = this.applyPairStamps(item, successor);
-            await this.planHotMixSeam(item, successor, {
-              trim,
-              endSecs: [itemDurSec || null, trim.cueOutSec, cappedExit ? maxDurationSec : null],
-              boundaryCueSec,
-            });
+            // DJ Hot Mix: only for a successor picked for a Hot Mix show, or
+            // to clear a plan a re-pair left behind; every other seam skips
+            // it whole, so the drain runs as it did without Hot Mix.
+            if (hotMixOf(this.selectionShow(successor)) || item.mixOut || item.safeOut || successor.mixIn || successor.safeIn) {
+              await this.planHotMixSeam(item, successor, {
+                trim,
+                endSecs: [itemDurSec || null, trim.cueOutSec, cappedExit ? maxDurationSec : null],
+                boundaryCueSec,
+              });
+            }
             if (stemBeatsEnabled() && !item.mixOut && item.track.id && successor.track.id
               && !cappedExit && boundaryCueSec == null) {
               try {
@@ -3561,8 +3469,8 @@ class Queue {
               // successor's untrimmed head. A tail trim is checked against the
               // actual outgoing splice before extracting windows.
               const inTrim = silenceTrim.resolveSilenceTrim(successor.track);
-              // A Hot Mix seam owns this seam: no clip is rendered for it
-              // (Fork), and the render clocks are the mixer's need, not the air.
+              // A beat-matched Hot Mix seam owns this seam: no clip is rendered
+              // for it, and the render clocks are the mixer's need, not the air.
               const hotMixOwns = !!item.mixOut;
               const remainingSec = this.remainingUntilItemNeeded(item);
               const seamVeto = stemBeatsSeamVeto({
@@ -3764,10 +3672,10 @@ class Queue {
         // MP3 measured 24 ms early, a FLAC 48 ms late, both corrected by it).
         // So does a track leaving by a Hot Mix seam, whatever set its cue-in:
         // its cue_out counts from where the cue-in was asked, so a landing
-        // moves its end, and the incoming downbeat with it (13 ms early on
-        // air, 15 Nov). A Hot Mix seam whose landing stays unknown stands down
-        // to the safe transition (settleUnknownLanding, J28); dropping the seam
-        // into this item moves its cue-in, so the new one is probed once more.
+        // moves its end, and the incoming downbeat with it (13 ms early, on
+        // air). A Hot Mix seam whose landing stays unknown stands down to the
+        // safe transition (settleUnknownLanding); dropping the seam into this
+        // item moves its cue-in, so the new one is probed once more.
         for (let round = 0; round < 2; round++) {
           const seamCue: LandingSeam | null = item.stemSeam && item.stemCueInSec && item.cueInSec === item.stemCueInSec
             ? 'stem seam'
@@ -3781,7 +3689,7 @@ class Queue {
             // mount is no gate on it.
             source = subsonic.findLibraryFile(item.track) || (item.track.id ? subsonic.getRawStreamUrl(item.track.id) : null);
           } catch { /* no Subsonic config: no probe */ }
-          const probeBudgetMs = cueProbeBudgetMs(this.remainingUntilItemNeeded(item));
+          const probeBudgetMs = cueProbeBudgetMs(this.remainingUntilItemNeeded(item), seamCue);
           const landing: cueLanding.CueLanding = !source
             ? { ok: false, codec: null, reason: 'no source' }
             : probeBudgetMs === 0
@@ -3790,16 +3698,22 @@ class Queue {
           if (landing.ok) {
             clipCueLate = { cueSec, lateSec: landing.lateSec, seam: seamCue };
             const ms = Math.abs(landing.lateSec * 1000).toFixed(1);
-            this.log('mix', seamCue === 'Hot Mix exit'
-              ? `${seamCue} cue-in lands ${landing.lateSec < 0 ? `${ms}ms early` : `+${ms}ms late`} (${landing.codec}) — "${item.track.title}" ends that much ${landing.lateSec < 0 ? 'early' : 'late'}, and the next downbeat moves with it`
-              : landing.lateSec < 0
-                ? `${seamCue} cue-in lands ${ms}ms early (${landing.codec}) — the incoming side starts that much sooner`
-                : `${seamCue} cue-in lands +${ms}ms late (${landing.codec}) — the incoming side waits that much longer`);
+            if (seamCue === 'stem seam') {
+              this.log('mix', landing.lateSec < 0
+                ? `stem seam cue-in lands ${ms}ms early (${landing.codec}) — clip→Y lead lengthened`
+                : `stem seam cue-in lands +${ms}ms late (${landing.codec}) — clip→Y lead shortened`);
+            } else {
+              this.hotMixLog(seamCue === 'Hot Mix exit'
+                ? `${seamCue} cue-in lands ${landing.lateSec < 0 ? `${ms}ms early` : `+${ms}ms late`} (${landing.codec}) — "${item.track.title}" ends that much ${landing.lateSec < 0 ? 'early' : 'late'}, and the next downbeat moves with it`
+                : landing.lateSec < 0
+                  ? `${seamCue} cue-in lands ${ms}ms early (${landing.codec}) — the incoming side starts that much sooner`
+                  : `${seamCue} cue-in lands +${ms}ms late (${landing.codec}) — the incoming side waits that much longer`);
+            }
             break;
           }
           const why = `${landing.codec ?? 'n/a'}: ${landing.reason}`;
           if (unknownLandingAction(seamCue) === 'keep') {
-            this.log('mix', `cue landing unknown (${why}) — ${seamCue} aligned on the stamped cue`);
+            this.log('mix', `cue landing unknown (${why}) — clip→Y aligned on the stamped cue`);
             break;
           }
           const replanned = await this.settleUnknownLanding(item, seamCue, why, {
@@ -3855,8 +3769,8 @@ class Queue {
           const gridVerdict = gridSeamDecision({
             streamed: !localPath,
             stemBlend: !!item.stemBlend,
-            hotMix: hotMixOf(this.selectionShow(item)) != null
-              || (!!pairedSuccessor && hotMixOf(this.selectionShow(pairedSuccessor)) != null),
+            // Hot Mix stamps at either end: the planner owns that timing.
+            hotMix: !!(item.mixOut || item.safeOut || liveMixIn || this.liveSafeIn(item)),
             showFade: !!item.track.showFade,
             durationCapSec: durationCap,
             boundaryCueSec: boundaryCueSec ?? null,
@@ -3897,12 +3811,7 @@ class Queue {
             clipLeadSec: item.stemBlend ? stemBlend.CLIP_SEAM_CROSS_SEC : null,
             // Only while the cue it was probed for is still the live one.
             clipCueLateSec: clipCueLate?.seam === 'stem seam' ? landedLate : null,
-            mixCueLateSec: mixInNow.cueLateSec,
-            mixOut: item.mixOut ?? null,
-            mixOutLateSec: item.mixOut ? landedLate : null,
-            mixIn: mixInNow.mixIn,
-            // A planned seam's fallback rides beside its mix stamps.
-            safeOut: item.safeOut ?? item.mixOut?.safeFallback ?? null,
+            ...hotMixAnnotation(item, mixInNow, landedLate),
           });
         };
         if (trim.cueInSec != null || trim.cueOutSec != null) {
@@ -7851,7 +7760,7 @@ class Queue {
     let idle = !!start.idle;
     const plainStartSec = (end: number) => (idle ? end : Math.max(0, seamStartSec(end, prev, {}, stationCrossSec)));
     const rows = items.map((item) => {
-      const durationSec = this.playableSecOf(item);
+      const durationSec = this.playableSecOf(item, prev);
       let airsInSec: number | null = null;
       if (endSec != null) {
         airsInSec = idle ? endSec + this.ownHiddenDelaySec(item) : seamStartSec(endSec, prev, item, stationCrossSec);

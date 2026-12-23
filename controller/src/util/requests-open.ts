@@ -8,7 +8,7 @@
 // (show.closeRequests: a live set, an album played start to finish). The
 // station check comes first and keeps its existing line.
 //
-// Fork: a DJ Hot Mix show also closes them unless its operator opened them
+// A DJ Hot Mix show also closes them unless its operator opened them
 // (hotMix.closeRequests, on by default; music/hot-mix-policy.ts takesRequests),
 // so the effective switch is show.closeRequests OR the Hot Mix rule, and a Hot
 // Mix show keeps its own line. Same reason, same shape on the wire.
@@ -43,8 +43,8 @@ export type RequestsClosure =
 type ShowLike = { name?: unknown; closeRequests?: unknown; hotMix?: unknown } | null | undefined;
 
 /** A show closes requests only on an explicit `true`: absent or malformed is
- *  open, as every show was before the switch existed. Fork: or a Hot Mix show
- *  that closes them (takesRequests). */
+ *  open, as every show was before the switch existed. Or a Hot Mix show that
+ *  closes them (takesRequests). */
 export function showClosesRequests(show: ShowLike): boolean {
   return show?.closeRequests === true || !takesRequests(show);
 }
@@ -65,9 +65,9 @@ export function anyShowClosesRequests(shows: readonly ShowLike[] | null | undefi
 export function showClosedMessage(show: ShowLike, nextShow?: ShowLike): string {
   const name = typeof show?.name === 'string' ? show.name.replace(/\s+/g, ' ').trim() : '';
   const during = name ? `during ${name}` : 'during this show';
-  // Fork: a Hot Mix show that closes them says it is mixed live.
+  // A Hot Mix show that closes them says it is mixed live.
   if (!takesRequests(show)) {
-    return `${name || 'This show'} is mixed live, track into track. Nothing is prerecorded, so requests are closed until the set ends.`;
+    return `${name || 'This show'} is mixed live, track into track, so requests are closed until the set ends.`;
   }
   if (showClosesRequests(nextShow)) {
     return `Requests are closed ${during}, and the show after it keeps them closed.`;

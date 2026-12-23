@@ -8,10 +8,10 @@
 //     (radio.liq remember_subhttp_grid), and a track read from the library
 //     mount has no such proof, so it keeps today's timing;
 //   - no stem blend: the clip seam owns the exit and is aligned on its own cue;
-//   - not a Hot Mix seam (fork): a seam where either side was picked for a
-//     Hot Mix show is planned by hot-mix-seam.ts on the fork's own grid
-//     (track_grid); two grid sources timing one seam is the bug. Lifted once
-//     the two grids converge;
+//   - no DJ Hot Mix stamp on the item, at either end: the Hot Mix planner
+//     (queue.planHotMixSeam) placed its cut and cue-in on the fitted grid, and
+//     the mixer times that seam from those stamps; a second timing on the same
+//     seam is the bug;
 //   - a cutoff is the track-length cap or the show-boundary cut, when it is
 //     the cue the item ends on. Otherwise the seam must be an ordinary one:
 //     the track carries a cross stamp, no show fade (a boundary cut is a plain
@@ -48,7 +48,7 @@ export interface GridSeamFacts {
   // The drain streams this item (no local path), so the mixer can prove it.
   streamed: boolean;
   stemBlend: boolean;
-  // Either side of the seam was picked for a Hot Mix show (absent = no).
+  // The item carries a DJ Hot Mix stamp (mix or safe, in or out); absent = no.
   hotMix?: boolean;
   showFade: boolean;
   // The length cap's cue when this track runs past it (track-floor capCueOutSec).
