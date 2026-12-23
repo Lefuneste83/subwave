@@ -18,9 +18,9 @@
 // When it recounts: the snapshot is looked at again on a poll once the
 // library committed anything and MIN_RECOUNT_MS passed (every play commits),
 // or after SLOW_TTL_MS, or at once when the Hot Mix shows changed. A look
-// first reads the inputs' key (row counts, newest grid and structure, stems,
-// the stored tempos, the shows, the grid switches), a few index scans, and
-// recounts only when it moved.
+// first reads the inputs' key (every grid's and structure's stamp, stems,
+// the stored tempos, the shows, the grid switches), in pages, and recounts only
+// when it moved.
 
 import { createHash } from 'node:crypto';
 import * as db from './library-db.js';
@@ -160,14 +160,30 @@ export async function countTransitionReadiness(now = Date.now()): Promise<Transi
   };
 }
 
+// One value for a table's rows, read a page at a time: no covering index names
+// what moves in a stored grid (a drop or kicks keep its revision), and one
+// aggregate over rows of 5 KB would hold the event loop for the whole table.
+const KEY_PAGE = 500;
+async function rowsKey(table: string, columns: string): Promise<string> {
+  const stmt = db.requireDb().prepare(`SELECT rowid AS pos, ${columns} AS v FROM ${table} WHERE rowid > ? ORDER BY rowid LIMIT ${KEY_PAGE}`);
+  const hash = createHash('sha256');
+  const pause = sliceYielder();
+  for (let after = 0; ;) {
+    const rows = stmt.all(after) as Array<{ pos: number; v: string }>;
+    for (const r of rows) hash.update(`${r.pos} ${r.v}\n`);
+    if (rows.length < KEY_PAGE) return hash.digest('base64');
+    after = rows[rows.length - 1].pos;
+    if (pause.due()) await pause.now();
+  }
+}
+
 // What the count reads, cheaply: a recount runs only when this moved.
-function inputsKey(showsKey: string): string {
-  const d = db.requireDb();
-  const one = (sql: string) => JSON.stringify(Object.values(d.prepare(sql).get() as object));
+async function inputsKey(showsKey: string): Promise<string> {
+  const one = (sql: string) => JSON.stringify(Object.values(db.requireDb().prepare(sql).get() as object));
   return [
     one('SELECT COUNT(*), MAX(rowid), TOTAL(bpm), SUM(stems_at IS NOT NULL) FROM tracks'),
-    one('SELECT COUNT(*), MAX(measured_at), SUM(status = \'ready\'), TOTAL(length(grid_blob)) FROM whole_track_beat_grids'),
-    barStructuresReady() ? one('SELECT COUNT(*), MAX(measured_at), SUM(status = \'ok\') FROM track_bar_structures') : 'no structures',
+    await rowsKey('whole_track_beat_grids', "revision || ' ' || COALESCE(length(grid_blob), length(grid_json)) || ' ' || COALESCE(status, '')"),
+    barStructuresReady() ? await rowsKey('track_bar_structures', "stamp || ' ' || status") : 'no structures',
     showsKey,
     String(hotMixGridsEnabled()),
   ].join('|');
@@ -183,7 +199,7 @@ async function refresh(): Promise<void> {
   const now = Date.now();
   const token = db.changeToken();
   const showsKey = showsKeyOf(hotMixShows());
-  const key = inputsKey(showsKey);
+  const key = await inputsKey(showsKey);
   if (snap && snap.key === key && now - Date.parse(snap.value.computedAt) < SLOW_TTL_MS) {
     snap = { ...snap, token, at: now };
     return;
