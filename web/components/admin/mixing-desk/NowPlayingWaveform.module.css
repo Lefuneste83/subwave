@@ -394,73 +394,36 @@
   text-shadow: 0 1px 2px var(--ink);
 }
 
+/* "Now": a hairline between two arrowheads that point at each other. Nothing
+   here may cover, blur or bend the waveform beside the line, which is what the
+   operator reads it against. */
 .playhead {
   position: absolute;
   z-index: 3;
-  inset-block: 0;
+  inset-block: -7px;
   left: 25%;
-  width: 5px;
+  width: 13px;
   transform: translateX(-50%);
   pointer-events: none;
-  background: var(--bg);
+  filter: drop-shadow(0 0 1px var(--bg)) drop-shadow(0 0 1px var(--bg));
 }
 
 .playhead::before {
   position: absolute;
-  inset-block: 0;
+  inset-block: 7px;
   left: 50%;
-  width: 2px;
+  width: 1.5px;
   transform: translateX(-50%);
   background: var(--ink);
   content: '';
 }
 
+/* One shape for both arrowheads: the path between them has no width. Ink, not
+   accent, which the beat ticks under them already use. */
 .playhead::after {
   position: absolute;
-  top: 0;
-  left: 50%;
-  width: 10px;
-  height: 10px;
-  transform: translateX(-50%);
-  border: 2px solid var(--bg);
-  border-radius: 50%;
-  background: var(--accent);
-  content: '';
-}
-
-/* The playhead where Liquid Glass may draw (PlayheadLens.tsx). */
-.playheadGlass {
-  position: absolute;
-  z-index: 3;
-  inset-block: -4px;
-  left: 25%;
-  width: 40px;
-  transform: translateX(-50%);
-  pointer-events: none;
-}
-
-.lens,
-.lensGlass,
-.lensPicture {
-  position: absolute;
   inset: 0;
-  display: block;
-}
-
-.lensPicture {
-  width: 100%;
-  height: 100%;
-}
-
-.lensGlass { border-radius: 20px; }
-
-.lensNeedle {
-  position: absolute;
-  z-index: 2;
-  inset-block: 5px;
-  left: 50%;
-  width: 2px;
-  transform: translateX(-50%);
   background: var(--ink);
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--bg) 70%, transparent);
+  clip-path: polygon(0 0, 100% 0, 50% 9px, 50% calc(100% - 9px), 100% 100%, 0 100%, 50% calc(100% - 9px), 50% 9px);
+  content: '';
 }
