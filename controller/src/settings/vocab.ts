@@ -61,7 +61,7 @@ import {
 } from '../schemas/settings.js';
 import { EMBEDDING_PROVIDER_IDS, LLM_PROVIDER_IDS } from '../schemas/providers.js';
 import { REASONING_EFFORTS, isReasoningEffort } from '../schemas/reasoning.js';
-import { validateCallModels } from '../schemas/llm-call-models.js';
+import { MODEL_ID_MAX, validateCallModels } from '../schemas/llm-call-models.js';
 import { validateLlmBodyParams } from './compat-params.js';
 import { normalizeCorrectionLanguage, validateCorrectionLanguageStrict } from '../audio/correction-language.js';
 
@@ -348,7 +348,7 @@ export function applyLlmLegPatch(target: Record<string, unknown>, patch: unknown
   }
   if (l.model !== undefined) {
     const v = String(l.model).trim();
-    if (v.length > 100) throw new Error(`${label}.model must be 0-100 chars`);
+    if (v.length > MODEL_ID_MAX) throw new Error(`${label}.model must be 0-${MODEL_ID_MAX} chars`);
     target.model = v;
   }
   if (l.compatibleMode !== undefined) {
