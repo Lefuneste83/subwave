@@ -677,6 +677,15 @@ export function repairShowTags(raw: unknown): string[] | undefined {
  *  out-of-bounds or unreadable step or phrase length as the default. Also how the planner
  *  reads a resolved show (music/hot-mix-policy.ts), so the two can never
  *  disagree about what a saved show means. */
+// Fork: this station's earlier Hot Mix stored `preferPhraseReady` only when on,
+// beside a block whose other settings were always written out. Such a block
+// without the field says off, and reading it as on would also save it as on,
+// so a return to that build would come back with a changed show.
+const EARLIER_HOT_MIX_KEYS = ['enabled', 'maxStepPct', 'curve', 'closeRequests', 'phraseBars', 'phraseMix'] as const;
+function leftOutWhenOff(rec: { [K in keyof HotMixConfig]?: unknown }): boolean {
+  return rec.preferPhraseReady === undefined && EARLIER_HOT_MIX_KEYS.every((k) => rec[k] !== undefined);
+}
+
 export function repairHotMix(raw: unknown): HotMixConfig {
   const rec = (raw && typeof raw === 'object' ? raw : {}) as { [K in keyof HotMixConfig]?: unknown };
   const step = Number(numberLike(rec.maxStepPct));
@@ -700,7 +709,7 @@ export function repairHotMix(raw: unknown): HotMixConfig {
     closeRequests: rec.closeRequests !== false,
     phraseBars: isPhraseBars(phraseBars) ? phraseBars : HOT_MIX_PHRASE_BARS_DEFAULT,
     phraseMix: rec.phraseMix !== false,
-    preferPhraseReady: rec.preferPhraseReady !== false,
+    preferPhraseReady: rec.preferPhraseReady !== false && !leftOutWhenOff(rec),
   };
 }
 
