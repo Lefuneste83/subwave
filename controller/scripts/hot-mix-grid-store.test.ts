@@ -88,3 +88,34 @@ test('no stored grid, or grids switched off: no side', async () => {
     await settings.update({ audio: { wholeTrackBeatGrids: true } });
   }
 });
+
+// Fork: `track_grid.applied` 1 or 2 means the library wrote the grid's tempo
+// over tracks.bpm and kept the head's own beside it.
+test('a grid held for its coverage is judged on the head tempo that was kept, not on the tempo it wrote itself', async () => {
+  const library = await import('../src/music/library.js');
+  const { countHotMixTempos, clearHotMixTempoMemo } = await import('../src/music/hot-mix-grid.js');
+  const { countTransitionReadiness } = await import('../src/music/transition-readiness.js');
+  await library.load();
+  // Off-beat detections through the last third: coverage under the gate, 120 BPM.
+  const noisy = beatsMs.flatMap((t, i) => (i > 170 ? [t, t + 185] : [t]));
+  const over = { ...grid, beatsMs: noisy, downbeatsMs: beatsMs.filter((_, i) => i % 4 === 0) };
+  const seed = (id: string, applied: number, stored: number, head: number | null) => {
+    db.upsertTrackMeta(id, { title: id, artist: 'Fixture', fileSize: BYTES });
+    db.upsertTrackAnalysis(id, { bpm: stored, musicalKey: '8A', loudnessLufs: -9, source: 'full' } as never);
+    store(id, over, `rev-${id}`);
+    sql().prepare(`INSERT INTO track_grid (track_id, status, version, measured_at, applied, head_bpm) VALUES (?, 'ok', 1, '2026-01-01', ?, ?)`).run(id, applied, head);
+  };
+  seed('other-level', 2, 120, 80);   // the head hears another pulse
+  seed('no-head', 2, 120, null);
+  seed('refined', 1, 120, 117.5);    // the head agrees
+  seed('plain', 0, 117.5, null);     // nothing written: the stored tempo is the head's
+  clearHotMixTempoMemo();
+  const want = { 'other-level': null, 'no-head': null, refined: 120, plain: 120 };
+  const { tempos } = await countHotMixTempos();
+  for (const [id, bpm] of Object.entries(want)) {
+    assert.equal(library.mixTempoFor({ id, bpm: 120 }), bpm, `the picks: ${id}`);
+    assert.equal(tempos.get(id) ?? null, bpm, `the show editor's count: ${id}`);
+  }
+  const out = (await countTransitionReadiness()).tiers.find((t) => t.tier === 'out')!;
+  assert.equal(out.parts.find((p) => p.part === 'grid-held')?.tracks, 2, 'the transitions count');
+});

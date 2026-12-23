@@ -8,8 +8,7 @@
 // Fails toward the order it was given: with no library database every candidate
 // is tier 2, and a list of one tier keeps its order.
 
-import { hotMixHeadBpm, hotMixStructureFor, hotMixStructureKey } from './hot-mix-grid.js';
-import * as library from './library.js';
+import { hotMixHeadFor, hotMixStructureFor, hotMixStructureKey } from './hot-mix-grid.js';
 import { resolveSilenceTrim } from './silence-trim.js';
 import { phraseReadyVerdict, type PhraseReadyTier } from './phrase-ready-policy.js';
 
@@ -30,7 +29,7 @@ export function phraseReadyTierOf(track: unknown, bars: number): PhraseReadyTier
   const id = typeof c?.id === 'string' ? c.id : '';
   if (!id) return 2;
   try {
-    const head = hotMixHeadBpm(library.storedBpm(id), c!.bpm);
+    const head = hotMixHeadFor(id, c!.bpm);
     const measured = hotMixStructureKey(id, head);
     if (measured == null) return 2;
     // The cue-in the queue plans the seam with: the trim of the track as a

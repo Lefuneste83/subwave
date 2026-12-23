@@ -29,7 +29,7 @@
 
 import type { TimingTempoFacts } from '../timing-tempo-policy.js';
 import type Database from 'better-sqlite3';
-import { requireDb } from './handle.js';
+import { requireDb, statementFor } from './handle.js';
 import { gridDecision, shiftedSegments } from '../grid-policy.js';
 import { gridPolicyOptions } from '../grid-policy-options.js';
 
@@ -313,6 +313,16 @@ export function gridHeadTempo(id: string, d: Database.Database = requireDb()): n
   ).get(id) as { head: number | null } | undefined;
   const v = r?.head;
   return v != null && Number.isFinite(v) && v > 0 ? v : null;
+}
+
+// The same head for the readers that judge many tracks (hot-mix-grid.ts
+// hotMixHeadFor and its library-wide pages): `t` is tracks, `h` its track_grid
+// row. `kept` says the stored tempo is a grid's, so nothing may stand in for a
+// head that was not kept.
+export const GRID_HEAD_SQL = 'CASE WHEN h.applied IN (1, 2) THEN h.head_bpm ELSE t.bpm END';
+export function gridHeadRow(id: string): { head: number | null; kept: number } | undefined {
+  return statementFor(`SELECT ${GRID_HEAD_SQL} AS head, COALESCE(h.applied IN (1, 2), 0) AS kept
+    FROM tracks t LEFT JOIN track_grid h ON h.track_id = t.id WHERE t.id = ?`).get(id) as { head: number | null; kept: number } | undefined;
 }
 
 export function getGrid(id: string, d: Database.Database = requireDb()): TrackGrid | null {

@@ -57,7 +57,8 @@ import { MIN_BEATS_PER_BAR, hotMixSideOf, type HotMixGridSide } from './hot-mix-
 import type { SeamSide } from './hot-mix-seam.js';
 import { barStructureOwed, readBarStructure, trustedBarLine, type BarStructureRead } from './bar-structure.js';
 import { barStructureRow } from './library-db/bar-structure.js';
-import { getDbNonce } from './library-db/handle.js';
+import { gridHeadRow } from './library-db/grid.js';
+import { getDb, getDbNonce } from './library-db/handle.js';
 import { sliceYielder } from '../util/slice-yielder.js';
 
 export { HOT_MIX_GRID_OPTIONS, MIN_BEATS_PER_BAR, hotMixSideOf, type HotMixGridSide } from './hot-mix-side.js';
@@ -73,10 +74,24 @@ export function safeSideOf(g: HotMixGridSide, trackBpm: unknown): SeamSide | { b
   return { ...g.side, segments: g.line, beatsPerBar: beatsPerBar != null && beatsPerBar < MIN_BEATS_PER_BAR ? 4 : beatsPerBar };
 }
 
-// The head tempo a side is judged against: the library row's stored tempo,
-// else the track's own. One rule for the planner and the picks.
+// The head tempo a side is judged against: the library row's, else the
+// track's own. One rule for the planner and the picks.
 export function hotMixHeadBpm(recordBpm: unknown, trackBpm?: unknown): number | null {
   return Number(recordBpm ?? trackBpm) || null;
+}
+
+// Fork: the same for one track, read now. This library writes an applied grid's
+// tempo over tracks.bpm and keeps the head's beside it (library-db/grid.ts), and
+// the policy's refinement asks whether the head agrees with the grid: against
+// tracks.bpm the grid would agree with itself, and every tempo held for its
+// coverage would pass. Never throws.
+export function hotMixHeadFor(trackId: string | null | undefined, trackBpm?: unknown): number | null {
+  try {
+    const row = trackId && getDb() ? gridHeadRow(trackId) : undefined;
+    return row?.kept ? hotMixHeadBpm(row.head) : hotMixHeadBpm(row?.head, trackBpm);
+  } catch {
+    return hotMixHeadBpm(trackBpm);
+  }
 }
 
 // The side of a track's grid evidence (null: no ready grid).

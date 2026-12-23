@@ -26,6 +26,7 @@ import { createHash } from 'node:crypto';
 import * as db from './library-db.js';
 import * as settings from '../settings.js';
 import { hotMixOf } from './hot-mix-policy.js';
+import { GRID_HEAD_SQL } from './library-db/grid.js';
 import { barStructuresReady } from './library-db/bar-structure.js';
 import { readBarStructure, trustedBarLine } from './bar-structure.js';
 import { CURRENT_GRID_SQL } from './beat-grid-coverage.js';
@@ -44,6 +45,7 @@ const SLOW_TTL_MS = 30 * 60_000;
 interface Row extends GridEvidenceRow {
   id: string;
   bpm: number | null;
+  head: number | null;
   stems: number;
   current: number | null;
   status: string | null;
@@ -54,12 +56,13 @@ interface Row extends GridEvidenceRow {
 
 // One chunk of the pass, after `id`: the structure's bars are read later, and
 // only for a track whose verdict needs them.
-const rowsSql = (structures: boolean) => `SELECT t.id AS id, t.bpm AS bpm, (t.stems_at IS NOT NULL) AS stems, t.file_size AS bytes,
+const rowsSql = (structures: boolean) => `SELECT t.id AS id, t.bpm AS bpm, ${GRID_HEAD_SQL} AS head, (t.stems_at IS NOT NULL) AS stems, t.file_size AS bytes,
     (${CURRENT_GRID_SQL}) AS current, g.status AS status, g.revision, g.grid_json AS gridJson, g.grid_blob AS gridBlob,
     g.encoding_version AS encodingVersion, g.source_bytes AS sourceBytes,
     ${structures ? 's.stamp AS s_stamp, s.status AS s_status, s.reason AS s_reason' : 'NULL AS s_stamp, NULL AS s_status, NULL AS s_reason'}
   FROM tracks t
   LEFT JOIN whole_track_beat_grids g ON g.track_id = t.id
+  LEFT JOIN track_grid h ON h.track_id = t.id
   ${structures ? 'LEFT JOIN track_bar_structures s ON s.track_id = t.id' : ''}
   WHERE t.id > ? ORDER BY t.id LIMIT ?`;
 
@@ -68,7 +71,7 @@ const rowsSql = (structures: boolean) => `SELECT t.id AS id, t.bpm AS bpm, (t.st
 let verdicts = new Map<string, { key: string; value: Readiness }>();
 
 function judge(r: Row): Readiness {
-  const head = hotMixHeadBpm(r.bpm);
+  const head = hotMixHeadBpm(r.head);
   const evidence = hotMixGridsEnabled() && r.revision ? gridEvidenceOf(r.id, r) : null;
   if (!evidence) {
     const grid = hotMixGridsEnabled() && r.current && r.status === 'sparse' ? 'sparse' : 'none';
@@ -91,7 +94,7 @@ function judge(r: Row): Readiness {
 
 function verdictOf(r: Row, next: typeof verdicts): Readiness {
   const key = createHash('sha256').update(JSON.stringify([
-    hotMixGridsEnabled(), r.revision, r.current, r.status, r.bytes, r.sourceBytes, r.bpm, r.s_stamp, r.s_status, r.s_reason, storedBytes(r),
+    hotMixGridsEnabled(), r.revision, r.current, r.status, r.bytes, r.sourceBytes, r.head, r.s_stamp, r.s_status, r.s_reason, storedBytes(r),
   ])).digest('base64');
   const known = verdicts.get(r.id);
   const value = known?.key === key ? known.value : judge(r);

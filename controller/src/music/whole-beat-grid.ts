@@ -32,7 +32,7 @@ import { decodeWholeBeatGrid, encodeWholeBeatGrid, parseStoredWholeBeatGrid } fr
 import { damageHolds, damageVerdictOf, decodeErrorOf, type GridDecodeError } from './beat-grid-damage-policy.js';
 import { recordGridDamage } from './beat-grid-damage.js';
 import { stemBeatsDanceGenres } from './stem-beats-eligibility.js';
-import { getDb, getDbNonce, getTrackLite, requireDb, statementFor, stemBeatsCuesReady, barStructuresReady } from './library-db.js';
+import { GRID_HEAD_SQL, getDb, getDbNonce, getTrackLite, gridHeadTempo, requireDb, statementFor, stemBeatsCuesReady, barStructuresReady } from './library-db.js';
 import { clearTransitionRefreshDue } from './library-db/tracks.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 import * as subsonic from './subsonic.js';
@@ -227,7 +227,7 @@ export function gridEvidenceRowFor(trackId: string): GridEvidenceRow | undefined
 }
 
 // One page of the library tracks holding a stored grid, in track id order
-// after `afterId`, with each evidence row and stored tempo (tracks.bpm), for a
+// after `afterId`, with each evidence row and head tempo, for a
 // whole-library count (hot-mix-grid.ts hotMixTempoCensus). Paged, never an
 // open iterator: the count yields between pages, and better-sqlite3 refuses
 // every other statement while an iterator is open. Empty while the switch is
@@ -235,8 +235,8 @@ export function gridEvidenceRowFor(trackId: string): GridEvidenceRow | undefined
 export function storedGridEvidencePage(afterId: string, limit: number): Array<GridEvidenceRow & { trackId: string; headBpm: number | null }> {
   if (!hotMixGridsEnabled() || !getDb()) return [];
   return requireDb().prepare(`
-    SELECT t.id AS trackId, t.bpm AS headBpm, ${EVIDENCE_COLUMNS}
-    FROM whole_track_beat_grids g JOIN tracks t ON t.id = g.track_id
+    SELECT t.id AS trackId, ${GRID_HEAD_SQL} AS headBpm, ${EVIDENCE_COLUMNS}
+    FROM whole_track_beat_grids g JOIN tracks t ON t.id = g.track_id LEFT JOIN track_grid h ON h.track_id = t.id
     WHERE g.track_id > ? ORDER BY g.track_id LIMIT ?
   `).all(afterId, limit) as Array<GridEvidenceRow & { trackId: string; headBpm: number | null }>;
 }
@@ -686,10 +686,11 @@ function evidenceDueFor(grid: WholeTrackBeatGrid, headBpm: number | null, fit = 
   return line ? { line, drop, kicks } : null;
 }
 
-// The track's head tempo (tracks.bpm), the trust rules' optional reference.
+// The track's head tempo (library-db/grid.ts: the kept one where a grid was
+// written over it), the trust rules' optional reference.
 function headBpmOf(trackId: string): number | null {
   try {
-    return getTrackLite(trackId)?.bpm ?? null;
+    return gridHeadTempo(trackId);
   } catch {
     return null;
   }

@@ -33,7 +33,7 @@ import * as safeOutPolicy from '../music/safe-out-policy.js';
 import * as percussionPhase from '../music/percussion-phase.js';
 import { STORED_MIN_SEC, seamPhaseOf } from '../music/percussion-phase-policy.js';
 import { hotMixOf } from '../music/hot-mix-policy.js';
-import { hotMixHeadBpm, hotMixStructureFor, safeSideOf, type HotMixGridSide, type HotMixTrack } from '../music/hot-mix-grid.js';
+import { hotMixHeadFor, hotMixStructureFor, safeSideOf, type HotMixGridSide, type HotMixTrack } from '../music/hot-mix-grid.js';
 import { planPhraseSeam, type PhraseSeam } from '../music/phrase-mix-policy.js';
 import * as hotMixAirtime from './hot-mix-airtime.js';
 import * as cueLanding from '../music/cue-landing.js';
@@ -2656,19 +2656,13 @@ class Queue {
   }
 
   // One track of a Hot Mix seam: its fitted grid as music/hot-mix-grid.ts
-  // allows, against its head tempo (tracks.bpm), and the bars measured on it.
+  // allows, against its head tempo (hotMixHeadFor), and the bars measured on it.
   // Never throws.
   private hotMixTrackFor(track: Track): HotMixTrack {
     const none = (reason: string) => ({ side: { ok: false as const, reason }, structure: { ok: false as const, reason } });
     if (!track.id) return none('a track outside the library');
-    let head: number | null = null;
     try {
-      head = hotMixHeadBpm(library.get(track.id)?.bpm, track.bpm);
-    } catch {
-      head = hotMixHeadBpm(track.bpm);
-    }
-    try {
-      return this._hotMixTrackFor(track.id, head);
+      return this._hotMixTrackFor(track.id, hotMixHeadFor(track.id, track.bpm));
     } catch (err) {
       return none(`beat grid unreadable (${(err as Error).message})`);
     }

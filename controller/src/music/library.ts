@@ -22,7 +22,7 @@ import { clearWalk } from './library-walk.js';
 import { timingTempoUnknown } from './timing-tempo-policy.js';
 import * as settings from '../settings.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
-import { hotMixHeadBpm, hotMixTempoFor } from './hot-mix-grid.js';
+import { hotMixHeadFor, hotMixTempoFor } from './hot-mix-grid.js';
 
 let loaded = false;
 
@@ -219,12 +219,6 @@ export function bpmKeyFor(track: any): { bpm: number | null; key: string | null;
   };
 }
 
-// The library row's tempo, null before the library is loaded: get(id)?.bpm
-// without the rest of the row.
-export function storedBpm(id: string): number | null {
-  return loaded ? db.getTrackBpm(id) : null;
-}
-
 // The tempo a DJ Hot Mix judgement may use (music/hot-mix-policy.ts
 // mixTempoOf): the fitted whole-track grid's, when the policy trusts it for
 // Hot Mix (music/hot-mix-grid.ts, the side the seam planner reads), never the
@@ -232,7 +226,7 @@ export function storedBpm(id: string): number | null {
 // library row, no id, or no trusted grid.
 export function mixTempoFor(track: any): number | null {
   if (!loaded || !track?.id) return null;
-  return hotMixTempoFor(track.id, hotMixHeadBpm(storedBpm(track.id), track.bpm));
+  return hotMixTempoFor(track.id, hotMixHeadFor(track.id, track.bpm));
 }
 
 // Whether on-air timing must treat this track's stored tempo as unknown

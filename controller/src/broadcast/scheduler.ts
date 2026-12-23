@@ -43,7 +43,7 @@ import { noteCoastReloaded, noteCoastWritten } from './off-coast-policy.js';
 import { autoPlaylistRefreshCron, createAutoPlaylistRefreshRunner } from './auto-playlist-maintenance.js';
 import { hotMixSafeBuilt, reloadAutoPlaylist } from './liquidsoap-control.js';
 import { hotMixOf } from '../music/hot-mix-policy.js';
-import { hotMixGridFor, hotMixHeadBpm, safeSideOf } from '../music/hot-mix-grid.js';
+import { hotMixGridFor, hotMixHeadFor, safeSideOf } from '../music/hot-mix-grid.js';
 import { planSafeOut } from '../music/safe-out-policy.js';
 import * as session from './session.js';
 import { withoutStandIns } from './stand-in-policy.js';
@@ -708,7 +708,7 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
     if (safeCoast) {
       const ends = [knownDurationSec(t), trim.cueOutSec, capCue].filter((x): x is number => typeof x === 'number' && x > 0);
       const side = t.id
-        ? hotMixGridFor(t.id, hotMixHeadBpm(library.get(t.id)?.bpm, t.bpm))
+        ? hotMixGridFor(t.id, hotMixHeadFor(t.id, t.bpm))
         : { ok: false as const, reason: 'a track outside the library' };
       const plan = ends.length
         ? planSafeOut({ a: { ...safeSideOf(side, t.bpm), endSec: Math.min(...ends), cueInSec: trim.cueInSec } })
