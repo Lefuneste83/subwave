@@ -1380,16 +1380,12 @@ export async function load() {
       beatThisTempo: stored.audio?.beatThisTempo === true,
       // Likewise (music/timing-tempo-policy.ts).
       unknownTempoTiming: stored.audio?.unknownTempoTiming === true,
-      // Likewise: absent or malformed is off, every seam's beat phase the
-      // live check's alone (music/percussion-phase-policy.ts).
+      // The earlier Hot Mix's three switches: read by nothing, kept so a
+      // return to that build finds them (settings/defaults.ts).
       percussionPhaseStored: stored.audio?.percussionPhaseStored === true,
-      // On unless a stored false turns it off (music/hot-mix-bars-policy.ts):
-      // absent or malformed is the default.
       hotMixTrustedBarsOnly: typeof stored.audio?.hotMixTrustedBarsOnly === 'boolean'
         ? stored.audio.hotMixTrustedBarsOnly
         : DEFAULTS.audio.hotMixTrustedBarsOnly,
-      // Off unless a stored true turns it on (music/hot-mix-bars-policy.ts):
-      // absent or malformed is off.
       hotMixFourBeatBarsOnly: stored.audio?.hotMixFourBeatBarsOnly === true,
     },
     transitions: {

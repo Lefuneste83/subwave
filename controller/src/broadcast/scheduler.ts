@@ -31,7 +31,7 @@ import { queue } from './queue.js';
 import { createPoolBuilder } from './auto-pool.js';
 import { applyTrackFloor, capCueOutSec, trackLengthSeconds } from '../music/track-floor.js';
 import { purgeSummary, runScheduledOrphanPurge } from '../music/orphan-purge.js';
-import { allTrackIdsOrdered, getGrid } from '../music/library-db.js';
+import { allTrackIdsOrdered } from '../music/library-db.js';
 import { airableAnchorTracks, coastFloor, COAST_MIN_SEC, pickFilters, rotationCoast, rotationOrder, showNoRepeatGuard, strictShowFiltersSliced } from '../music/show-recency.js';
 import type { EnforcedFilters } from '../music/filter-coverage-policy.js';
 import { knownDurationSec } from './queue/pure.js';

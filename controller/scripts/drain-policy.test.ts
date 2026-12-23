@@ -259,7 +259,7 @@ assert.equal(drainAction({ pairDrain: true, hasSuccessor: false, remainingSec: s
 // a Hot Mix seam's ceiling leaves that read a wide margin, and a stem seam
 // keeps its own 2 s.
 assert.ok(HOT_MIX_CUE_PROBE_TIMEOUT_MS >= 3 * 2010, 'the Hot Mix ceiling clears the slowest measured probe three times over');
-assert.equal(CUE_PROBE_TIMEOUT_MS, 2000, 'a stem seam keeps its ceiling');
+assert.equal(CUE_PROBE_TIMEOUT_MS, 8000, 'Fork: a stem seam waits as long for the same slow read');
 assert.equal(cueProbeBudgetMs(600), CUE_PROBE_TIMEOUT_MS, 'the default seam is the stem seam');
 assert.equal(cueProbeBudgetMs(600, 'stem seam'), CUE_PROBE_TIMEOUT_MS);
 assert.equal(cueProbeBudgetMs(600, 'Hot Mix'), HOT_MIX_CUE_PROBE_TIMEOUT_MS);

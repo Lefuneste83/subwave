@@ -320,25 +320,6 @@ export function getGrid(id: string, d: Database.Database = requireDb()): TrackGr
   return r ? toGrid(r) : null;
 }
 
-// What hot-mix-policy.ts mixTempoOf reads of one track: its stored tempo and
-// its grid row's state. One primary-key read; null when the track has no
-// library row. Typed here, the policy's MixTempoFacts.
-export interface MixTempoRow {
-  bpm: number | null;
-  grid: { status: GridStatus; applied: GridApplied } | null;
-}
-
-const appliedOf = (v: number | null): GridApplied => (v === 1 ? 1 : v === 2 ? 2 : v === -1 ? -1 : 0);
-
-export function mixTempoFacts(id: string): MixTempoRow | null {
-  const r = requireDb().prepare(
-    `SELECT t.bpm AS bpm, g.status AS g_status, g.applied AS g_applied
-     FROM tracks t LEFT JOIN track_grid g ON g.track_id = t.id WHERE t.id = ?`,
-  ).get(id) as { bpm: number | null; g_status: GridStatus | null; g_applied: number | null } | undefined;
-  if (!r) return null;
-  return { bpm: r.bpm, grid: r.g_status == null ? null : { status: r.g_status, applied: appliedOf(r.g_applied) } };
-}
-
 // The grid facts music/timing-tempo-policy.ts judges a stored tempo by.
 export function timingTempoFacts(id: string): TimingTempoFacts | null {
   const r = requireDb().prepare(
@@ -346,19 +327,6 @@ export function timingTempoFacts(id: string): TimingTempoFacts | null {
      FROM tracks t LEFT JOIN track_grid g ON g.track_id = t.id WHERE t.id = ?`,
   ).get(id) as TimingTempoFacts | undefined;
   return r ?? null;
-}
-
-// Every applied grid's MixTempoRow, for the show editor's Hot Mix count: one
-// pass, by id. Only an applied grid (status ok) gives a mix tempo, so no other
-// track needs a row here.
-export function measuredMixTempoFacts(): Map<string, MixTempoRow> {
-  const rows = requireDb().prepare(
-    `SELECT g.track_id AS id, t.bpm AS bpm
-     FROM track_grid g JOIN tracks t ON t.id = g.track_id WHERE g.status = 'ok' AND g.applied = 1`,
-  ).all() as Array<{ id: string; bpm: number | null }>;
-  const out = new Map<string, MixTempoRow>();
-  for (const r of rows) out.set(r.id, { bpm: r.bpm, grid: { status: 'ok', applied: 1 } });
-  return out;
 }
 
 // Every measured grid, for the dry-run report: (id, grid).

@@ -15,7 +15,7 @@ import { warnLimiter, type WarnLimiter } from '../util/warn-limiter.js';
 import * as subsonic from '../music/subsonic.js';
 import * as mix from '../music/mix.js';
 import { planStemBeatsPair } from '../music/stem-beats-pair.js';
-import { cachedWholeBeatGrid, prepareStemPairEvidence, prepareQueuedWholeBeatGrid, prioritizeQueuedWholeBeatGrid, wholeBeatGridEnabled, wholeBeatGridPrepareEnabled, wholeBeatGridShadow } from '../music/whole-beat-grid.js';
+import { cachedWholeBeatGrid, prepareStemPairEvidence, prepareQueuedWholeBeatGrid, prioritizeQueuedWholeBeatGrid, wholeBeatGridEnabled, wholeBeatGridPrepareEnabled } from '../music/whole-beat-grid.js';
 import { cancelAnalyzerJobWait } from '../music/analyzer-job-slot.js';
 import { quietOnlyEnabled } from '../music/analyze-quiet-pure.js';
 import { bulkPassRunning } from '../music/tagger-lock.js';

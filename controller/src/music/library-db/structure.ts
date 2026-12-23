@@ -6,8 +6,9 @@
 // leaves after its last hard kick + N bars, the incoming one enters N bars
 // before its first hard kick, its bass punched in on that kick. The points are
 // rules over these arrays (music/structure-policy.ts), not stored: a rule
-// change re-reads nothing. Only a Hot Mix show's opt-in phrase mix reads them
-// (music/phrase-mix-policy.ts), so the facet alone changes nothing on air.
+// change re-reads nothing. Hot Mix reads the structure measured on its own
+// whole-track grids instead (music/bar-structure.ts); this one serves
+// `npm run grid-apply` and structure-report, and changes nothing on air.
 //
 // Per bar of the track's own beat grid (library-db/grid.ts) the analyzer
 // measures (analyze_worker.facet_structure), levels in dB against the track's
@@ -61,7 +62,7 @@
 import type Database from 'better-sqlite3';
 import { requireDb } from './handle.js';
 import { parseSegments, phaseSourceOrNull, type GridSegment } from './grid.js';
-import { GRID_WRITE_GATE, barsRevoked, gridDecision, kickLineKey, structureLineOf, type GridPolicyOptions } from '../grid-policy.js';
+import { gridDecision, kickLineKey, type GridPolicyOptions } from '../grid-policy.js';
 import { gridPolicyOptions } from '../grid-policy-options.js';
 
 // The analyzer's structure answer version (analyze_worker.STRUCTURE_VERSION).
@@ -169,9 +170,9 @@ export function ensureStructureTable(d: Database.Database): void {
 
 // The stored percussion phase's columns (percussion-phase-policy.ts): the
 // head and tail windows as JSON, the structure's grid line and measured_at
-// it was measured on, and when. Written only by `npm run perc-phase`
-// (writeStoredPhase); a structure re-measured or a grid changed since leaves
-// it unread (storedPhaseOf), never stale.
+// it was measured on, and when. Written by the `perc-phase` command of the
+// station's earlier Hot Mix and kept for a return to it: nothing here reads or
+// writes them (today's phase is on track_bar_structures).
 export const PERC_COLUMNS = ['perc_json', 'perc_grid_at', 'perc_structure_at', 'perc_measured_at'] as const;
 
 // The facet derivation's view of this table and of the grid it needs, as
@@ -359,121 +360,9 @@ function toStructure(r: StructureRow): TrackStructure {
   };
 }
 
-// The stored percussion phase of one track, as written (null: no structure
-// row). percussion-phase-policy.ts storedPhaseOf decides whether it is read.
-export function getStoredPhaseRow(id: string, d: Database.Database = requireDb()):
-  { json: string | null; gridAt: string | null; structureAt: string | null; measuredAt: string | null } | null {
-  const r = d.prepare('SELECT perc_json, perc_grid_at, perc_structure_at, perc_measured_at FROM track_structure WHERE track_id = ?').get(id) as
-    { perc_json: string | null; perc_grid_at: string | null; perc_structure_at: string | null; perc_measured_at: string | null } | undefined;
-  return r ? { json: r.perc_json, gridAt: r.perc_grid_at, structureAt: r.perc_structure_at, measuredAt: r.perc_measured_at } : null;
-}
-
-// A measured percussion phase, on the structure row measured at
-// `structureAt` (false, nothing written, when that row changed since).
-export function writeStoredPhase(id: string, json: string, gridAt: string, structureAt: string, at = new Date().toISOString(),
-  d: Database.Database = requireDb()): boolean {
-  return d.prepare(
-    `UPDATE track_structure SET perc_json = ?, perc_grid_at = ?, perc_structure_at = ?, perc_measured_at = ?
-     WHERE track_id = ? AND status = 'ok' AND measured_at = ? AND grid_at = ?`,
-  ).run(json, gridAt, structureAt, at, id, structureAt, gridAt).changes > 0;
-}
-
 export function getStructure(id: string, d: Database.Database = requireDb()): TrackStructure | null {
   const r = d.prepare('SELECT * FROM track_structure WHERE track_id = ?').get(id) as StructureRow | undefined;
   return r ? toStructure(r) : null;
-}
-
-// What the Hot Mix phrase-ready ranking (music/phrase-ready.ts) reads of a
-// candidate list, in two narrow passes so a pick never parses bars it does not
-// need: first each row's state beside its grid's (no bars), then the bars of
-// only the rows that could be phrase-ready and are not already judged. Keyed
-// probes on the two primary keys, a bounded IN list at a time.
-export interface PhraseReadyRow {
-  status: StructureStatus;
-  measuredAt: string;
-  gridAt: string | null;
-  gridStatus: string | null;
-  gridMeasuredAt: string | null;
-}
-
-const IN_CHUNK = 500;
-
-function chunked<T>(ids: readonly string[], read: (chunk: readonly string[]) => T[]): T[] {
-  const out: T[] = [];
-  for (let i = 0; i < ids.length; i += IN_CHUNK) out.push(...read(ids.slice(i, i + IN_CHUNK)));
-  return out;
-}
-
-export function phraseReadyRows(ids: readonly string[], d: Database.Database = requireDb()): Map<string, PhraseReadyRow> {
-  const rows = chunked(ids, (chunk) => d.prepare(
-    `SELECT s.track_id AS id, s.status AS status, s.measured_at AS measured_at, s.grid_at AS grid_at,
-       g.status AS grid_status, g.measured_at AS grid_measured_at
-     FROM track_structure s LEFT JOIN track_grid g ON g.track_id = s.track_id
-     WHERE s.track_id IN (${chunk.map(() => '?').join(',')})`,
-  ).all(...chunk) as Array<{
-    id: string; status: StructureStatus; measured_at: string; grid_at: string | null;
-    grid_status: string | null; grid_measured_at: string | null;
-  }>);
-  const out = new Map<string, PhraseReadyRow>();
-  for (const r of rows) {
-    out.set(r.id, { status: r.status, measuredAt: r.measured_at, gridAt: r.grid_at, gridStatus: r.grid_status, gridMeasuredAt: r.grid_measured_at });
-  }
-  return out;
-}
-
-export function structureBarsFor(ids: readonly string[], d: Database.Database = requireDb()): Map<string, StructureBars | null> {
-  const rows = chunked(ids, (chunk) => d.prepare(
-    `SELECT track_id, bars_json FROM track_structure WHERE track_id IN (${chunk.map(() => '?').join(',')})`,
-  ).all(...chunk) as Array<{ track_id: string; bars_json: string | null }>);
-  return new Map(rows.map((r) => [r.track_id, parseStoredBars(r.bars_json)]));
-}
-
-// Of these ids, the ones whose structure must not be read because the grid
-// policy's main-segment case alone trusted their bars and its switch is now
-// off (grid-policy.ts barsRevoked). Only rows under the coverage gate can be:
-// the narrow probe reads just those. Empty with the switch on.
-export function barsRevokedFor(
-  ids: readonly string[],
-  opts: GridPolicyOptions = gridPolicyOptions(),
-  d: Database.Database = requireDb(),
-): Set<string> {
-  const out = new Set<string>();
-  if (opts.barsOnMainSegment === true || !ids.length) return out;
-  const rows = chunked(ids, (chunk) => d.prepare(
-    `SELECT tracks.id AS id, ${STRUCTURE_GRID_JSON} AS grid FROM tracks
-     WHERE tracks.id IN (${chunk.map(() => '?').join(',')})
-       AND EXISTS (SELECT 1 FROM track_grid g WHERE g.track_id = tracks.id AND COALESCE(g.coverage, 0) < ?)`,
-  ).all(...chunk, GRID_WRITE_GATE.minCoverage) as Array<{ id: string; grid: string | null }>);
-  for (const r of rows) {
-    const parsed = r.grid ? gridShapeOfJson(r.grid) : null;
-    if (parsed && barsRevoked(parsed.grid, parsed.headBpm, opts)) out.add(r.id);
-  }
-  return out;
-}
-
-// The kick case's reading of these ids' rows (grid-policy.ts structureLineOf):
-// for each id whose grid carries a kick verdict, the grid_at a structure must
-// carry to be read (null: none may be). An id absent from the map reads as
-// today (its grid's measured_at). Empty with `audio.barsFromKicks` off, so
-// nothing changes then. A narrow probe: only rows with a verdict.
-export function kickLinesFor(
-  ids: readonly string[],
-  opts: GridPolicyOptions = gridPolicyOptions(),
-  d: Database.Database = requireDb(),
-): Map<string, string | null> {
-  const out = new Map<string, string | null>();
-  if (opts.barsFromKicks !== true || !ids.length) return out;
-  const rows = chunked(ids, (chunk) => d.prepare(
-    `SELECT tracks.id AS id, ${STRUCTURE_GRID_JSON} AS grid FROM tracks
-     WHERE tracks.id IN (${chunk.map(() => '?').join(',')})
-       AND EXISTS (SELECT 1 FROM track_grid g WHERE g.track_id = tracks.id AND g.kick_verdict IS NOT NULL)`,
-  ).all(...chunk) as Array<{ id: string; grid: string | null }>);
-  for (const r of rows) {
-    const parsed = r.grid ? gridShapeOfJson(r.grid) : null;
-    if (!parsed?.grid.measuredAt) continue;
-    out.set(r.id, structureLineOf({ ...parsed.grid, measuredAt: parsed.grid.measuredAt }, parsed.headBpm, opts));
-  }
-  return out;
 }
 
 // Ids with a measured structure, for the report.

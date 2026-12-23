@@ -121,13 +121,14 @@ export function introRenderBudgetSec(remaining: number | null): number | null {
   return budget >= MIN_PRERENDER_BUDGET_SEC ? budget : 0;
 }
 
-// The cue-landing probe's own ceiling (#2003): one ffprobe read of Y around its cue.
-export const CUE_PROBE_TIMEOUT_MS = 2000;
+// The cue-landing probe's own ceiling (#2003): one ffprobe read of Y around its
+// cue. Fork: the same 8 s as a Hot Mix seam's, for the read described below.
+export const CUE_PROBE_TIMEOUT_MS = 8000;
 // A DJ Hot Mix seam's ceiling. Most reads take 0.7-1 s over HTTP, but one FLAC
 // took 1.95-2.01 s at every try: a 2 s ceiling timed it out and two Hot Mix
 // seams aired ~95 ms off. A beat-matched seam stands down when the landing
 // stays unknown (unknownLandingAction), so it waits longer for the answer;
-// the drain still caps it by the commit reserve. Stem seams keep the 2 s.
+// the drain still caps it by the commit reserve.
 export const HOT_MIX_CUE_PROBE_TIMEOUT_MS = 8000;
 
 // What a seam does when its cue-in landing stays unknown (no answer from the

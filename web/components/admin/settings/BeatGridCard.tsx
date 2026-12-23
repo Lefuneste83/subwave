@@ -1,7 +1,7 @@
 'use client';
 
-// Settings → Beat grids → "Playback": the four station-wide switches behind
-// a Hot Mix seam's bar lines and drum timing (moved off Broadcast & mixer with
+// Settings → Beat grids → "Playback": the station-wide switches over
+// the library's tempos and bar lines and Hot Mix's whole-track grids (moved off Broadcast & mixer with
 // the Beat grids page, BeatGridsSection.tsx). They live in `audio.*`
 // (controller settings/defaults.ts, all off by default) and, like the stem
 // cache, the form keeps them under `transitions` and the page's save posts
@@ -21,12 +21,13 @@
 //   then writes the head's tempo back.
 // - unknownTempoTiming (music/timing-tempo-policy.ts): read at air time, so a
 //   flip applies at once with no grid-apply.
-// - percussionPhaseStored (music/percussion-phase-policy.ts): read by the
-//   queue when it plans a Hot Mix seam, so it applies from the next seam; it
-//   only has values for tracks `npm run perc-phase` measured.
-// - wholeTrackGridShadow (fork I45, controller music/whole-grid-shadow.ts):
-//   prepares whole-track grids and logs each Hot Mix seam planned again on
-//   them; nothing airs from it.
+// - wholeTrackGridShadow (controller music/whole-beat-grid.ts
+//   hotMixGridsEnabled): prepares whole-track grids and lets Hot Mix read
+//   them, while ordinary transitions keep their timing.
+// Hot Mix reads only whole-track grids and always applies its own bar rules,
+// so the first two switches no longer reach a Hot Mix seam. The station's
+// percussionPhaseStored, hotMixTrustedBarsOnly and hotMixFourBeatBarsOnly do
+// nothing here and are not shown; the controller keeps their stored values.
 
 import type { ReactNode } from 'react';
 import { Label } from '../../ui/label';
@@ -34,7 +35,7 @@ import { fieldAria } from '../../../lib/form';
 import { Card, Seg } from '../ui';
 import type { FormState, FormUpdater } from './shared';
 
-export type BeatGridSwitch = 'barsOnMainSegment' | 'barsFromKicks' | 'beatThisTempo' | 'unknownTempoTiming' | 'percussionPhaseStored' | 'wholeTrackGridShadow';
+export type BeatGridSwitch = 'barsOnMainSegment' | 'barsFromKicks' | 'beatThisTempo' | 'unknownTempoTiming' | 'wholeTrackGridShadow';
 
 export const BEAT_GRID_FIELDS: readonly { id: BeatGridSwitch; label: string; hint: ReactNode }[] = [
   {
@@ -43,8 +44,8 @@ export const BEAT_GRID_FIELDS: readonly { id: BeatGridSwitch; label: string; hin
     hint: (
       <>
         Trusts a track&rsquo;s bar lines when its main section holds a clean, steady beat, even if
-        breakdowns or stray hits pull its overall beat score down, so more tracks can take a
-        phrase mix. Off by default. After switching it on, run <code>npm run grid-apply</code>,
+        breakdowns or stray hits pull its overall beat score down. This is for the track&rsquo;s
+        stored bars; Hot Mix always applies this rule to its own whole-track grids. Off by default. After switching it on, run <code>npm run grid-apply</code>,
         then <code>npm run analyze -- --facets structure</code>; nothing changes on air before
         that. Switching it off stops using those bars at once; <code>npm run grid-apply</code> then
         puts the earlier ones back.
@@ -58,7 +59,8 @@ export const BEAT_GRID_FIELDS: readonly { id: BeatGridSwitch; label: string; hin
       <>
         For tracks with a clean beat but an unclear first beat of the bar, places the bar line
         where the kick drum comes back after a break, and leaves the bars untrusted when the
-        kicks don&rsquo;t agree. Off by default. An older analyzer image decides only some of these
+        kicks don&rsquo;t agree. This is for the track&rsquo;s stored bars; Hot Mix always applies this
+        rule to its own whole-track grids. Off by default. An older analyzer image decides only some of these
         tracks. After switching
         it on, run <code>npm run grid-apply</code> and{' '}
         <code>npm run analyze -- --facets structure</code> in turn, twice each, then{' '}
@@ -76,7 +78,7 @@ export const BEAT_GRID_FIELDS: readonly { id: BeatGridSwitch; label: string; hin
         For a track whose beat grid is not trusted for its bars, takes the tempo the beat grid
         measured over the whole track instead of the one read from its first 40 seconds, when the
         two agree within 10&nbsp;% or the first is double the grid&rsquo;s. Only the tempo changes:
-        the track&rsquo;s beats and bars stay as they are, and Hot Mix still leaves it out. Off by
+        the track&rsquo;s beats and bars stay as they are, and Hot Mix judges its own whole-track grid. Off by
         default. After switching it on or off, run <code>npm run grid-apply</code>; nothing changes
         before that.
       </>
@@ -96,30 +98,14 @@ export const BEAT_GRID_FIELDS: readonly { id: BeatGridSwitch; label: string; hin
     ),
   },
   {
-    id: 'percussionPhaseStored',
-    label: 'Line up the drums from stored measurements',
-    hint: (
-      <>
-        On Hot Mix shows, the station nudges the incoming track by a few milliseconds so both
-        tracks&rsquo; hi-hats and snares hit together. Today it can only do this when it manages to
-        measure the drums during the transition, and it gives up on roughly one transition in six,
-        which then airs slightly flammed (a faint &ldquo;double beat&rdquo;). With this on, those
-        transitions use a measurement taken in advance for each track instead (a nudge of
-        5&ndash;45&nbsp;ms); transitions it already handles are never changed. Needs{' '}
-        <code>npm run perc-phase</code> to have measured the tracks. Off by default; takes effect
-        from the next transition.
-      </>
-    ),
-  },
-  {
     id: 'wholeTrackGridShadow',
-    label: 'Compare transitions on whole-track grids (test)',
+    label: 'Whole-track grids for Hot Mix',
     hint: (
       <>
-        Prepares whole-track beat grids (the Backfill below, and the Beat This model the analyzer
-        has) and, on every Hot Mix transition, plans it a second time on them and logs how the two
-        plans differ (<code>hotMix.shadowSeam</code> in the event log). Nothing on air changes:
-        transitions still use today&rsquo;s grids. Off by default; switching it off stops it at once.
+        Prepares whole-track beat grids and lets Hot Mix shows mix on them. Other transitions keep
+        their timing; turn on Beat This whole-track grids on the Library page to time those too.
+        With both off, Hot Mix trusts no tempo: it picks nothing by tempo and airs only safe
+        transitions. Off by default; applies at once.
       </>
     ),
   },
@@ -132,12 +118,12 @@ export function withBeatGridSwitch(form: FormState, id: BeatGridSwitch, on: bool
 
 export function BeatGridCard({ form, setForm }: { form: FormState; setForm: FormUpdater }) {
   return (
-    <Card title="Playback" sub="bar lines and drum timing for Hot Mix seams">
+    <Card title="Playback" sub="tempos, bar lines and Hot Mix grids">
       <div className="field-hint">
-        Which bar lines and drum timings a Hot Mix show trusts when it beat-matches two tracks.
-        Switching one off applies at once. The two bar switches reach the air only after the
-        commands named under them have run. Applies live; no mixer restart. Hot Mix itself, Phrase
-        mix and Phrase-ready picks are set per show, in the show editor.
+        Which tempos and bar lines the library stores, and whether Hot Mix has grids to mix on. The
+        bar and tempo switches reach the library only after the commands named under them have run.
+        Applies live; no mixer restart. Hot Mix itself, Phrase mix and Phrase-ready picks are set per
+        show, in the show editor.
       </div>
       <div className="grid gap-3">
         {BEAT_GRID_FIELDS.map(({ id, label, hint }) => {

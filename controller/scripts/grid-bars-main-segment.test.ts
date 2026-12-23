@@ -34,7 +34,6 @@ const settings = await import('../src/settings.js');
 const store = await import('../src/settings/store.js');
 const db = await import('../src/music/library-db.js');
 const C = await import('../src/music/grid-apply-cli.js');
-const { phraseReadyTiers, clearPhraseReadyCache } = await import('../src/music/phrase-ready.js');
 await settings.load();
 await db.open({ embeddingDim: 8, adoptStoredDim: true });
 
@@ -272,7 +271,6 @@ const STRUCTURE = {
 const idsFile = join(stateDir, 'p1-ids.txt');
 writeFileSync(idsFile, '# P1 sample\nrescue\n');
 const apply = () => C.runGridApply({ revert: false, reembedMoved: false, dryRun: false, idsFile });
-const tierOf = (id: string) => { clearPhraseReadyCache(); return phraseReadyTiers([{ id, duration: 340 }], 8).get(id); };
 
 test('grid-apply and the structure planner take a rescued track only while the switch is on', async () => {
   await settings.update({ audio: { barsOnMainSegment: false } });
@@ -307,13 +305,9 @@ test('grid-apply and the structure planner take a rescued track only while the s
   db.writeStructure('rescue', STRUCTURE, db.getGrid('rescue')!.measuredAt);
   db.syncTrackFacets('rescue');
   assert.equal(facet('rescue')?.status, 'ok');
-  assert.equal(db.barsRevokedFor(['rescue']).size, 0);
-  assert.notEqual(tierOf('rescue'), 2, 'phrase-ready reads the structure');
 
   // Off again (the rollback): readers refuse at once, grid-apply undoes the write.
   await settings.update({ audio: { barsOnMainSegment: false } });
-  assert.deepEqual([...db.barsRevokedFor(['rescue', 'never'])], ['rescue']);
-  assert.equal(tierOf('rescue'), 2, 'the structure measured meanwhile is not read');
   const back = apply();
   assert.equal(back.counts['applied bpm'], 1);
   assert.doesNotMatch(back.summary, /main segment/);
@@ -325,6 +319,5 @@ test('grid-apply and the structure planner take a rescued track only while the s
   // The stored structure is kept, unread: switched on again it reads at once.
   assert.equal(db.getStructure('rescue')?.status, 'ok');
   await settings.update({ audio: { barsOnMainSegment: true } });
-  assert.notEqual(tierOf('rescue'), 2);
   await settings.update({ audio: { barsOnMainSegment: false } });
 });

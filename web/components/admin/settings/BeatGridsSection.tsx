@@ -1,7 +1,7 @@
 'use client';
 
 // Settings → Beat grids: the station-wide side of Hot Mix's beat grids, on one
-// page like Stems. In order: the four audio.* switches (Playback,
+// page like Stems. In order: the audio.* switches (Playback,
 // BeatGridCard, moved here from Broadcast & mixer), how many tracks can take
 // each Hot Mix transition (readiness, the former Library Transitions tab,
 // passed in as `readinessCard` so this section still renders without a query
@@ -11,15 +11,14 @@
 // controls) and what measures them (Scanning, no station-wide control: the
 // passes follow the shows, and the model is the analyzer's ANALYZE_GRID_MODEL).
 //
-// The page's save posts exactly those six switches (save-payload.ts
+// The page's save posts exactly those five switches (save-payload.ts
 // beatGridsSavePayload); Stems posts its own audio.* keys and Broadcast &
 // mixer none, so no save commits or marks clean another page's edit. Per-show
 // Hot Mix fields (hotMix.phraseMix, preferPhraseReady, phraseBars) stay in the
 // show editor; the copy only says where they are.
 //
 // Keep the copy in step with docs/internals/music.md (the beat grid, the
-// structure, Hot Mix) and the CLI headers (grid-apply-cli.ts,
-// percussion-phase-cli.ts).
+// structure, Hot Mix) and the CLI headers (grid-apply-cli.ts).
 
 import type { ReactNode } from 'react';
 import { Card } from '../ui';
@@ -70,9 +69,9 @@ export function BeatGridDocCard() {
                     The first beat of each bar (beat 1). Phrases of 8 or 16 bars are counted from it, so
                     a bar line two beats off puts a phrase mix two beats off. The station uses a
                     grid&rsquo;s tempo when most beats sit on it and the tempo holds steady, and its bar
-                    lines only when the model&rsquo;s beat 1s agree, or a clear drop settles which beat
-                    is 1. Otherwise the bars are held: the track can still be beat-matched, but not
-                    placed on its phrases.
+                    lines only when the model&rsquo;s beat 1s agree, or a clear drop or the kicks settle
+                    which beat is 1. Otherwise the bars are held, and a Hot Mix seam with the track takes
+                    the safe transition.
                   </>
                 ),
               },
@@ -118,8 +117,8 @@ export function BeatGridDocCard() {
                 text: (
                   <>
                     Beat-matched on the two grids, the bass swapped on a downbeat, but where the blend
-                    falls in each track is searched, not placed on the phrases. Needs a trusted tempo on
-                    both tracks.
+                    falls in each track is searched, not placed on the phrases. Needs a trusted tempo and
+                    trusted bar lines on both tracks.
                   </>
                 ),
               },
@@ -154,8 +153,13 @@ export function BeatGridDocCard() {
           </div>
           <ol className="field-hint m-0 grid list-decimal gap-1 pl-5">
             <li>
-              Measure. A tagging run (Library &rarr; Start tagging, or the schedule) measures grids, then
-              structures, while a show has Hot Mix on. By hand:{' '}
+              For Hot Mix: <em>Prepare beat grids</em>, then <em>Place bar lines and measure bar
+              structure</em>, both on the Library page (Whole-track grids). They measure the grid, bar lines, structure and drum timing of
+              every track; a tagging run does the same for new tracks while a show has Hot Mix on.
+            </li>
+            <li>
+              For the library&rsquo;s own tempos and bars, a tagging run measures grids, then structures,
+              while a show has Hot Mix on. By hand:{' '}
               <code>npm run analyze -- --facets grid</code>, then{' '}
               <code>npm run analyze -- --facets structure</code>.
             </li>
@@ -168,15 +172,9 @@ export function BeatGridDocCard() {
               and <code>npm run analyze -- --facets structure</code> in turn, twice each, then{' '}
               <code>npm run grid-apply</code> once more.
             </li>
-            <li>
-              Once structures are measured: <code>npm run perc-phase</code> measures the drum timing of
-              each phrase-ready track (CPU only, a second or two a track), then switch on{' '}
-              <em>Line up the drums from stored measurements</em>. Run it again after new tracks become
-              phrase-ready; tracks already measured are skipped.
-            </li>
           </ol>
           <div className="field-hint">
-            <code>grid-apply</code> and <code>perc-phase</code> both take <code>--dry-run</code> (count
+            <code>grid-apply</code> takes <code>--dry-run</code> (count
             what a run would do, write nothing), <code>--ids &lt;file&gt;</code> (only the track ids
             listed, one per line) and <code>--report &lt;csv&gt;</code> (one row per track).{' '}
             <code>npm run grid-report</code> reports what the grids change without writing anything.
@@ -227,9 +225,9 @@ export function BeatGridDocCard() {
         <div className="grid gap-2">
           <Heading>Rolling back</Heading>
           <div className="field-hint">
-            Switching any of the six switches off applies at once. After a bar or tempo switch goes off,{' '}
+            Switching any of the five switches off applies at once. After a bar or tempo switch goes off,{' '}
             <code>npm run grid-apply</code> writes the earlier bars or tempo back; what was measured under it is
-            kept, unused, and read again if the switch comes back on. The drum timing needs nothing more.{' '}
+            kept, unused, and read again if the switch comes back on.{' '}
             <code>npm run grid-apply -- --revert</code> puts the basic analysis&rsquo;s own tempo and bars
             back on every track a grid was written over, until the next <code>npm run grid-apply</code>.
           </div>

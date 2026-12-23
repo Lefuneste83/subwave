@@ -19,7 +19,6 @@ import { isInstrumental } from './lyric-vocal.js';
 import { curveOutro, tailFromCurveOn } from './tail-levels.js';
 import type { TrackOutro } from './library-db/types.js';
 import { clearWalk } from './library-walk.js';
-import { mixTempoOf } from './hot-mix-policy.js';
 import { timingTempoUnknown } from './timing-tempo-policy.js';
 import * as settings from '../settings.js';
 import { requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';

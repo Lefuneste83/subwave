@@ -60,7 +60,7 @@ export const STEM_FORM_KEYS = [
 // error scope.
 export const BEAT_GRID_FORM_KEYS = [
   'transitions.barsOnMainSegment', 'transitions.barsFromKicks', 'transitions.beatThisTempo', 'transitions.unknownTempoTiming',
-  'transitions.percussionPhaseStored', 'transitions.wholeTrackGridShadow',
+  'transitions.wholeTrackGridShadow',
 ] as const;
 
 // `satisfies`, never a `readonly SectionSpec[]` annotation: the annotation
@@ -417,14 +417,13 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
 
   // ── beat grids ─────────────────────────────────────────────────────────────
   { label: 'Hot Mix transitions', section: 'beatgrids', card: 'Hot Mix transitions', keywords: 'readiness phrase mix beat mix safe transition coverage library transitions tab counts per show' },
-  { label: 'How beat grids work', section: 'beatgrids', card: 'How beat grids work', keywords: 'beat grid bar line downbeat structure phrase ready hot mix phrase beat safe grid-apply perc-phase analyze facets rollback revert transitions history' },
+  { label: 'How beat grids work', section: 'beatgrids', card: 'How beat grids work', keywords: 'beat grid bar line downbeat structure phrase ready hot mix phrase beat safe grid-apply analyze facets rollback revert transitions history' },
   { label: 'Grid and structure scans', section: 'beatgrids', card: 'Scanning', keywords: 'beat this analyzer scan measure facets grid structure model small0 final0 analyze_grid_model heavy image with_beat_grid' },
   { label: 'Bars from the steady main section', section: 'beatgrids', card: 'Playback', keywords: 'beat grid bars downbeat main segment phrase mix hot mix grid-apply' },
   { label: 'Find beat 1 from the kick drum', section: 'beatgrids', card: 'Playback', keywords: 'beat grid bars downbeat kick phase phrase mix hot mix grid-apply' },
   { label: 'Tempo from the whole track', section: 'beatgrids', card: 'Playback', keywords: 'beat this tempo bpm librosa whole track held grid grid-apply' },
   { label: 'Unknown tempo for untrusted tracks', section: 'beatgrids', card: 'Playback', keywords: 'tempo bpm unknown untrusted crossfade bar snap timing no beat' },
-  { label: 'Line up the drums from stored measurements', section: 'beatgrids', card: 'Playback', keywords: 'percussion phase drums offset align seam hot mix perc-phase' },
-  { label: 'Compare transitions on whole-track grids (test)', section: 'beatgrids', card: 'Playback', keywords: 'whole track grid shadow compare test hot mix seam' },
+  { label: 'Whole-track grids for Hot Mix', section: 'beatgrids', card: 'Playback', keywords: 'whole track grid shadow beat this hot mix seam tempo' },
   { label: 'Crossfade curve', section: 'broadcast', card: 'Crossfade', keywords: 'equal power linear dip fade shape' },
   { label: 'Cut fade endings at their audible end', section: 'broadcast', card: 'Crossfade', keywords: 'fade out ending tail silence quiet inaudible cue out exit overlap' },
   { label: 'Audible end (dB under the track\'s loudness)', section: 'broadcast', card: 'Crossfade', keywords: 'fade ending threshold db lufs quiet inaudible cut earlier' },

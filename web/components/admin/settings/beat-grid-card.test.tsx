@@ -1,5 +1,5 @@
 // Settings → Beat grids (BeatGridsSection): the Playback card (BeatGridCard)
-// with the six audio.* beat-grid switches, moved off Broadcast & mixer, the
+// with the five audio.* beat-grid switches, moved off Broadcast & mixer, the
 // Hot Mix readiness card, and the documentation and Scanning cards inside a
 // Documentation disclosure. Rendered to static markup,
 // because web has no DOM harness; the toggle is driven through the same
@@ -24,7 +24,7 @@ import { cardAnchor } from '../ui';
 import { SectionChromeProvider } from './section-chrome';
 import type { FormState } from './shared';
 
-const IDS = ['barsOnMainSegment', 'barsFromKicks', 'beatThisTempo', 'unknownTempoTiming', 'percussionPhaseStored', 'wholeTrackGridShadow'] as const;
+const IDS = ['barsOnMainSegment', 'barsFromKicks', 'beatThisTempo', 'unknownTempoTiming', 'wholeTrackGridShadow'] as const;
 
 function render(form: FormState): string {
   return renderToStaticMarkup(createElement(BeatGridCard, { form, setForm: () => {} }));
@@ -52,16 +52,16 @@ function stateOf(html: string, id: string): 'on' | 'off' {
 test('hydration: only a stored true is on, absent and malformed are off', () => {
   const absent = settingsForm({});
   for (const id of IDS) assert.equal(absent.transitions[id], false, id);
-  const junk = settingsForm({ audio: { barsOnMainSegment: 'yes', barsFromKicks: 1, percussionPhaseStored: null } as never });
+  const junk = settingsForm({ audio: { barsOnMainSegment: 'yes', barsFromKicks: 1, unknownTempoTiming: null } as never });
   for (const id of IDS) assert.equal(junk.transitions[id], false, id);
-  const prod = settingsForm({ audio: { barsOnMainSegment: true, barsFromKicks: true, percussionPhaseStored: false } });
+  const prod = settingsForm({ audio: { barsOnMainSegment: true, barsFromKicks: true, unknownTempoTiming: false } });
   assert.equal(prod.transitions.barsOnMainSegment, true);
   assert.equal(prod.transitions.barsFromKicks, true);
-  assert.equal(prod.transitions.percussionPhaseStored, false);
+  assert.equal(prod.transitions.unknownTempoTiming, false);
 });
 
-test('the Playback card renders the six switches, each reflecting the saved value, with its help', () => {
-  const html = render(settingsForm({ audio: { barsOnMainSegment: true, barsFromKicks: true, percussionPhaseStored: false } }));
+test('the Playback card renders the five switches, each reflecting the saved value, with its help', () => {
+  const html = render(settingsForm({ audio: { barsOnMainSegment: true, barsFromKicks: true, unknownTempoTiming: false } }));
   assert.match(html, /data-card="playback"/);
   assert.deepEqual(BEAT_GRID_FIELDS.map(f => f.id), [...IDS]);
   for (const { id, label } of BEAT_GRID_FIELDS) {
@@ -72,36 +72,34 @@ test('the Playback card renders the six switches, each reflecting the saved valu
   }
   assert.equal(stateOf(html, 'barsOnMainSegment'), 'on');
   assert.equal(stateOf(html, 'barsFromKicks'), 'on');
-  assert.equal(stateOf(html, 'percussionPhaseStored'), 'off');
+  assert.equal(stateOf(html, 'unknownTempoTiming'), 'off');
   const off = render(settingsForm({}));
   for (const id of IDS) assert.equal(stateOf(off, id), 'off', id);
   // The operator-approved label and the caveats: the commands, Hot Mix, the default.
-  assert.ok(html.includes('Line up the drums from stored measurements'));
   assert.match(html, /npm run grid-apply/);
   assert.match(html, /npm run analyze -- --facets structure/);
-  assert.match(html, /npm run perc-phase/);
-  assert.match(html, /On Hot Mix shows/);
-  assert.equal((html.match(/Off by default/g) ?? []).length, 6);
+  assert.doesNotMatch(html, /perc-phase|Line up the drums/, 'a switch with no effect is not shown');
+  assert.equal((html.match(/Off by default/g) ?? []).length, 5);
 });
 
 test('the Beat grids page: Playback, Hot Mix readiness, then the Documentation disclosure, each switch from the form', () => {
-  const form = settingsForm({ audio: { barsOnMainSegment: false, barsFromKicks: true, percussionPhaseStored: true } });
-  const html = renderPage(form, { barsFromKicks: true, percussionPhaseStored: true });
+  const form = settingsForm({ audio: { barsOnMainSegment: false, barsFromKicks: true, unknownTempoTiming: true } });
+  const html = renderPage(form, { barsFromKicks: true, unknownTempoTiming: true });
   const order = ['playback', 'hot-mix-transitions', 'how-beat-grids-work', 'scanning'].map(a => html.indexOf(`data-card="${a}"`));
   for (const i of order) assert.ok(i >= 0, 'every card renders');
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'cards in order');
   assert.equal(stateOf(html, 'barsOnMainSegment'), 'off');
   assert.equal(stateOf(html, 'barsFromKicks'), 'on');
-  assert.equal(stateOf(html, 'percussionPhaseStored'), 'on');
+  assert.equal(stateOf(html, 'unknownTempoTiming'), 'on');
   // The header counts the SAVED switches.
-  assert.match(html, /2 of 6/);
-  assert.match(renderPage(form, {}), /0 of 6/);
+  assert.match(html, /2 of 5/);
+  assert.match(renderPage(form, {}), /0 of 5/);
   // The documentation names what the operator needs, in plain words.
   const doc = html.slice(order[2], order[3]);
   for (const words of [
     'Bar line', 'Phrase-ready', 'Hot Mix · Phrase', 'Hot Mix · Beat', 'Hot Mix · Safe',
     'npm run grid-apply', 'npm run analyze -- --facets grid', 'npm run analyze -- --facets structure',
-    'npm run perc-phase', '--dry-run', '--ids &lt;file&gt;', '--report &lt;csv&gt;',
+    '--dry-run', '--ids &lt;file&gt;', '--report &lt;csv&gt;',
     'Hot Mix transitions (the card at the top)', 'Library → History', 'npm run grid-apply -- --revert', 'Pair-aware transitions',
   ]) assert.ok(doc.includes(words), `doc: ${words}`);
   // Scanning says there is no switch, and where the model comes from.
@@ -135,17 +133,17 @@ test('in the Settings panel the Documentation disclosure starts closed, the swit
   assert.doesNotMatch(closed, /data-card="scanning"/);
 });
 
-test('a toggle dirties Beat grids only, and its save posts exactly the six switches under audio', () => {
+test('a toggle dirties Beat grids only, and its save posts exactly the five switches under audio', () => {
   const baseline = settingsForm({ audio: { barsOnMainSegment: true, barsFromKicks: true, stemCache: true, stemCacheGb: 20 } });
   const grids = sectionById('beatgrids')!.formKeys;
   const broadcast = sectionById('broadcast')!.formKeys;
   const stems = sectionById('stems')!.formKeys;
-  const form = withBeatGridSwitch(baseline, 'percussionPhaseStored', true);
-  assert.deepEqual(dirtyPaths(form, baseline, grids), ['transitions.percussionPhaseStored']);
+  const form = withBeatGridSwitch(baseline, 'unknownTempoTiming', true);
+  assert.deepEqual(dirtyPaths(form, baseline, grids), ['transitions.unknownTempoTiming']);
   assert.deepEqual(dirtyPaths(form, baseline, broadcast), []);
   assert.deepEqual(dirtyPaths(form, baseline, stems), []);
   const { patch, fieldErrors } = beatGridsSavePayload(form);
-  assert.deepEqual(patch, { audio: { barsOnMainSegment: true, barsFromKicks: true, beatThisTempo: false, unknownTempoTiming: false, percussionPhaseStored: true, wholeTrackGridShadow: false } });
+  assert.deepEqual(patch, { audio: { barsOnMainSegment: true, barsFromKicks: true, beatThisTempo: false, unknownTempoTiming: true, wholeTrackGridShadow: false } });
   assert.deepEqual(fieldErrors, {});
   // Switching one off posts false (the controller's patch registry takes a boolean).
   assert.equal(beatGridsSavePayload(withBeatGridSwitch(baseline, 'barsFromKicks', false)).patch.audio.barsFromKicks, false);
@@ -158,7 +156,7 @@ test('a toggle dirties Beat grids only, and its save posts exactly the six switc
   // and an unsaved Stems edit beside it stays unsaved.
   const withStemEdit: FormState = { ...form, transitions: { ...form.transitions, stemCacheGb: '30' } };
   const saved = rebaselineSavedPatch(baseline, withStemEdit, beatGridsSavePayload(withStemEdit).patch);
-  assert.equal(saved.transitions.percussionPhaseStored, true);
+  assert.equal(saved.transitions.unknownTempoTiming, true);
   assert.deepEqual(dirtyPaths(withStemEdit, saved, grids), []);
   assert.deepEqual(dirtyPaths(withStemEdit, saved, stems), ['transitions.stemCacheGb']);
 });
@@ -199,7 +197,7 @@ test('the page sits beside Stems with its own icon, and search finds each switch
   // Upstream's whole-track Beat This grids (#2496) keep their own card on the
   // Library page, which a 'beat this' search finds too; nothing else may.
   const upstreamWholeTrack = (e: { section: string; card: string }) => e.section === 'library' && e.card === 'Whole-track grids (Beat This)';
-  for (const q of ['perc-phase', 'grid-apply', 'beat this', 'phrase ready']) {
+  for (const q of ['grid-apply', 'beat this', 'phrase ready']) {
     assert.ok(find(q).some(e => e.section === 'beatgrids') && find(q).every(e => e.section === 'beatgrids' || upstreamWholeTrack(e)), q);
   }
 });

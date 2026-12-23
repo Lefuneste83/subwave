@@ -777,8 +777,8 @@ export const DEFAULTS = {
     beatGridBackgroundPaused: false,
     beatGridPickTimeDevice: 'cpu' as 'cpu' | 'gpu',
     wholeTrackBeatGrids: false,
-    // Fork (I45 step 3): prepare whole-track grids and compare Hot Mix seams
-    // timed on them, airing nothing from them (music/whole-grid-shadow.ts).
+    // Fork: prepare whole-track grids and let DJ Hot Mix read them, without
+    // the timing of ordinary transitions (whole-beat-grid.ts hotMixGridsEnabled).
     wholeTrackGridShadow: false,
     // Keep the Demucs stems the analysis pass already computes (head + tail
     // windows) as FLAC under state/stems/<id>/, so a transition render is a fast
@@ -820,18 +820,13 @@ export const DEFAULTS = {
     // unmeasurable grid, or a held one unrelated to the head's tempo
     // (music/timing-tempo-policy.ts). Off: the stored tempo, as before.
     unknownTempoTiming: false,
-    // A Hot Mix seam the live beat-phase check refuses may be aligned on each
-    // track's stored percussion phase (`npm run perc-phase`):
-    // music/percussion-phase-policy.ts. Off: the live check alone, as before.
+    // Three switches of this station's earlier Hot Mix. Nothing reads them:
+    // Hot Mix now always mixes on trusted bars of three or more beats and
+    // always falls back to the stored percussion phase. Kept through load and
+    // save, because that build may take this state directory back
+    // (scripts/rollback-keys.test.ts); do not remove them with the code.
     percussionPhaseStored: false,
-    // A Hot Mix seam beat-mixes only on bar lines the grid policy trusts
-    // (music/hot-mix-bars-policy.ts): a side whose bars are held takes the
-    // safe transition. On by default on this fork; off: every seam plans on
-    // the stored downbeats, as before.
     hotMixTrustedBarsOnly: true,
-    // Likewise for a side whose grid reads other than four beats a bar (2-beat
-    // grids, the beat-1/beat-3 ambiguity). Off by default: such sides are
-    // planned on their stored downbeats, as before.
     hotMixFourBeatBarsOnly: false,
   },
   // Transition scheduling + stem-blend rendering (docs/stem-transitions-research.md).
