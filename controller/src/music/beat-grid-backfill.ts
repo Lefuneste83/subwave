@@ -22,7 +22,7 @@ import { DAMAGE_HOLDS_SQL } from './beat-grid-damage-policy.js';
 import { hasGridDamageTable } from './beat-grid-damage.js';
 import { RunLog, type RunLogPage } from '../broadcast/tagger-run-log.js';
 import type { TaggerEventKind } from './tagger-progress.js';
-import { sliceYielder } from '../util/slice-yielder.js';
+import { backgroundYielder } from '../util/slice-yielder.js';
 import { backfillLine, waitLine, type BackfillLineResult } from './beat-grid-backfill-log.js';
 
 // The run's pacing: how long it sleeps while it waits (paused, not quiet, a
@@ -203,7 +203,7 @@ export function startBeatGridBackfill(
       const trackNames = db.prepare('SELECT title, artist FROM tracks WHERE id = ?');
       const served = servedFilter();
       const ids: string[] = [];
-      const pause = sliceYielder();
+      const pause = backgroundYielder();
       let damaged = 0;
       if (selected) {
         for (const chunk of Array.from({ length: Math.ceil(selected.length / 500) }, (_, i) => selected.slice(i * 500, i * 500 + 500))) {

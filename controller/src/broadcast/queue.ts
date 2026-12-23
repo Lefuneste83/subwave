@@ -1,3 +1,4 @@
+import { setPickProbe } from '../util/slice-yielder.js';
 import { createSerialFileWriter } from '../util/atomic-file.js';
 import { outputStartedAt, outputTrackStartedAt } from './output-timeline.js';
 import { prepareEpisodeContext } from './show-preparation.js';
@@ -8832,6 +8833,8 @@ class Queue {
 export type QueueApi = InstanceType<typeof Queue>;
 
 export const queue = new Queue();
+// The library-wide counts rest while a pick runs (util/slice-yielder.ts).
+setPickProbe(() => queue.pickerBusy);
 setHostNameScene(() => queue.hostNameScene());
 // Only once it has landed: a restart that fails leaves the mixer off air.
 liquidsoapControl.onMixerRestart(landed => { if (landed) setStreamOffAir(false); });

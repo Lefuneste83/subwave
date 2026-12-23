@@ -34,7 +34,7 @@ import { fitStoredGrid, storedBytes } from './fitted-grid.js';
 import { gridEvidenceOf, hotMixGridsEnabled, type GridEvidenceRow } from './whole-beat-grid.js';
 import { hotMixHeadBpm } from './hot-mix-grid.js';
 import { hotMixSideOf } from './hot-mix-side.js';
-import { sliceYielder } from '../util/slice-yielder.js';
+import { backgroundYielder } from '../util/slice-yielder.js';
 import { ReadinessTally, emptyShowTiers, readinessOf, type Readiness, type ReadinessStructure, type ShowTally } from './transition-readiness-policy.js';
 import type { TransitionReadiness } from '../schemas/transition-readiness.js';
 
@@ -130,7 +130,7 @@ export async function countTransitionReadiness(now = Date.now()): Promise<Transi
   const tally = new ReadinessTally(showTallies);
   const stmt = db.requireDb().prepare(rowsSql(barStructuresReady()));
   const next: typeof verdicts = new Map();
-  const pause = sliceYielder();
+  const pause = backgroundYielder();
   let after = '';
   for (;;) {
     const rows = stmt.all(after, CHUNK) as Row[];
@@ -170,7 +170,7 @@ const KEY_PAGE = 500;
 async function rowsKey(table: string, columns: string): Promise<string> {
   const stmt = db.requireDb().prepare(`SELECT rowid AS pos, ${columns} AS v FROM ${table} WHERE rowid > ? ORDER BY rowid LIMIT ${KEY_PAGE}`);
   const hash = createHash('sha256');
-  const pause = sliceYielder();
+  const pause = backgroundYielder();
   for (let after = 0; ;) {
     const rows = stmt.all(after) as Array<{ pos: number; v: string }>;
     for (const r of rows) hash.update(`${r.pos} ${r.v}\n`);
