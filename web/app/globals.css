@@ -2356,24 +2356,14 @@ html.lite .sw-ripple-circle {
        --muted sits ~3.5:1 on the card, under the readable floor for a dense
        control panel. Derived from --ink/--bg so it tracks the palette. */
     --muted: color-mix(in oklab, var(--ink) 62%, var(--bg));
-    /* Form controls: a clean fill with a softened outline that firms up under the
-       pointer. The theme's own --field is a grey step off --bg, which on a card
-       reads as a disabled control; the listener skins keep it, and so do the
-       meter troughs that read var(--field) directly. The outline stays at 3:1 or
-       better against the fill and the card. */
-    --color-field: color-mix(in oklab, var(--surface) 35%, #fff);
+    /* Form controls: filled with the theme's own --field (--color-field at the
+       top of this file), so the Field colour set in the theme editor shows here
+       as it does on the listener page. Don't derive the fill from --bg or
+       --surface: that leaves the operator's Field with no effect on these. The
+       outline is softened and firms up under the pointer. */
     --color-input: color-mix(in oklab, var(--ink) 64%, var(--bg));
     /* --card-bg / --page-bg and the shadcn --sidebar-* family live at :root (see
        the note there) and are inherited. */
-}
-/* Dark: a well cut into the card rather than a pale box on it. */
-:root[data-theme="dark"] .admin-root {
-    --color-field: color-mix(in oklab, var(--bg) 82%, #000);
-}
-@media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) .admin-root {
-        --color-field: color-mix(in oklab, var(--bg) 82%, #000);
-    }
 }
 
 .admin-root.paper {
