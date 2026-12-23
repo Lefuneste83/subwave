@@ -22,6 +22,7 @@ import { DAMAGE_HOLDS_SQL } from './beat-grid-damage-policy.js';
 import { hasGridDamageTable } from './beat-grid-damage.js';
 import { RunLog, type RunLogPage } from '../broadcast/tagger-run-log.js';
 import type { TaggerEventKind } from './tagger-progress.js';
+import { sliceYielder } from '../util/slice-yielder.js';
 import { backfillLine, waitLine, type BackfillLineResult } from './beat-grid-backfill-log.js';
 
 // The run's pacing: how long it sleeps while it waits (paused, not quiet, a
@@ -202,6 +203,7 @@ export function startBeatGridBackfill(
       const trackNames = db.prepare('SELECT title, artist FROM tracks WHERE id = ?');
       const served = servedFilter();
       const ids: string[] = [];
+      const pause = sliceYielder();
       let damaged = 0;
       if (selected) {
         for (const chunk of Array.from({ length: Math.ceil(selected.length / 500) }, (_, i) => selected.slice(i * 500, i * 500 + 500))) {
@@ -209,7 +211,14 @@ export function startBeatGridBackfill(
           if (!chunk.length) continue;
           const placeholders = chunk.map(() => '?').join(',');
           const found = db.prepare(`SELECT id FROM tracks WHERE id IN (${placeholders})`).pluck().all(...chunk) as string[];
-          ids.push(...found.filter(id => !served || served(id)));
+          const own = found.filter(id => !served || served(id));
+          if (!halfBarDropsOnly) ids.push(...own);
+          // The bar-line run of a list takes what wants it, as its scan does.
+          else for (const id of own) {
+            if (run.status !== 'running') break;
+            if (gridEvidenceDue(id, structures)) ids.push(id);
+            if (pause.due()) await pause.now();
+          }
         }
       } else {
         let from = 0;
@@ -222,7 +231,9 @@ export function startBeatGridBackfill(
           for (const row of rows) {
             if (!row.eligible || (served && !served(row.id))) continue;
             if (halfBarDropsOnly) {
+              // Fits the grid, 1 to 4 ms a track.
               if (gridEvidenceDue(row.id, structures)) ids.push(row.id);
+              if (pause.due()) await pause.now();
               continue;
             }
             // Fork (B47): a damage hold only ever stops grid work.

@@ -129,3 +129,11 @@ test('the retagged refresh still refuses when nothing is due', async () => {
   assert.equal(refused.status, 409);
   assert.match(refused.body.error, /No retagged tracks/);
 });
+
+test('the bar-line run takes a list of tracks, and nothing else beside it', async () => {
+  const started = await post('/library/beat-grids/backfill', { halfBarDropsOnly: true, trackIds: ['one'] });
+  assert.equal(started.status, 202, JSON.stringify(started.body));
+  assert.equal(started.body.job.kind, 'half-bar-drops');
+  const refused = await post('/library/beat-grids/backfill', { halfBarDropsOnly: true, trackIds: ['one'], refresh: true });
+  assert.equal(refused.status, 400);
+});

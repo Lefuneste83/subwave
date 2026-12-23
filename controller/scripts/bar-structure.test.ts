@@ -374,3 +374,35 @@ test('the answer schema: one value per bar of the runs, in every array', () => {
   assert.equal(barStructureSchema.safeParse({ ...structureOf(0), kicks: level(63, 5) }).success, false);
   assert.equal(barStructureSchema.safeParse({ ...structureOf(0), structure_version: 2 }).success, false);
 });
+
+test('a bar-line run of a list measures the tracks of the list that want it, and no other', async () => {
+  for (const id of ['mine', 'done', 'other']) store(id, agreeing);
+  assert.equal((await whole.prepareHalfBarDrop('done', 'beat-grid', true)).outcome, 'measured');
+  requests.length = 0;
+  assert.equal(backfill.startBeatGridBackfill(1, false, () => false, ['done', 'mine', 'gone'], false, undefined, false, false, true), true);
+  for (let i = 0; i < 400 && backfill.beatGridStatus().job?.status === 'running'; i++) await delay(10);
+  const job = backfill.beatGridStatus().job!;
+  assert.deepEqual([job.kind, job.status, job.total, job.structuresMeasured, job.skipped], ['half-bar-drops', 'complete', 1, 1, 0]);
+  assert.deepEqual([has('mine'), has('other')], [true, false]);
+});
+
+test('finding the tracks of a bar-line run never holds the event loop for a page', async () => {
+  capable = false;
+  // One page of long recordings, each a slow fit: read in one go it is one hold.
+  const beats = Array.from({ length: 6000 }, (_, i) => i * 500);
+  const long = { beatsMs: beats, durationMs: 3_000_000 };
+  for (let i = 0; i < 40; i++) store(`t${i}`, beats.filter((_, b) => b % 4 === 1), long);
+  let longest = 0;
+  let last = performance.now();
+  const started = last;
+  const turn = () => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; if (counting) setImmediate(turn); };
+  let counting = true;
+  setImmediate(turn);
+  assert.equal(backfill.startBeatGridBackfill(0, false, () => false, undefined, false, undefined, false, false, true), true);
+  while (backfill.beatGridStatus().job?.status === 'running') await delay(1);
+  counting = false;
+  const job = backfill.beatGridStatus().job!;
+  assert.deepEqual([job.status, job.total], ['complete', 0], 'trusted bars and no analyzer for the structure: nothing wanted');
+  const took = performance.now() - started;
+  assert.ok(longest < took / 3, `held ${longest.toFixed(0)} ms of ${took.toFixed(0)} ms`);
+});
