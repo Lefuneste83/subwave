@@ -56,7 +56,7 @@
   position: relative;
   border: 1px solid color-mix(in oklab, var(--ink) 35%, transparent);
   border-top: 3px solid color-mix(in oklab, var(--accent) 55%, transparent);
-  /* The admin inputs' paper: --field is a grey step that reads as disabled. */
+  /* The admin inputs' paper. */
   background: var(--color-field);
   box-shadow: 0 1px 0 color-mix(in oklab, var(--ink) 18%, transparent);
 }
