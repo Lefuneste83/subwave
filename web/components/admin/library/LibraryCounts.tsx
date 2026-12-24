@@ -107,8 +107,9 @@ function Figure({ tone, mark, label, value, note, tip, onOpen, opens, href }: {
 
 // Fork (B47 follow-up): the Damaged files report's row. It waits on the
 // operator, as the "to look at by hand" row does (the same To do tone), while
-// at least one file is too damaged to measure; otherwise it stays the plain
-// automatic row it always was. The count is the controller's own (the damage
+// at least one file is too damaged to measure. With none refused and none left
+// for the next scan to judge it is fine; while some are, or the counts are not
+// known, it stays the plain automatic row. The count is the controller's own (the damage
 // table, read with the attention counts), never the report itself.
 export function DamagedFilesRow({ gridDamage, reporting, onDownload }: {
   gridDamage: { refused: number; tolerated: number; pending: number } | null | undefined;
@@ -134,7 +135,7 @@ export function DamagedFilesRow({ gridDamage, reporting, onDownload }: {
     );
   }
   return (
-    <StatusRow tone="auto" title="Damaged files report" action={action}>
+    <StatusRow tone={gridDamage && gridDamage.pending === 0 ? 'ok' : 'auto'} title="Damaged files report" action={action}>
       Files whose decode met an error during the beat grid scan: kept (a bad last frame, or a few frames
       filled with silence in place) or too damaged to measure, each with its path as your music server reports it.
     </StatusRow>
