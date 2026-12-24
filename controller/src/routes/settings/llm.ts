@@ -9,6 +9,7 @@ import { probeEmbeddingConfig } from '../../music/embeddings.js';
 import { requireAdmin } from '../../middleware/auth.js';
 import { SECRET_ENV_KEYS, secretValueIssue } from '../../setup/secrets.js';
 import { OPENAI_COMPATIBLE_GATEWAYS, openaiCompatibleGateway } from '../../schemas/providers.js';
+import { ttsFallbackKeyFor } from '../../schemas/tts-fallback.js';
 import { applyCustomHeadersPatch } from '../../settings/vocab.js';
 import type { EmbeddingCfg } from '../../llm/provider.js';
 import { listenbrainzApiBase } from '../../broadcast/scrobble.js';
@@ -519,7 +520,7 @@ router.get('/settings/llm/models', requireAdmin, async (req, res) => {
   }
   const baseUrl = String(req.query.baseUrl || '').trim().replace(/\/+$/, '');
   const ollamaUrl = String(req.query.ollamaUrl || '').trim().replace(/\/+$/, '');
-  const scope = String(req.query.scope || '').trim(); // 'embedding' | '' (chat)
+  const scope = String(req.query.scope || '').trim(); // 'embedding' | 'tts-fallback' | '' (chat)
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 10_000);
 
@@ -556,10 +557,15 @@ router.get('/settings/llm/models', requireAdmin, async (req, res) => {
         await settings.load();
         // Inline key from the per-provider map (#657): both legs of a provider
         // share one entry, so it resolves by provider id, not by baseUrl.
-        const apiKey = settings.llmKeyFor(provider);
+        // The TTS fallback's own server is not an LLM leg: it gets the key saved
+        // for that origin and none of the LLM's keys or headers.
+        const forTtsFallback = scope === 'tts-fallback';
+        const apiKey = forTtsFallback
+          ? ttsFallbackKeyFor(settings.get().tts?.fallback, url)
+          : settings.llmKeyFor(provider);
         const headers: Record<string, string> = {};
         if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
-        const saved = settings.get().llm;
+        const saved = forTtsFallback ? null : settings.get().llm;
         const fallback = saved?.fallback;
         const isFallback = fallback?.provider === provider && fallback?.baseUrl === url;
         const configured = isFallback ? fallback?.headers : saved?.headers;

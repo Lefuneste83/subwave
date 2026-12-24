@@ -73,6 +73,17 @@ export interface TtsFallbackForm {
   engine: string;
   voice: string;
   cloudProvider: string;
+  // Its own OpenAI-compatible server (lib/schemas.generated,
+  // resolveTtsFallbackServer). `sameAsMain` follows the main server's request
+  // settings; the values below it are kept for when that is off. The key is
+  // never in the form: GET /settings only says whether one is on file.
+  baseUrl: string;
+  sameAsMain: boolean;
+  model: string;
+  compatParams: { key: string; value: string }[];
+  compatSendLanguage: boolean;
+  sendSpeed: boolean;
+  keepDjVoice: boolean;
 }
 
 export interface TtsForm {
@@ -584,14 +595,14 @@ export interface SettingsData {
       enabled?: boolean;
       voiceLevelling?: boolean;
       defaultEngine?: string;
-      fallback?: Partial<TtsFallbackForm>;
+      fallback?: Partial<TtsFallbackForm> & { apiKey?: string };
       kokoro?: { voice?: string; lang?: string };
       chatterbox?: { referenceVoice?: string };
       pocketTts?: { voice?: string; lang?: string };
       gemini?: { model?: string; voice?: string; pronunciation?: string; libraryLanguage?: string };
       // The saved shape also carries the redacted key sentinels ('set' when a
       // key is on file, '' otherwise) — GET /settings never returns raw keys.
-      cloud?: Partial<CloudTtsCfg> & { apiKey?: string; compatApiKey?: string };
+      cloud?: Partial<CloudTtsCfg> & { apiKey?: string; compatApiKey?: string; sendSpeed?: boolean };
       remote?: { url?: string };
       gainDb?: Record<string, number>;
       speed?: Record<string, number>;

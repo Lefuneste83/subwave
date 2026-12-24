@@ -1,4 +1,5 @@
 import { TTS_CLOUD_PROVIDERS } from '../../../lib/schemas.generated';
+import type { TtsFallbackForm } from './shared';
 
 // Normalize the provider before comparing saved credentials. Omit blank fields the controller rejects so existing values survive.
 
@@ -86,5 +87,28 @@ export function compatCloudSaveFields(cloud: {
       .map(p => ({ key: p.key.trim(), value: p.value.trim() }))
       .filter(p => p.key || p.value),
     compatSendLanguage: cloud.compatSendLanguage === true,
+  };
+}
+
+/** The `tts.fallback` save block, as the controller will store it. Every field
+ *  goes, so its own values are kept while "same as main" is on. A key goes only
+ *  when one was typed: without it the controller keeps the one on file, or
+ *  drops it when the URL moved to another origin. */
+export function ttsFallbackSaveBlock(
+  fallback: TtsFallbackForm,
+  typedKey = '',
+): TtsFallbackForm & { apiKey?: string } {
+  return {
+    enabled: fallback.enabled,
+    engine: fallback.engine,
+    voice: fallback.voice,
+    cloudProvider: fallback.cloudProvider,
+    baseUrl: fallback.baseUrl.trim().replace(/\/+$/, ''),
+    sameAsMain: fallback.sameAsMain,
+    model: fallback.model.trim(),
+    ...compatCloudSaveFields(fallback),
+    sendSpeed: fallback.sendSpeed,
+    keepDjVoice: fallback.keepDjVoice,
+    ...(typedKey.trim() ? { apiKey: typedKey.trim() } : {}),
   };
 }

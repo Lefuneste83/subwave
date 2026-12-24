@@ -140,6 +140,13 @@ names hosts that need one. The Voices settings panel shows a warning while the e
 is unreachable, and a rescue is recorded as `fellBack` in admin → Stats — worth
 checking there first if a persona ever sounds like the wrong voice.
 
+If your DJs speak through an **OpenAI-compatible** server (the Cloud engine, not
+Remote), the station fallback can be a second one: **Settings → TTS voice →
+Fallback voice**, Cloud, OpenAI-compatible, then its own URL and key. With "Same
+as the main server" on it gets the same requests, so give it the same voices and
+each DJ keeps their own. With no URL, or the main server's, it is the same
+server and is skipped for the DJs already on it.
+
 Timeout is 180s per render, which is generous on purpose: a cold model load on
 the far side shouldn't lose the segment.
 

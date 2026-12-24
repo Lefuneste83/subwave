@@ -357,7 +357,27 @@ export const DEFAULTS = {
     // kokoro) it carries a VOICE, not just an engine. Same {engine, voice,
     // cloudProvider} shape as a persona's tts block — audio/tts.ts hands it to
     // speakWith() as a synthetic persona.
-    fallback: { enabled: false, engine: 'piper', voice: '', cloudProvider: 'openai' },
+    //
+    // The rest is the fallback's own server, read only when its engine is cloud
+    // on 'openai-compatible' and `baseUrl` names another server than
+    // tts.cloud.baseUrl (schemas/tts-fallback.ts). `sameAsMain` sends it the
+    // main server's model, params, language and speed handling, each DJ keeping
+    // their own voice; off, the values here are sent. `apiKey` is this server's
+    // alone: the main key never goes to another URL.
+    fallback: {
+      enabled: false,
+      engine: 'piper',
+      voice: '',
+      cloudProvider: 'openai',
+      baseUrl: '',
+      apiKey: '',
+      sameAsMain: true,
+      model: '',
+      compatParams: [] as { key: string; value: string }[],
+      compatSendLanguage: false,
+      sendSpeed: false,
+      keepDjVoice: true,
+    },
     // Advisory only: does the operator intend to run the tts-heavy sidecar?
     // Nothing branches on it — availability is read from isAvailable() at call
     // time. Both wizards write it so each surface knows the other's choice, and

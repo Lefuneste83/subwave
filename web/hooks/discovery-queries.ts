@@ -14,10 +14,10 @@ export interface ModelDiscoveryInput {
   provider: string;
   baseUrl?: string;
   ollamaUrl?: string;
-  scope?: 'embedding' | 'chat';
+  scope?: 'embedding' | 'chat' | 'tts-fallback';
 }
 
-export interface VoiceDiscoveryInput { provider: string; baseUrl?: string; }
+export interface VoiceDiscoveryInput { provider: string; baseUrl?: string; slot?: 'fallback'; }
 export interface DiscoveredVoice { id: string; label: string; hint?: string; }
 export type ModelDiscoveryResponse = { ok: boolean; models: string[]; error?: string };
 export type VoiceDiscoveryResponse = { ok: boolean; voices: DiscoveredVoice[]; error?: string };
@@ -38,7 +38,7 @@ function normalizeModelDiscoveryInput(input: ModelDiscoveryInput): ModelDiscover
 
 function normalizeVoiceDiscoveryInput(input: VoiceDiscoveryInput): VoiceDiscoveryInput {
   const baseUrl = compact(input.baseUrl);
-  return { provider: input.provider.trim(), ...(baseUrl ? { baseUrl } : {}) };
+  return { provider: input.provider.trim(), ...(baseUrl ? { baseUrl } : {}), ...(input.slot ? { slot: input.slot } : {}) };
 }
 
 function sameInput<T>(left: T, right: T): boolean { return JSON.stringify(left) === JSON.stringify(right); }
@@ -113,8 +113,8 @@ export function useModelDiscoveryQuery(rawInput: ModelDiscoveryInput, enabled: b
 }
 
 export function useVoiceDiscoveryQuery(rawInput: VoiceDiscoveryInput, enabled: boolean, adminFetch: AdminFetch) {
-  const { provider, baseUrl } = rawInput;
-  const raw = useMemo(() => normalizeVoiceDiscoveryInput({ provider, baseUrl }), [provider, baseUrl]);
+  const { provider, baseUrl, slot } = rawInput;
+  const raw = useMemo(() => normalizeVoiceDiscoveryInput({ provider, baseUrl, slot }), [provider, baseUrl, slot]);
   const { input, refreshInput, isRawTransition } = useDiscoveryInput(raw);
   const client = useQueryClient();
   const query = useAdminQuery<VoiceDiscoveryResponse>({

@@ -326,7 +326,7 @@ export const SETTINGS_INDEX: readonly IndexEntry[] = [
   { label: 'Send each DJ’s language', section: 'tts', card: 'Voice engine', keywords: 'openai-compatible chatterbox multilingual accent iso language code persona' },
   { label: 'Server URL', section: 'tts', card: 'Voice engine', keywords: 'remote http endpoint' },
   { label: 'Voice levelling', section: 'tts', card: 'Voice levelling', keywords: 'lufs loudness normalise quiet loud takes' },
-  { label: 'Fallback engine', section: 'tts', card: 'Fallback voice', keywords: 'rescue voice slot backup' },
+  { label: 'Fallback engine', section: 'tts', card: 'Fallback voice', keywords: 'rescue voice slot backup second server url' },
 
   // ── dj behaviour ───────────────────────────────────────────────────────────
   { label: 'No-repeat window', section: 'selection', card: 'Repeat & variety', keywords: 'recency repeat tracks' },

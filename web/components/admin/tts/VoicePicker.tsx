@@ -15,7 +15,7 @@ import {
   VoiceSelectorPreview,
   VoiceSelectorTrigger,
 } from '../../ai-elements/voice-selector';
-import { fetchPreviewSample } from './previewApi';
+import { fetchPreviewSample, type PreviewFallbackServer } from './previewApi';
 
 export interface VoicePickerVoice {
   // Sentinels included — the call site owns any sentinel→'' mapping.
@@ -52,6 +52,7 @@ export interface VoicePickerPreviewParams {
     topP: number;
     latency: 'low' | 'normal' | 'balanced';
   };
+  fallbackServer?: PreviewFallbackServer;
   adminFetch: AdminAuth['adminFetch'];
 }
 
@@ -127,6 +128,7 @@ export function VoicePicker({
         voiceStyle: preview.voiceStyle,
         geminiModel: preview.geminiModel,
         fishSettings: preview.fishSettings,
+        fallbackServer: preview.fallbackServer,
       }, ac.signal);
     } catch (e) {
       if (ac.signal.aborted || seq !== seqRef.current) return;

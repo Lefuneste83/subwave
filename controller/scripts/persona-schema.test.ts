@@ -465,6 +465,15 @@ test('normalizeTtsFallback keeps enabled and drops the level trims', () => {
     engine: 'kokoro',
     voice: 'bf_isabella',
     cloudProvider: 'openai',
+    // Its own server, unset: scripts/tts-fallback-server.test.ts.
+    baseUrl: '',
+    apiKey: '',
+    sameAsMain: true,
+    model: '',
+    compatParams: [],
+    compatSendLanguage: false,
+    sendSpeed: false,
+    keepDjVoice: true,
   });
   assert.equal(normalize.normalizeTtsFallback({ enabled: true }).enabled, true);
   assert.equal(normalize.normalizeTtsFallback(undefined).enabled, false);

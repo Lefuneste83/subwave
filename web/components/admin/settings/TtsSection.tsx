@@ -3,7 +3,6 @@
 import type { ChangeEvent, ReactNode } from 'react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { Trash2 } from 'lucide-react';
 import { notify, errorMessage } from '../../../lib/notify';
 import { adminResponse } from '../../../lib/admin-query';
 import { useModelDiscovery } from '@/hooks/useModelDiscovery';
@@ -29,7 +28,10 @@ import { PocketVoiceFields } from '../tts/PocketVoiceFields';
 import { VoicePreviewButton } from '../tts/VoicePreviewButton';
 import { defaultEngineVoice } from '../tts/defaultVoice';
 import { ENGINE_META, GEMINI_CLOUD_PROVIDER, engineCategory } from '../tts/engineMeta';
-import { GEMINI_TTS_MODELS, TTS_GAIN_CLAMP_DB, TTS_SPEED_MIN, TTS_SPEED_MAX } from '../../../lib/schemas.generated';
+import {
+  GEMINI_TTS_MODELS, TTS_GAIN_CLAMP_DB, TTS_SPEED_MIN, TTS_SPEED_MAX,
+  isCompatTtsFallback, resolveTtsFallbackServer, ttsFallbackFollowsMain,
+} from '../../../lib/schemas.generated';
 // A bound on the engine's composed prompt, not a validated vocabulary, so it is
 // not in the generated mirror — see the note in geminiLimits.ts.
 import { GEMINI_PRONUNCIATION_MAX } from '../../../lib/geminiLimits';
@@ -39,8 +41,10 @@ import { GEMINI_PRONUNCIATION_MAX } from '../../../lib/geminiLimits';
 import { GEMINI_LIBRARY_LANGUAGE_MAX } from '../../../lib/schemas.generated';
 import { VoicePicker } from '../tts/VoicePicker';
 import { buildGeminiSaveBlock } from './geminiSavePayload';
-import { ELEVENLABS_VS_DEFAULTS, FISH_TTS_DEFAULTS } from './form-state';
-import { compatCloudSaveFields, decideCloudSave } from './cloudSavePayload';
+import { ELEVENLABS_VS_DEFAULTS, FISH_TTS_DEFAULTS, ttsFallbackForm } from './form-state';
+import { compatCloudSaveFields, decideCloudSave, ttsFallbackSaveBlock } from './cloudSavePayload';
+import { CompatLanguageControl, CompatParamsControl } from './CompatTtsFields';
+import { TtsFallbackServerFields } from './TtsFallbackServerFields';
 import { ModelCombobox } from '../llm/ModelCombobox';
 import { cn } from '../../../lib/cn';
 import { fieldAria } from '../../../lib/form';
@@ -334,116 +338,27 @@ function FishAudioSettingsField({
   );
 }
 
-// openai-compatible only (tts.cloud.compatSendLanguage): the speaking DJ's
-// language as an ISO code in each request. The controller owns the mapping and
-// the mixed-language rule (deliveryHint in cloud-speech.ts).
+// The main server's two OpenAI-compatible request settings. The controls are
+// CompatTtsFields.tsx's, shared with the fallback's own server.
 export function CompatLanguageField({ form, setForm }: { form: FormState; setForm: FormUpdater }) {
-  const aria = fieldAria('tts-compat-language', undefined, { hasDescription: true });
   return (
-    <div className="field mt-4">
-      <Label {...aria.labelledByProps}>Send each DJ’s language</Label>
-      <Seg
-        {...aria.groupProps}
-        value={form.tts.cloud.compatSendLanguage ? 'on' : 'off'}
-        options={[{ id: 'off', label: 'Off' }, { id: 'on', label: 'On' }]}
-        onChange={v => setForm(f => ({
-          ...f,
-          tts: { ...f.tts, cloud: { ...f.tts.cloud, compatSendLanguage: v === 'on' } },
-        }))}
-      />
-      <p {...aria.descriptionProps} className="field-hint max-w-[620px]">
-        Adds the DJ’s on-air language as an ISO code (<code>language: fr</code>) to each request,
-        for multilingual servers such as Chatterbox. A line mixing languages sends none. Your own{' '}
-        <code>language</code> request parameter wins.
-      </p>
-    </div>
+    <CompatLanguageControl
+      baseId="tts-compat-language"
+      value={form.tts.cloud.compatSendLanguage}
+      onChange={v => setForm(f => ({
+        ...f,
+        tts: { ...f.tts, cloud: { ...f.tts.cloud, compatSendLanguage: v === 'on' } },
+      }))}
+    />
   );
 }
 
-// Quick-add names for the servers operators actually run. These are hints, not
-// a schema — a compatibility server accepts whatever its own implementation
-// defines, which is exactly why the field is free-form (issue #1317).
-const COMPAT_PARAM_SUGGESTIONS: { key: string; value: string; note: string }[] = [
-  { key: 'temperature', value: '0.8', note: 'Chatterbox · variation' },
-  { key: 'seed', value: '0', note: 'Chatterbox · repeatability' },
-  { key: 'exaggeration', value: '0.5', note: 'Chatterbox · intensity' },
-  { key: 'cfg_weight', value: '0.5', note: 'Chatterbox · pacing' },
-];
-
-const COMPAT_PARAM_MAX = 20;
-
 function CompatParamsField({ form, setForm }: { form: FormState; setForm: FormUpdater }) {
-  const rows = form.tts.cloud.compatParams;
-  const setRows = (next: CloudTtsCfg['compatParams']) =>
-    setForm(f => ({ ...f, tts: { ...f.tts, cloud: { ...f.tts.cloud, compatParams: next } } }));
-  const used = new Set(rows.map(r => r.key.trim()));
   return (
-    <div className="field mt-4">
-      <Label>Extra generation parameters</Label>
-      <div className="field-hint mb-2 max-w-[620px]">
-        Extra fields for every <code>/audio/speech</code> request, for knobs your server supports
-        beyond the OpenAI API, such as Chatterbox’s <code>temperature</code> and <code>seed</code>.
-        Values that look like JSON (<code>0.8</code>, <code>42</code>, <code>true</code>) are sent as
-        JSON, the rest as text. <code>model</code>, <code>voice</code>, <code>input</code>{' '}
-        and <code>speed</code> can’t be overridden.
-      </div>
-      <div className="flex flex-col gap-2">
-        {rows.map((row, idx) => (
-          <div
-            key={idx}
-            className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[220px_220px_auto] sm:justify-start"
-          >
-            <Input
-              aria-label="Parameter name"
-              value={row.key}
-              onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                setRows(rows.map((r, i) => i === idx ? { ...r, key: e.target.value } : r))}
-              placeholder="name (e.g. temperature)"
-              maxLength={60}
-              className="min-w-0"
-            />
-            <Input
-              aria-label="Parameter value"
-              value={row.value}
-              onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                setRows(rows.map((r, i) => i === idx ? { ...r, value: e.target.value } : r))}
-              placeholder="value (e.g. 0.8)"
-              maxLength={400}
-              className="col-start-1 row-start-2 min-w-0 sm:col-start-2 sm:row-start-1"
-            />
-            <Btn
-              sm
-              title="Remove parameter"
-              className="col-start-2 row-start-1 size-9 shrink-0 sm:col-start-3 sm:size-auto"
-              onClick={() => setRows(rows.filter((_, i) => i !== idx))}
-            >
-              <Trash2 size={12} />
-            </Btn>
-          </div>
-        ))}
-      </div>
-      <div className="mt-2.5 flex flex-wrap items-center gap-2">
-        <Btn
-          className="min-h-9 sm:min-h-0"
-          disabled={rows.length >= COMPAT_PARAM_MAX}
-          onClick={() => setRows([...rows, { key: '', value: '' }])}
-        >
-          Add parameter
-        </Btn>
-        {COMPAT_PARAM_SUGGESTIONS.filter(s => !used.has(s.key)).map(s => (
-          <Btn
-            key={s.key}
-            sm
-            title={s.note}
-            className="min-h-9 sm:min-h-0"
-            disabled={rows.length >= COMPAT_PARAM_MAX}
-            onClick={() => setRows([...rows, { key: s.key, value: s.value }])}
-          >
-            + {s.key}
-          </Btn>
-        ))}
-      </div>
-    </div>
+    <CompatParamsControl
+      rows={form.tts.cloud.compatParams}
+      onChange={next => setForm(f => ({ ...f, tts: { ...f.tts, cloud: { ...f.tts.cloud, compatParams: next } } }))}
+    />
   );
 }
 
@@ -520,6 +435,21 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
   const [compatKeyInput, setCompatKeyInput] = useState('');
   useEffect(() => { setCloudKeyInput(''); setCompatKeyInput(''); }, [form.tts.cloud.provider]);
   useEffect(() => { setCloudKeyTest(null); }, [form.tts.cloud.provider]);
+
+  // The fallback's own server: its key box, and what a render there would send,
+  // unsaved edits included. `sendSpeed` has no control on the main server, so
+  // the saved value is the one followed.
+  const [fallbackKeyInput, setFallbackKeyInput] = useState('');
+  const fallbackCompat = form.tts.fallback.enabled && isCompatTtsFallback(form.tts.fallback);
+  const mainCloud = { ...form.tts.cloud, sendSpeed: data.values?.tts?.cloud?.sendSpeed === true };
+  const fallbackServer = fallbackCompat
+    ? resolveTtsFallbackServer({ fallback: form.tts.fallback, cloud: mainCloud })
+    : null;
+  const typedFallbackKey = fallbackCompat ? fallbackKeyInput.trim() : '';
+  const setFallback = (patch: Partial<TtsFallbackForm>) => setForm(f => ({
+    ...f,
+    tts: { ...f.tts, fallback: { ...f.tts.fallback, ...patch } },
+  }));
 
   // The fallback's provider can differ from the default engine's, so key presence
   // is checked per-provider, never off the global `available.cloud` flag.
@@ -670,7 +600,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
       tts: {
         enabled: form.tts.enabled,
         defaultEngine: form.tts.defaultEngine,
-        fallback: form.tts.fallback,
+        fallback: ttsFallbackSaveBlock(form.tts.fallback, typedFallbackKey),
         kokoro: { voice: form.tts.kokoro?.voice, lang: form.kokoroLang },
         chatterbox: { referenceVoice: form.tts.chatterbox?.referenceVoice ?? '' },
         pocketTts: {
@@ -718,6 +648,7 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
         speed: form.tts.speed,
       },
     });
+    if (settingsSaved) setFallbackKeyInput('');
     if (!settingsSaved && managedKeySaved) {
       await refresh();
       notify.info('API key saved; TTS settings were not changed.');
@@ -830,6 +761,9 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
     form.tts.enabled !== (savedTts.enabled !== false)
     || form.tts.voiceLevelling !== (savedTts.voiceLevelling === true)
     || form.tts.defaultEngine !== savedEngine
+    || JSON.stringify(ttsFallbackSaveBlock(form.tts.fallback))
+      !== JSON.stringify(ttsFallbackSaveBlock(ttsFallbackForm(data.values?.tts?.fallback)))
+    || !!typedFallbackKey
     || (form.tts.kokoro?.voice || '') !== savedKokoroVoice
     || (form.kokoroLang || '') !== savedKokoroLang
     || (form.tts.chatterbox?.referenceVoice || '') !== savedChatterboxVoice
@@ -1718,13 +1652,36 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
           <div className="mt-4 max-w-[560px]">
             <EngineVoiceFields
               value={form.tts.fallback}
-              onChange={(patch: Partial<TtsFallbackForm>) => setForm(f => ({
-                ...f,
-                tts: { ...f.tts, fallback: { ...f.tts.fallback, ...patch } },
-              }))}
+              onChange={setFallback}
               data={data}
               adminFetch={adminFetch}
               previewPocketLang={form.tts.pocketTts?.lang ?? ''}
+              compatServer={{
+                fields: (
+                  <TtsFallbackServerFields
+                    value={form.tts.fallback}
+                    onChange={setFallback}
+                    main={mainCloud}
+                    server={fallbackServer}
+                    saved={data.values?.tts?.fallback}
+                    keyInput={fallbackKeyInput}
+                    onKeyInput={setFallbackKeyInput}
+                    adminFetch={adminFetch}
+                  />
+                ),
+                own: fallbackServer && {
+                  baseUrl: fallbackServer.baseUrl,
+                  model: fallbackServer.model,
+                  compatParams: compatCloudSaveFields(fallbackServer).compatParams,
+                  compatSendLanguage: fallbackServer.compatSendLanguage,
+                  sendSpeed: fallbackServer.sendSpeed,
+                  ...(typedFallbackKey ? { apiKey: typedFallbackKey } : {}),
+                },
+                // Following main, its voice is the main default and not editable here.
+                lockedVoice: fallbackServer && ttsFallbackFollowsMain(form.tts.fallback, mainCloud)
+                  ? fallbackServer.voice
+                  : undefined,
+              }}
               engineHint={<>
                 Pick something that’s reliably up — a local engine is the safest
                 rescue, since the usual reason to need one is a sidecar or cloud
@@ -1761,10 +1718,10 @@ export function TtsSection({ data, form, setForm, busy, saveSettings, adminFetch
         busy={busy}
         onSave={save}
         saveLabel="Save TTS settings"
-        // Both key boxes are component-local — the panel diffs FormState and
+        // The key boxes are component-local — the panel diffs FormState and
         // cannot see them, so a pasted key alone would leave the section
         // "clean" and unmount the very button that saves it.
-        dirty={!!(cloudKeyInput.trim() || compatKeyInput.trim())}
+        dirty={!!(cloudKeyInput.trim() || compatKeyInput.trim() || typedFallbackKey)}
       />
     </>
   );

@@ -12,7 +12,7 @@ import {
   AudioPlayerTimeDisplay,
   AudioPlayerTimeRange,
 } from '../../ai-elements/audio-player';
-import { fetchPreviewSample } from './previewApi';
+import { fallbackServerDependency, fetchPreviewSample, type PreviewFallbackServer } from './previewApi';
 import { correctionsKey as correctionsDependency } from './correctionsKey';
 
 interface VoicePreviewButtonProps {
@@ -53,6 +53,8 @@ interface VoicePreviewButtonProps {
     topP: number;
     latency: 'low' | 'normal' | 'balanced';
   };
+  // The station fallback's own server, unsaved edits included.
+  fallbackServer?: PreviewFallbackServer;
   adminFetch: AdminAuth['adminFetch'];
   disabled?: boolean;
   className?: string;
@@ -61,7 +63,7 @@ interface VoicePreviewButtonProps {
 type PreviewState = 'idle' | 'loading' | 'error';
 
 export function VoicePreviewButton({
-  engine, voice, cloudProvider, cloudModel, geminiModel, speed, lang, language, voiceStyle, text, corrections, correctionLanguage, voiceSettings, fishSettings, adminFetch, disabled, className,
+  engine, voice, cloudProvider, cloudModel, geminiModel, speed, lang, language, voiceStyle, text, corrections, correctionLanguage, voiceSettings, fishSettings, fallbackServer, adminFetch, disabled, className,
 }: VoicePreviewButtonProps) {
   const [state, setState] = useState<PreviewState>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -84,6 +86,7 @@ export function VoicePreviewButton({
   // tests/voice-preview-invalidation.test.ts checks the dependency list against the request
   // payload.
   const correctionsKey = useMemo(() => correctionsDependency(corrections), [corrections]);
+  const fallbackServerKey = useMemo(() => fallbackServerDependency(fallbackServer), [fallbackServer]);
   useEffect(() => {
     discardSample();
     setState('idle');
@@ -94,6 +97,7 @@ export function VoicePreviewButton({
     voiceSettings?.voiceStability, voiceSettings?.voiceStyle,
     voiceSettings?.voiceSimilarityBoost, voiceSettings?.voiceUseSpeakerBoost,
     fishSettings?.temperature, fishSettings?.topP, fishSettings?.latency,
+    fallbackServerKey,
     discardSample,
   ]);
 
@@ -108,7 +112,7 @@ export function VoicePreviewButton({
     try {
       const res = await fetchPreviewSample(
         adminFetch,
-        { engine, voice, cloudProvider, cloudModel, geminiModel, speed, lang, language, voiceStyle, text, corrections, correctionLanguage, voiceSettings, fishSettings },
+        { engine, voice, cloudProvider, cloudModel, geminiModel, speed, lang, language, voiceStyle, text, corrections, correctionLanguage, voiceSettings, fishSettings, fallbackServer },
         ac.signal,
       );
       if (ac.signal.aborted) return;

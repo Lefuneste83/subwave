@@ -7,6 +7,8 @@ import { extname } from 'node:path';
 import * as settings from '../../settings.js';
 import * as tts from '../../audio/tts.js';
 import * as speech from '../../llm/speech.js';
+import { previewTtsFallbackServer } from '../../settings/tts-fallback-server.js';
+import { ttsFallbackKeyFor } from '../../schemas/tts-fallback.js';
 import { withHoldBypass } from '../../llm/sdk.js';
 import { requireAdmin } from '../../middleware/auth.js';
 import { ensureFacets, listLibraryVoices } from '../../audio/gemini-library.js';
@@ -38,7 +40,7 @@ router.post('/settings/tts/preview', requireAdmin, async (req, res) => {
   try {
     // A preview is an operator's press: it goes through a paused cloud voice
     // (llm/sdk withHoldBypass), and its success lifts the pause.
-    filePath = await withHoldBypass(() => tts.synthesizeSample({
+    filePath = await withHoldBypass(async () => tts.synthesizeSample({
       engine,
       voice: typeof body.voice === 'string' ? body.voice : '',
       cloudProvider: typeof body.cloudProvider === 'string' ? body.cloudProvider : 'openai',
@@ -58,6 +60,11 @@ router.post('/settings/tts/preview', requireAdmin, async (req, res) => {
         : undefined,
       fishSettings: (body.fishSettings && typeof body.fishSettings === 'object')
         ? body.fishSettings
+        : undefined,
+      // The fallback's own server, unsaved. Its key is the one typed beside its
+      // URL or the one saved for that origin, never the main server's.
+      fallbackServer: body.fallbackServer !== undefined
+        ? previewTtsFallbackServer(body.fallbackServer, settings.get().tts?.fallback)
         : undefined,
       signal: previewAbort.signal,
     }));
@@ -168,6 +175,9 @@ router.get('/settings/tts/voices', requireAdmin, async (req, res) => {
   const baseUrl = String(req.query.baseUrl || '').trim();
   await settings.load();
   const cloud = settings.get().tts?.cloud || {};
+  // The fallback's own server: asked only at the URL given, with only the key
+  // saved for that origin. The main server's key and URL stay out of it.
+  const forFallback = provider === 'openai-compatible' && req.query.slot === 'fallback';
 
   // Same precedence as cloud-speech.isConfigured(): a key typed into Settings
   // counts only for the provider it was entered against, else the env var.
@@ -184,7 +194,9 @@ router.get('/settings/tts/voices', requireAdmin, async (req, res) => {
     : provider !== 'fish-audio' && provider === cloud.provider
       ? cloud.apiKey
       : '';
-  const apiKey = (settingsKey || envKey || '').trim();
+  const apiKey = (forFallback
+    ? ttsFallbackKeyFor(settings.get().tts?.fallback, baseUrl)
+    : settingsKey || envKey || '').trim();
 
   // Backstop only: listVoices' own 10s/8s budgets should fire first so the caller
   // gets a real reason instead of a bare abort.
@@ -193,7 +205,7 @@ router.get('/settings/tts/voices', requireAdmin, async (req, res) => {
   try {
     const result = await speech.listVoices({
       provider,
-      baseUrl: baseUrl || cloud.baseUrl || '',
+      baseUrl: baseUrl || (forFallback ? '' : cloud.baseUrl) || '',
       apiKey,
       signal: ctrl.signal,
     });

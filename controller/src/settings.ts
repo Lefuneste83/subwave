@@ -99,6 +99,7 @@ import {
   rawMaxTrackSec,
 } from './settings/defaults.js';
 import { validateCompatParams, normalizeLlmBodyParams } from './settings/compat-params.js';
+import { applyTtsFallbackServerPatch, validateTtsBaseUrl } from './settings/tts-fallback-server.js';
 import {
   applyTurnOn,
   DEFAULTS_REVISION,
@@ -2048,6 +2049,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
         engine: slot.engine,
         voice: slot.voice,
         cloudProvider: slot.cloudProvider,
+        ...applyTtsFallbackServerPatch(next.tts.fallback, fb),
       };
     }
     if (t.heavyEnabled !== undefined) {
@@ -2227,12 +2229,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
         next.tts.cloud.compatApiKey = stripSecretControlChars(String(c.compatApiKey));
       }
       if (c.baseUrl !== undefined) {
-        const v = String(c.baseUrl).trim();
-        if (v.length > 200) throw new Error('tts.cloud.baseUrl must be 0-200 chars');
-        if (v && !/^https?:\/\//i.test(v)) {
-          throw new Error('tts.cloud.baseUrl must start with http:// or https://');
-        }
-        next.tts.cloud.baseUrl = v.replace(/\/+$/, ''); // strip trailing slashes
+        next.tts.cloud.baseUrl = validateTtsBaseUrl(c.baseUrl, 'tts.cloud.baseUrl');
       }
       // ElevenLabs voice_settings — clamped, not rejected. The UI sliders can't
       // produce out-of-range values, so a strict throw would only fire for a

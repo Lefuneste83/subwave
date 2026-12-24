@@ -9,8 +9,14 @@ import type { DebugTts, TtsCall } from './types';
 import { oneLine } from './format';
 import { CallSection, FilterChip } from './bits';
 
+// Both cloud servers report the engine `cloud`, so the fallback's own is named.
+function via(c: { engine?: string; fallbackServer?: boolean }): string {
+  return c.fallbackServer ? `${c.engine} (fallback server)` : c.engine || '';
+}
+
 export function TtsRouting({ tts }: { tts: DebugTts }) {
   const s = tts.spoken || {};
+  const spokenVia = via(s);
   const fellBack = !!s.fellBack;
   const voiceLabel = s.voice
     ? (s.provider ? `${s.provider} / ${s.voice}` : s.voice)
@@ -25,7 +31,7 @@ export function TtsRouting({ tts }: { tts: DebugTts }) {
           tone={fellBack ? undefined : 'accent'}
           className={fellBack ? 'border-[var(--danger)] text-[var(--danger)]' : undefined}
         >
-          {s.engine || '—'}
+          {spokenVia || '—'}
         </Pill>
         {voiceLabel && <Pill>{voiceLabel}</Pill>}
         {fellBack && (
@@ -38,10 +44,10 @@ export function TtsRouting({ tts }: { tts: DebugTts }) {
         </span>
       </div>
       {fellBack && (
-        <V3Alert tone="error" title={`Cloud voice unavailable, speaking via ${s.engine}`}>
+        <V3Alert tone="error" title={`Cloud voice unavailable, speaking via ${spokenVia}`}>
           This persona is set to <strong>{s.requested}</strong> TTS, but it isn’t usable
           (switched off, or the provider’s API key is missing). Spoken segments are coming
-          out of <strong>{s.engine}</strong> instead. Fix it in Settings → TTS voice.
+          out of <strong>{spokenVia}</strong> instead. Fix it in Settings → TTS voice.
         </V3Alert>
       )}
       <TtsCallList calls={tts.recentCalls || []} />
@@ -84,7 +90,7 @@ function TtsCallList({ calls }: { calls: TtsCall[] }) {
               <span className="grid min-w-0 leading-tight">
                 <span className="truncate text-[12px] font-bold">{c.kind}</span>
                 <span className={cn('truncate text-[10px]', c.fellBack ? 'text-[var(--danger)]' : 'text-muted')}>
-                  {c.engine}
+                  {via(c)}
                 </span>
               </span>
               <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
@@ -103,7 +109,7 @@ function TtsCallList({ calls }: { calls: TtsCall[] }) {
             <div className="grid gap-1 px-2.5 pt-1 pb-2.5">
               <div className="caption text-[9px]">
                 {c.persona ? `${c.persona} · ` : ''}{c.chars ?? 0} chars
-                {c.fellBack ? ` · requested ${c.requested}, spoke via ${c.engine}` : ''}
+                {c.fellBack ? ` · requested ${c.requested}, spoke via ${via(c)}` : ''}
               </div>
               {c.error && (
                 <CallSection label="error" tone="err" preview={oneLine(c.error)}>

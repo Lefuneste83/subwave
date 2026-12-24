@@ -15,7 +15,8 @@ import { realPathFinding } from '../music/navidrome-players-policy.js';
 import * as library from '../music/library.js';
 import * as embeddings from '../music/embeddings.js';
 import * as tts from '../audio/tts.js';
-import { personaRescueSlot, sameTtsTarget, type PersonaFallbackVoiceConfig, type RescueSlot } from '../audio/tts-fallback.js';
+import { configuredSlot, personaRescueSlot, sameTtsTarget, type PersonaFallbackVoiceConfig, type RescueSlot } from '../audio/tts-fallback.js';
+import { resolveTtsFallbackServer, type TtsFallbackServer } from '../schemas/tts-fallback.js';
 import { resolvePersonaVoiceSlot } from '../schemas/persona.js';
 import { getStreamStatus } from '../broadcast/listeners.js';
 import { streamStatusFresh } from '../broadcast/liquidsoap-control.js';
@@ -530,8 +531,8 @@ export async function checkBroadcast(): Promise<Finding[]> {
 
 // Can this rescue engine speak right now, on this provider? checkTts passes
 // tts.engineUsable, the probe the rescue chain itself runs, so the Doctor and
-// the chain agree on what gets skipped.
-export type RescueUsable = (engine: string, cloudProvider: string | null) => boolean;
+// the chain agree on what gets skipped. `server` is the station fallback's own.
+export type RescueUsable = (engine: string, cloudProvider: string | null, server?: TtsFallbackServer | null) => boolean;
 
 // Co-hosted shows whose hosts have no rescue voice that would help (#2029).
 // When a host's engine fails mid-render the line is rescued in the station's
@@ -546,9 +547,11 @@ export type RescueUsable = (engine: string, cloudProvider: string | null) => boo
 //     skipped by the chain's probe.
 // And a rescue voice that is a co-host's own voice (same target AND voice), or
 // two hosts on one show whose rescue voices are the same (`piper` with no voice
-// twice, say), are the original bug in a new place, so those warn too. Static configuration only: nothing here judges whether two
-// DIFFERENT voices sound alike. Null when no show has two or more hosts, so a
-// solo station sees no new finding.
+// twice, say), are the original bug in a new place, so those warn too. A host
+// whose own voice the station fallback keeps, on its own server, needs none.
+// Static configuration only: nothing here judges whether two DIFFERENT voices
+// sound alike. Null when no show has two or more hosts, so a solo station sees
+// no new finding.
 export function coHostRescueFinding(
   s: StationSettings | null,
   usable: RescueUsable = () => true,
@@ -573,6 +576,18 @@ export function coHostRescueFinding(
       cloudProvider: engine === 'cloud' ? (own?.cloudProvider ?? null) : null,
       voice: own?.voice || '',
     };
+  };
+  // The station fallback's own server speaks this host's line in this host's
+  // own voice, so nothing there can sound like a co-host.
+  const fallbackServer = resolveTtsFallbackServer(s?.tts);
+  const keepsOwnVoice = (p: Host): boolean => {
+    const own = ownVoice(p);
+    const slot = configuredSlot(s?.tts?.fallback, tts.ENGINES, fallbackServer, own);
+    return !!slot?.server
+      && own.cloudProvider === 'openai-compatible'
+      && !!own.voice.trim()
+      && slot.personaTts?.voice === own.voice.trim()
+      && usable(slot.engine, slot.personaTts.cloudProvider, slot.server);
   };
   const uncovered = (p: Host, rescue: RescueSlot | null): string | null => {
     if (!rescue) return 'no rescue voice';
@@ -609,6 +624,7 @@ export function coHostRescueFinding(
     for (const p of hosts) {
       const rescue = personaRescueSlot(p.fallbackVoice as PersonaFallbackVoiceConfig | null, tts.ENGINES);
       const why = uncovered(p, rescue);
+      if (why && keepsOwnVoice(p)) continue;
       if (why) {
         problems.push(`${showName}: ${label(p)} (${why})`);
       } else if (rescue) {
@@ -684,12 +700,12 @@ export async function checkTts(s: StationSettings | null): Promise<Finding[]> {
       label: 'active routing',
       status: spoken.fellBack ? 'warn' : 'ok',
       detail: spoken.fellBack
-        ? `requested ${spoken.requested ?? '?'} → using ${spoken.engine ?? '?'}`
+        ? `requested ${spoken.requested ?? '?'} → using ${spoken.engine ?? '?'}${spoken.fallbackServer ? ' (fallback server)' : ''}`
         : `${spoken.engine ?? 'piper'}`,
     });
   } catch { /* routing snapshot is best-effort */ }
 
-  const coHost = coHostRescueFinding(s, (engine, provider) => tts.engineUsable(engine, provider));
+  const coHost = coHostRescueFinding(s, tts.engineUsable);
   if (coHost) out.push(coHost);
 
   return out;

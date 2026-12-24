@@ -16,6 +16,7 @@ import {
   emptyWeek,
 } from './vocab.js';
 import { DEFAULTS, coerceMaxTrackSeconds, coerceMinTrackLengthSeconds } from './defaults.js';
+import { normalizeTtsFallbackServer } from './tts-fallback-server.js';
 // The webhook rules themselves, so this lenient path and update()'s strict one
 // cannot restate them differently — see normalizeWebhooks below.
 import { WEBHOOK_ID_RE, webhookSchema, type WebhookParsed } from '../schemas/webhook.js';
@@ -217,7 +218,8 @@ export const normalizeTts = repairTtsVoiceSlot;
 // Load-time shape for `settings.tts.fallback` — the station's operator-chosen
 // rescue voice. The voice slot itself goes through normalizeTts() (one set of
 // per-engine rules for personas and the fallback alike); only `enabled` is
-// extra. An absent block normalises to disabled + engine defaults, so a
+// extra here, and the fallback's own server fields come from
+// settings/tts-fallback-server.ts. An absent block normalises to disabled + engine defaults, so a
 // settings.json written before this key existed keeps the pre-fallback chain
 // byte-for-byte. gainDb/speed are deliberately dropped: the resolved engine's
 // own trims and the on-air persona's still apply, and a third trim on the
@@ -225,7 +227,13 @@ export const normalizeTts = repairTtsVoiceSlot;
 export function normalizeTtsFallback(raw: unknown) {
   const r = (raw ?? {}) as Record<string, unknown>;
   const { engine, voice, cloudProvider } = normalizeTts(r);
-  return { enabled: typeof r.enabled === 'boolean' ? r.enabled : false, engine, voice, cloudProvider };
+  return {
+    enabled: typeof r.enabled === 'boolean' ? r.enabled : false,
+    engine,
+    voice,
+    cloudProvider,
+    ...normalizeTtsFallbackServer(r),
+  };
 }
 
 /**

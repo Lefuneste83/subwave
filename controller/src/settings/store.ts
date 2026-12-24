@@ -137,6 +137,9 @@ export function getRedacted() {
     clone.tts.cloud.apiKey = s.tts?.cloud?.apiKey ? 'set' : '';
     clone.tts.cloud.compatApiKey = s.tts?.cloud?.compatApiKey ? 'set' : '';
   }
+  if (clone.tts?.fallback) {
+    clone.tts.fallback.apiKey = s.tts?.fallback?.apiKey ? 'set' : '';
+  }
   if (clone.search) clone.search.apiKey = s.search?.apiKey ? 'set' : '';
   if (clone.embedding) {
     clone.embedding.apiKey = s.embedding?.apiKey ? 'set' : '';

@@ -41,6 +41,7 @@ interface DebugTtsSpoken {
   voice?: string;
   provider?: string;
   fellBack?: boolean;
+  fallbackServer?: boolean;
   requested?: string;
 }
 
@@ -52,6 +53,8 @@ export interface TtsCall {
   engine?: string;
   requested?: string;
   fellBack?: boolean;
+  /** Rendered on the fallback's own server, not the main cloud one. */
+  fallbackServer?: boolean;
   ms?: number;
   chars?: number;
   t?: string;

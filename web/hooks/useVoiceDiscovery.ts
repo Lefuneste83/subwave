@@ -5,6 +5,8 @@ export type { DiscoveredVoice };
 interface UseVoiceDiscoveryOpts {
   provider: string;
   baseUrl?: string;
+  /** 'fallback': the station fallback's own server, asked with its own key. */
+  slot?: 'fallback';
   enabled: boolean;
   adminFetch: (url: string, init?: RequestInit) => Promise<Response>;
 }

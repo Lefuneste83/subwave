@@ -24,6 +24,7 @@ import { resolvePersonaVoiceSlot } from './persona-engine.js';
 import { stripThinking } from '../llm/sdk.js';
 import * as settings from '../settings.js';
 import { MODEL_ID_MAX } from '../schemas/llm-call-models.js';
+import { resolveTtsFallbackServer, ttsServerId, type TtsFallbackServer } from '../schemas/tts-fallback.js';
 import { recordTts } from '../stats.js';
 import { energyForDaypart } from '../context.js';
 
@@ -74,10 +75,11 @@ function requestedEngine(personaTts: any): string {
 
 // Primary and rescue slots share availability checks. Cloud keys belong to the
 // requested provider; Piper is the local fallback and always available.
+// `server` asks about the fallback's own server rather than the main one.
 // Exported for tts-bench, which waits on the same answer the dispatcher acts on.
-export function engineUsable(engine: string, cloudProvider?: string | null): boolean {
+export function engineUsable(engine: string, cloudProvider?: string | null, server?: TtsFallbackServer | null): boolean {
   if (!ENGINES.includes(engine)) return false;
-  if (engine === 'cloud') return cloud.isConfigured(cloudProvider ?? null);
+  if (engine === 'cloud') return cloud.isConfigured(cloudProvider ?? null, server ?? null);
   if (engine === 'chatterbox') return chatterbox.isAvailable();
   if (engine === 'pocket-tts') return pocketTts.isAvailable();
   if (engine === 'kokoro') return kokoro.isAvailable();
@@ -93,8 +95,25 @@ function personaCloudProvider(personaTts: any): string | null {
 
 // The operator's configured rescue slot (settings.tts.fallback), or null when
 // absent/off. One reader for both the pre-flight reroute and the mid-render chain.
-function fallbackSlot(): RescueSlot | null {
-  return configuredSlot(settings.get().tts?.fallback, ENGINES);
+// `personaTts` is the line's resolved voice slot: on a server of its own the
+// fallback speaks in it. A global kind is not a DJ's line, so it never does,
+// even where its caller named a voice.
+function fallbackSlot(kind: string, personaTts: any): RescueSlot | null {
+  const tts = settings.get().tts;
+  return configuredSlot(
+    tts?.fallback, ENGINES, resolveTtsFallbackServer(tts),
+    GLOBAL_VOICE_KINDS.has(kind) ? null : personaTts,
+  );
+}
+
+function slotUsable(slot: RescueSlot): boolean {
+  return engineUsable(slot.engine, slot.personaTts?.cloudProvider ?? null, slot.server ?? null);
+}
+
+// How a log line names a slot, so a main server rescued by the fallback's own
+// doesn't read "cloud failed, falling back to cloud".
+function slotLabel(slot: RescueSlot): string {
+  return slot.server ? `${slot.engine} (fallback server)` : slot.engine;
 }
 
 // The speaking persona's own rescue voice (persona.fallbackVoice, #2029), or
@@ -119,10 +138,11 @@ function stationSlot(engine: string): RescueSlot {
 }
 
 // sameTtsTarget resolves an absent cloud provider to the station default.
-function ttsTarget(engine: string, personaTts: any): TtsTarget {
+function ttsTarget(engine: string, personaTts: any, server?: TtsFallbackServer | null): TtsTarget {
   return {
     engine,
     cloudProvider: engine === 'cloud' ? personaCloudProvider(personaTts) : null,
+    server: server ?? null,
   };
 }
 
@@ -131,21 +151,23 @@ function defaultCloudProvider(): string | null {
 }
 
 // True when a segment did not go out on the target the persona asked for:
-// a different engine, or a different provider inside `cloud` (#1345).
+// a different engine, or inside `cloud` a different provider (#1345) or the
+// fallback's own server. What was asked for is never on that server.
 function rerouted(
   requestedEngineId: string, requestedPersonaTts: any,
-  actualEngine: string, actualPersonaTts: any,
+  actualEngine: string, actualPersonaTts: any, actualServer?: TtsFallbackServer | null,
 ): boolean {
   return !sameTtsTarget(
     ttsTarget(requestedEngineId, requestedPersonaTts),
-    ttsTarget(actualEngine, actualPersonaTts),
+    ttsTarget(actualEngine, actualPersonaTts, actualServer),
     defaultCloudProvider(),
   );
 }
 
 // A reroute may carry a fallback voice. Ordinary slots retain the persona's voice.
-// `rescue` is the persona's own rescue voice (personaRescue()), tried first.
-function resolveEngine(personaTts: any, rescue: RescueSlot | null = null): RescueSlot {
+// `rescue` is the persona's own rescue voice (personaRescue()), tried first;
+// `configured` is the station's (fallbackSlot()).
+function resolveEngine(personaTts: any, rescue: RescueSlot | null, configured: RescueSlot | null): RescueSlot {
   const tts = settings.get().tts || {};
   let chosen;
   if (personaTts && ENGINES.includes(personaTts.engine)) {
@@ -164,15 +186,14 @@ function resolveEngine(personaTts: any, rescue: RescueSlot | null = null): Rescu
     if (
       rescue
       && rerouted(rescue.engine, rescue.personaTts, chosen, personaTts)
-      && engineUsable(rescue.engine, rescue.personaTts?.cloudProvider ?? null)
+      && slotUsable(rescue)
     ) {
       return rescue;
     }
-    const configured = fallbackSlot();
     if (
       configured
-      && rerouted(configured.engine, configured.personaTts, chosen, personaTts)
-      && engineUsable(configured.engine, configured.personaTts?.cloudProvider ?? null)
+      && rerouted(chosen, personaTts, configured.engine, configured.personaTts, configured.server)
+      && slotUsable(configured)
     ) {
       return configured;
     }
@@ -197,12 +218,12 @@ function resolveEngine(personaTts: any, rescue: RescueSlot | null = null): Rescu
 // attempts. The hardcoded rungs are probed with the GLOBAL cloud provider
 // (null); the configured rungs with their own.
 // Ordering is pure and pinned by scripts/tts-fallback.test.ts.
-function fallbackChain(primary: TtsTarget, rescue: RescueSlot | null): RescueSlot[] {
+function fallbackChain(primary: TtsTarget, rescue: RescueSlot | null, configured: RescueSlot | null): RescueSlot[] {
   return orderedFallbacks(
     primary,
-    [rescue, fallbackSlot()],
+    [rescue, configured],
     settings.get().tts?.defaultEngine,
-    (engine, cloudProvider) => engineUsable(engine, cloudProvider ?? null),
+    engineUsable,
     defaultCloudProvider(),
   );
 }
@@ -216,7 +237,7 @@ export function voiceGainDb(kind: string, persona?: any): number {
   const personaTts = djPersonaTts(kind, persona);
   // The rescue slot is already gated and carries no trim of its own: it only
   // decides WHICH engine's gain applies, so no new term and no re-clamp.
-  const { engine } = resolveEngine(personaTts, personaRescue(kind, persona));
+  const { engine } = resolveEngine(personaTts, personaRescue(kind, persona), fallbackSlot(kind, personaTts));
   const tts: any = settings.get().tts || {};
   const engineGain = settings.clampTtsGain(tts.gainDb?.[engine]);
   // A global kind takes a voice from its caller, never that slot's trim.
@@ -234,7 +255,7 @@ export function voiceGainDb(kind: string, persona?: any): number {
 // ceiling (#962) in dj-agent.ts.
 export function speechPaceScale(kind: string, persona?: any, liveOverride?: number | null): number {
   const personaTts = djPersonaTts(kind, persona);
-  const { engine: primary } = resolveEngine(personaTts, personaRescue(kind, persona));
+  const { engine: primary } = resolveEngine(personaTts, personaRescue(kind, persona), fallbackSlot(kind, personaTts));
   const ttsCfg: any = settings.get().tts || {};
   const engineSpeed = settings.clampTtsSpeed(ttsCfg.speed?.[primary]);
   const live = liveOverride != null
@@ -342,7 +363,7 @@ const PREVIEW_TEXT_MAX = 200;
 const DEFAULT_PREVIEW_TEXT = "You're listening to SUB/WAVE. This is a voice preview.";
 
 export async function synthesizeSample(
-  { engine, voice = '', cloudProvider = 'openai', cloudModel, geminiModel, speed, lang, language, voiceStyle, text, corrections, correctionLanguage, voiceSettings, fishSettings: requestedFishSettings, signal }: {
+  { engine, voice = '', cloudProvider = 'openai', cloudModel, geminiModel, speed, lang, language, voiceStyle, text, corrections, correctionLanguage, voiceSettings, fishSettings: requestedFishSettings, fallbackServer, signal }: {
     engine: string;
     voice?: string;
     cloudProvider?: string;
@@ -379,6 +400,8 @@ export async function synthesizeSample(
       topP?: number;
       latency?: 'low' | 'normal' | 'balanced';
     };
+    // The fallback's own server, saved or not (previewTtsFallbackServer).
+    fallbackServer?: TtsFallbackServer;
     signal?: AbortSignal;
   },
 ): Promise<string> {
@@ -435,7 +458,7 @@ export async function synthesizeSample(
         : settings.get().tts?.cloud?.latency || 'normal',
     };
   }
-  return speakWith(engine, sample, { speedScale: scale, language: language || '', soul: '', voiceStyle, lang, cloudModel: previewCloudModel, geminiModel, cloudVoiceSettings, fishSettings, signal }, personaTts);
+  return speakWith(engine, sample, { speedScale: scale, language: language || '', soul: '', voiceStyle, lang, cloudModel: previewCloudModel, geminiModel, cloudVoiceSettings, fishSettings, fallbackServer, signal }, personaTts);
 }
 
 // Every rendered clip, whichever engine made it: edge fades (WAV only), then
@@ -481,7 +504,8 @@ export async function speak(
   // The persona's own rescue voice, gated on kind. Same slot for the pre-flight
   // reroute and the mid-render chain.
   const rescue = personaRescue(kind, persona);
-  const primarySlot = resolveEngine(personaTts, rescue);
+  const configured = fallbackSlot(kind, personaTts);
+  const primarySlot = resolveEngine(personaTts, rescue, configured);
   const primary = primarySlot.engine;
   // A pre-flight reroute onto a configured slot (the persona's rescue voice or
   // the operator's fallback) carries THAT slot's voice; an ordinary resolve
@@ -493,7 +517,7 @@ export async function speak(
   // cloud provider the availability probe had just rejected (#1719).
   const primaryPersonaTts = primarySlot.personaTts
     ?? (primarySlot.stationDefault ? null : personaTts);
-  const primaryFellBack = rerouted(requested, personaTts, primary, primaryPersonaTts);
+  const primaryFellBack = rerouted(requested, personaTts, primary, primaryPersonaTts, primarySlot.server);
   // Engine-native bracket cues reach the expressive primary untouched; a
   // local/remote rescue would speak them literally, so sanitize only that.
   const speakingPersona = GLOBAL_VOICE_KINDS.has(kind) ? null : personaFor(persona);
@@ -530,36 +554,39 @@ export async function speak(
     text: (speakText || '').slice(0, 240),
     persona: GLOBAL_VOICE_KINDS.has(kind) ? null : (personaFor(persona)?.name || null),
   };
+  // Both servers record as `cloud`, so a render on the fallback's own says so.
+  const onServer = (slot: RescueSlot) => (slot.server ? { fallbackServer: true } : {});
   try {
     // A pre-flight reroute is a rescue too: rescue text, and no mix.
     const result = await speakWith(primary, primaryText, {
       outPath, speedScale: scale, language, ...(primaryFellBack ? {} : { alsoSpeaks }), soul, voiceStyle,
+      fallbackServer: primarySlot.server,
     }, primaryPersonaTts);
     // Bake 40ms edge fades in so hard file boundaries never reach the broadcast
     // compressor as a click. Render time is the only place the tail can be
     // faded. Best-effort: non-WAV output (cloud mp3) is left as-is.
     if (typeof result === 'string') await finishClip(result, kind);
     recordTts({
-      ...callBase, engine: primary, fellBack: primaryFellBack,
+      ...callBase, engine: primary, fellBack: primaryFellBack, ...onServer(primarySlot),
       ok: true, ms: Date.now() - started, t: new Date().toISOString(),
     });
     return result;
   } catch (err) {
     // Primary passed the pre-flight gate but threw mid-render: walk the chain.
-    const chain = fallbackChain(ttsTarget(primary, primaryPersonaTts), rescue);
+    const chain = fallbackChain(ttsTarget(primary, primaryPersonaTts, primarySlot.server), rescue, configured);
     if (!chain.length) {
       recordTts({
-        ...callBase, engine: primary, fellBack: primaryFellBack,
+        ...callBase, engine: primary, fellBack: primaryFellBack, ...onServer(primarySlot),
         ok: false, ms: Date.now() - started, error: err.message,
         t: new Date().toISOString(),
       });
       throw err;
     }
     let lastErr = err;
-    let lastEngine = primary;
+    let lastSlot = primarySlot;
     for (const slot of chain) {
       const fallback = slot.engine;
-      console.error(`[tts] ${lastEngine} failed for kind=${kind}: ${lastErr.message} — falling back to ${fallback}`);
+      console.error(`[tts] ${slotLabel(lastSlot)} failed for kind=${kind}: ${lastErr.message} — falling back to ${slotLabel(slot)}`);
       try {
         // The persona's own tts is never forwarded to a rescue: a cloud persona
         // rerouted off a dead provider and rescued onto `cloud` would re-apply
@@ -570,21 +597,21 @@ export async function speak(
         // A rescue voice is voice identity only; keys stay station-wide. It
         // also takes no language mix: rescueText was judged by the primary
         // language alone, so the hint must be the one-language one.
-        const result = await speakWith(fallback, rescueText, { outPath, speedScale: scale, language, soul, voiceStyle }, slot.personaTts);
+        const result = await speakWith(fallback, rescueText, { outPath, speedScale: scale, language, soul, voiceStyle, fallbackServer: slot.server }, slot.personaTts);
         if (typeof result === 'string') await finishClip(result, kind);
         recordTts({
-          ...callBase, engine: fallback, fellBack: true,
+          ...callBase, engine: fallback, fellBack: true, ...onServer(slot),
           ok: true, ms: Date.now() - started, t: new Date().toISOString(),
         });
         return result;
       } catch (err2) {
         lastErr = err2;
-        lastEngine = fallback;
+        lastSlot = slot;
       }
     }
     // Every rescue failed too — record against the last engine attempted.
     recordTts({
-      ...callBase, engine: lastEngine, fellBack: true,
+      ...callBase, engine: lastSlot.engine, fellBack: true, ...onServer(lastSlot),
       ok: false, ms: Date.now() - started, error: lastErr.message,
       t: new Date().toISOString(),
     });
@@ -645,7 +672,8 @@ export function describeRouting() {
   // The effective persona speaks persona-voiced kinds, so its rescue applies;
   // 'link' is a persona-voiced kind, so the shared gate passes it through.
   const rescue = personaRescue('link', persona);
-  const slot = resolveEngine(personaTts, rescue);
+  const configured = fallbackSlot('link', personaTts);
+  const slot = resolveEngine(personaTts, rescue, configured);
   const engine = slot.engine;
   let voice: string | null = null;
   let provider: string | null = null;
@@ -694,9 +722,8 @@ export function describeRouting() {
       + 'not loaded) — this cloned voice reverts to a built-in. Set HF_TOKEN to enable cloning.';
   }
   // The configured rescue, so /debug answers "what speaks if this engine dies".
-  // `usable` probes the fallback's own cloud provider: the chain silently skips
-  // a configured-but-unusable fallback, which is worth seeing here.
-  const configured = fallbackSlot();
+  // `usable` probes the fallback's own cloud provider and server: the chain
+  // silently skips a configured-but-unusable fallback, which is worth seeing here.
   const fallbackCfg = tts.fallback || {};
   return {
     effectivePersona: persona ? { id: persona.id, name: persona.name } : null,
@@ -712,7 +739,10 @@ export function describeRouting() {
       fellBack: rerouted(
         requested, personaTts, engine,
         slot.personaTts ?? (slot.stationDefault ? null : personaTts),
+        slot.server,
       ),
+      // Speaking through the fallback's own server, not the main one.
+      fallbackServer: !!slot.server,
       warning,
     },
     fallback: {
@@ -722,9 +752,9 @@ export function describeRouting() {
       provider: configured?.engine === 'cloud'
         ? (configured.personaTts?.cloudProvider || null)
         : null,
-      usable: configured
-        ? engineUsable(configured.engine, configured.personaTts?.cloudProvider ?? null)
-        : false,
+      // Its own server's address (never its key), or null on the main one.
+      server: configured?.server ? ttsServerId(configured.server.baseUrl) : null,
+      usable: configured ? slotUsable(configured) : false,
     },
     // The effective persona's own rescue voice, tried before `fallback`.
     personaFallback: rescue
@@ -732,9 +762,9 @@ export function describeRouting() {
         engine: rescue.engine,
         voice: rescue.personaTts?.voice || null,
         provider: rescue.engine === 'cloud' ? (rescue.personaTts?.cloudProvider || null) : null,
-        usable: engineUsable(rescue.engine, rescue.personaTts?.cloudProvider ?? null),
+        usable: slotUsable(rescue),
       }
       : null,
-    jingle: { engine: resolveEngine(null).engine },
+    jingle: { engine: resolveEngine(null, null, fallbackSlot('jingle', null)).engine },
   };
 }

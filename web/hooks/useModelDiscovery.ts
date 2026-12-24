@@ -4,7 +4,7 @@ interface UseModelDiscoveryOpts {
   provider: string;
   baseUrl?: string;
   ollamaUrl?: string;
-  scope?: 'embedding' | 'chat';
+  scope?: 'embedding' | 'chat' | 'tts-fallback';
   enabled: boolean;
   adminFetch: (url: string, init?: RequestInit) => Promise<Response>;
 }

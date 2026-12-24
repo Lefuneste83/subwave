@@ -1,6 +1,6 @@
 import { normalizeStationLocale } from '../../../lib/format';
 import { normalizeCallModels, normalizeGeminiSafety, normalizeReasoningEffort, SHORTLIST_PASSES_DEFAULT, AUTO_RETURN_MINUTES_DEFAULT, MIC_MAX_SECONDS_DEFAULT, ORIGINAL_YEAR_RETRY_DAYS_DEFAULT, TRANSITION_EFFECTS, ttsVoiceLevellingSchema, type TransitionEffect } from '../../../lib/schemas.generated';
-import type { FormState, SettingsData, LlmHeaderRow } from './shared';
+import type { FormState, SettingsData, LlmHeaderRow, TtsFallbackForm } from './shared';
 import { bodyParamRows } from './llmBodyParams';
 
 // The single client-side copy, read by both form hydration and the dirty-check.
@@ -31,6 +31,30 @@ function headerRows(raw: Record<string, string> | undefined): LlmHeaderRow[] {
 // 'local', which is how the controller loads it too.
 function compatibleModeOf(v: unknown): 'local' | 'hosted' | 'auto' {
   return v === 'hosted' || v === 'auto' ? v : 'local';
+}
+
+function compatParamRows(raw: { key: string; value: string }[] | undefined): { key: string; value: string }[] {
+  return Array.isArray(raw) ? raw.map(p => ({ key: String(p?.key ?? ''), value: String(p?.value ?? '') })) : [];
+}
+
+/** The fallback voice as the form holds it, for hydration and the dirty check.
+ *  Absent reads as the controller's defaults; the redacted key stays out. */
+export function ttsFallbackForm(
+  raw: NonNullable<NonNullable<SettingsData['values']>['tts']>['fallback'],
+): TtsFallbackForm {
+  return {
+    enabled: raw?.enabled === true,
+    engine: raw?.engine ?? 'piper',
+    voice: raw?.voice ?? '',
+    cloudProvider: raw?.cloudProvider ?? 'openai',
+    baseUrl: raw?.baseUrl ?? '',
+    sameAsMain: raw?.sameAsMain !== false,
+    model: raw?.model ?? '',
+    compatParams: compatParamRows(raw?.compatParams),
+    compatSendLanguage: raw?.compatSendLanguage === true,
+    sendSpeed: raw?.sendSpeed === true,
+    keepDjVoice: raw?.keepDjVoice !== false,
+  };
 }
 
 export function settingsForm(v: NonNullable<SettingsData['values']>): FormState {
@@ -158,12 +182,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       voiceLevelling: ttsVoiceLevellingSchema.catch(false).parse(v.tts?.voiceLevelling),
       defaultEngine: v.tts?.defaultEngine ?? 'piper',
       // Absent block = off, matching the controller's normalizeTtsFallback().
-      fallback: {
-        enabled: v.tts?.fallback?.enabled === true,
-        engine: v.tts?.fallback?.engine ?? 'piper',
-        voice: v.tts?.fallback?.voice ?? '',
-        cloudProvider: v.tts?.fallback?.cloudProvider ?? 'openai',
-      },
+      fallback: ttsFallbackForm(v.tts?.fallback),
       kokoro: { voice: v.tts?.kokoro?.voice ?? 'bf_isabella' },
       chatterbox: { referenceVoice: v.tts?.chatterbox?.referenceVoice ?? '' },
       pocketTts: {
@@ -200,9 +219,7 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
         // Extra openai-compatible body fields (issue #1317). Rows are text
         // pairs on the wire too — the controller coerces them to JSON types
         // at send time, so the form never has to guess a value's shape.
-        compatParams: Array.isArray(v.tts?.cloud?.compatParams)
-          ? v.tts.cloud.compatParams.map(p => ({ key: String(p?.key ?? ''), value: String(p?.value ?? '') }))
-          : [],
+        compatParams: compatParamRows(v.tts?.cloud?.compatParams),
         compatSendLanguage: v.tts?.cloud?.compatSendLanguage === true,
       },
       remote: { url: v.tts?.remote?.url ?? '' },

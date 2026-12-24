@@ -1,3 +1,5 @@
+import { ttsFallbackVoiceFor, ttsServerId, type TtsFallbackServer } from '../schemas/tts-fallback.js';
+
 // Expressive engines render square-bracket directions; fallback engines speak
 // them literally. Keep the primary text untouched and sanitize only its rescue.
 export function fallbackTextFor(requested: string, cloudCueFamily: string | null, text: string): string {
@@ -33,23 +35,30 @@ export interface RescueSlot {
    * went back to the provider the availability probe had just rejected (#1793).
    */
   stationDefault?: boolean;
+  /** The station fallback's own OpenAI-compatible server, when it has one.
+   *  Holds that server's key: never log or serialise a slot. */
+  server?: TtsFallbackServer;
 }
 
 export interface TtsTarget {
   engine: string;
   cloudProvider?: string | null;
+  /** Set for the fallback's own server; absent is the station's main one. */
+  server?: Pick<TtsFallbackServer, 'baseUrl'> | null;
 }
 
 function slotTarget(slot: RescueSlot): TtsTarget {
   return {
     engine: slot.engine,
     cloudProvider: slot.personaTts?.cloudProvider ?? null,
+    server: slot.server ?? null,
   };
 }
 
 // Cloud is the one engine that does not identify a render target on its own:
 // its providers share a dispatcher but are independent failure domains, so a
-// failed provider must not blacklist a healthy one used as the rescue.
+// failed provider must not blacklist a healthy one used as the rescue. The
+// fallback's own server is one more: same provider id, another machine.
 export function sameTtsTarget(
   left: TtsTarget,
   right: TtsTarget,
@@ -58,7 +67,8 @@ export function sameTtsTarget(
   if (left.engine !== right.engine) return false;
   if (left.engine !== 'cloud') return true;
   const provider = (target: TtsTarget) => target.cloudProvider || defaultCloudProvider || null;
-  return provider(left) === provider(right);
+  return provider(left) === provider(right)
+    && ttsServerId(left.server?.baseUrl) === ttsServerId(right.server?.baseUrl);
 }
 
 export interface TtsFallbackConfig {
@@ -91,12 +101,23 @@ function explicitSlot(
 
 // The operator's configured fallback (settings.tts.fallback) as a slot, or null
 // when absent, disabled, or naming an engine this build doesn't know. One
-// answer shared by the pre-flight reroute and the mid-render rescue.
+// answer shared by the pre-flight reroute and the mid-render rescue. With a
+// `server` of its own the slot carries it, and the voice is the speaking DJ's
+// (`djSlot`, resolved; null for a line that is not a DJ's) where it means
+// something there (ttsFallbackVoiceFor).
 export function configuredSlot(
   fallback: TtsFallbackConfig | null | undefined,
   engines: readonly string[],
+  server: TtsFallbackServer | null = null,
+  djSlot: { engine?: string; cloudProvider?: string | null; voice?: string } | null = null,
 ): RescueSlot | null {
-  return fallback?.enabled ? explicitSlot(fallback, engines) : null;
+  const slot = fallback?.enabled ? explicitSlot(fallback, engines) : null;
+  if (!slot?.personaTts || !server) return slot;
+  return {
+    engine: slot.engine,
+    personaTts: { ...slot.personaTts, voice: ttsFallbackVoiceFor(server, djSlot) },
+    server,
+  };
 }
 
 export interface PersonaFallbackVoiceConfig {
@@ -131,15 +152,17 @@ export function personaRescueSlot(
 // EXCLUSION is provider-keyed for cloud (sameTtsTarget): one cloud attempt per
 // rescue, since a second buys another round-trip while the local floor waits.
 // So a persona `cloud` rescue displaces the station fallback's or default's
-// `cloud` rung; if it fails, the chain goes on to the local floor.
+// `cloud` rung; if it fails, the chain goes on to the local floor. The one
+// exception is a station fallback on its own server: the operator added that
+// machine to be tried, so an earlier `cloud` rung does not displace it.
 //
-// `usable` gets each configured slot's own cloud provider and null for the
-// hardcoded ones, so the probe agrees with the call.
+// `usable` gets each configured slot's own cloud provider and server, and null
+// for the hardcoded ones, so the probe agrees with the call.
 export function orderedFallbacks(
   primary: string | TtsTarget,
   configured: RescueSlot | null | ReadonlyArray<RescueSlot | null>,
   defaultEngine: string | null | undefined,
-  usable: (engine: string, cloudProvider?: string | null) => boolean,
+  usable: (engine: string, cloudProvider?: string | null, server?: TtsFallbackServer | null) => boolean,
   defaultCloudProvider: string | null | undefined = null,
 ): RescueSlot[] {
   const primaryTarget: TtsTarget = typeof primary === 'string'
@@ -165,9 +188,9 @@ export function orderedFallbacks(
     if (
       !engine
       || sameTtsTarget(target, primaryTarget, defaultCloudProvider)
-      || out.some((s) => s.engine === engine)
+      || (!slot.server && out.some((s) => s.engine === engine))
     ) continue;
-    if (!usable(engine, slot.personaTts?.cloudProvider ?? null)) continue;
+    if (!usable(engine, slot.personaTts?.cloudProvider ?? null, slot.server ?? null)) continue;
     out.push(slot);
   }
   return out;

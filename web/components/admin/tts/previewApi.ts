@@ -2,6 +2,24 @@
 import type { AdminAuth } from '../../../lib/adminAuth';
 import { AdminResponseError, adminResponse } from '../../../lib/admin-query';
 
+/** The station fallback's own server, saved or not, as a sample would use it.
+ *  `apiKey` is one typed beside the URL; without it the controller uses the
+ *  fallback key on file for that origin, never the main server's. */
+export interface PreviewFallbackServer {
+  baseUrl: string;
+  apiKey?: string;
+  model: string;
+  compatParams: { key: string; value: string }[];
+  compatSendLanguage: boolean;
+  sendSpeed: boolean;
+}
+
+/** Keyed by content, like correctionsKey: the caller builds a new object on
+ *  every render, which must not discard a finished sample. */
+export function fallbackServerDependency(server: PreviewFallbackServer | undefined): string {
+  return JSON.stringify(server ?? null);
+}
+
 export interface PreviewParams {
   engine: string;
   voice: string;
@@ -42,6 +60,8 @@ export interface PreviewParams {
     topP: number;
     latency: 'low' | 'normal' | 'balanced';
   };
+  // Renders on the fallback's own server instead of the main one.
+  fallbackServer?: PreviewFallbackServer;
 }
 
 export type PreviewResult =

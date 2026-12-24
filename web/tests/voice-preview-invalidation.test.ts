@@ -106,7 +106,10 @@ function rootName(expr: string): string {
  *  allowlist is only honest if the derivation is checked too, so
  *  `every derived dependency is derived from the prop it stands for` verifies each
  *  entry returns the key helper applied to the prop and depends on that prop. */
-const DERIVED: Record<string, string> = { corrections: 'correctionsKey' };
+const DERIVED: Record<string, string> = {
+  corrections: 'correctionsKey',
+  fallbackServer: 'fallbackServerKey',
+};
 
 /** Every request prop, mapped to the dep that covers it. */
 function coverage(): Map<string, string> {
@@ -259,6 +262,7 @@ test('the derived dependency guard rejects a key computed from an empty list', (
 /** Where each derived dependency's key function lives, keyed by the dep name. */
 const DERIVED_CALL: Record<string, string> = {
   correctionsKey: 'correctionsDependency',
+  fallbackServerKey: 'fallbackServerDependency',
 };
 
 test('no dep is an unstable object or array literal', () => {
@@ -266,7 +270,7 @@ test('no dep is an unstable object or array literal', () => {
   // "simplifies" by adding the object back, the effect fires every render and
   // discards the sample before it can be played.
   const unstable = invalidationDeps()
-    .filter((d) => /^(voiceSettings|corrections|fishSettings)$/.test(d));
+    .filter((d) => /^(voiceSettings|corrections|fishSettings|fallbackServer)$/.test(d));
   assert.deepEqual(
     unstable, [],
     'list the scalar fields instead of the object — an inline object at the call site '

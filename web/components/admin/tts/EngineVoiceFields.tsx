@@ -19,6 +19,7 @@ import { GeminiVoiceLibrary } from './GeminiVoiceLibrary';
 import { VoicePicker, type VoicePickerGroup } from './VoicePicker';
 import { PocketVoiceFields } from './PocketVoiceFields';
 import type { PocketVoiceSource } from './pocketVoices';
+import type { PreviewFallbackServer } from './previewApi';
 import { ENGINES, GEMINI_CLOUD_PROVIDER, INHERIT_ENGINE, PERSONA_ENGINES, type EngineAvailability } from './engineMeta';
 import { Input } from '../../ui/input';
 import { Label } from '../../ui/label';
@@ -130,13 +131,23 @@ interface EngineVoiceFieldsProps {
   // piper/kokoro carry the persona's own voice id, so only they offer a voice
   // field while inheriting.
   inheritResolvesTo?: VoiceSlot | null;
+  // The station fallback only: an OpenAI-compatible slot that can name its own
+  // server. Omitted (personas, jingles, skills), the slot uses the station's.
+  compatServer?: {
+    // The server's settings, shown under the provider cards.
+    fields: ReactNode;
+    // What a render there sends, or null while it is the station's server.
+    own: PreviewFallbackServer | null;
+    // Set = the voice is this one and can't be changed here.
+    lockedVoice?: string;
+  };
 }
 
 export function EngineVoiceFields({
   value, onChange, data, adminFetch,
   previewSpeed, previewLanguage, previewVoiceStyle, previewPocketLang,
   unavailableNote, cloudIssue, engineHint, previewHint,
-  allowInherit = false, inheritNote, inheritResolvesTo,
+  allowInherit = false, inheritNote, inheritResolvesTo, compatServer,
 }: EngineVoiceFieldsProps) {
   const { hosted } = useHosted();
   const inheriting = value.engine === INHERIT_ENGINE.id;
@@ -163,14 +174,19 @@ export function EngineVoiceFields({
   // Chosen from the provider grid below but stored as its own engine id.
   const geminiSelected = value.engine === GEMINI_CLOUD_PROVIDER;
 
-  // Every slot uses the station-wide server, so no base URL is sent and the
-  // server falls back to the saved one. ElevenLabs and Fish discovery is gated
+  // A slot uses the station-wide server, so no base URL is sent and the
+  // controller falls back to the saved one; only the fallback can have its own
+  // (`compatServer`), which is asked with its own key. ElevenLabs and Fish discovery is gated
   // on a key being set.
   const cloudProvider = value.cloudProvider;
+  const compatSlot = value.engine === 'cloud' && cloudProvider === 'openai-compatible' ? compatServer : undefined;
+  const ownServer = compatSlot?.own ?? undefined;
+  const lockedVoice = compatSlot?.lockedVoice;
   const elevenLabsReady = data?.tts?.available?.cloudByProvider?.elevenlabs !== false;
   const fishReady = data?.tts?.available?.cloudByProvider?.['fish-audio'] !== false;
   const voiceDiscovery = useVoiceDiscovery({
     provider: cloudProvider,
+    ...(ownServer ? { slot: 'fallback' as const, baseUrl: ownServer.baseUrl } : {}),
     enabled: value.engine === 'cloud'
       && providerSupportsDiscovery(cloudProvider)
       && (cloudProvider !== 'elevenlabs' || elevenLabsReady)
@@ -428,7 +444,9 @@ export function EngineVoiceFields({
       {(value.engine === 'cloud' || geminiSelected) && (() => {
         const isCompat = cloudProvider === 'openai-compatible';
         const geminiAvail = data?.tts?.available?.gemini;
-        const voice = value.voice.trim();
+        const cloudVoice = lockedVoice ?? value.voice;
+        const voice = cloudVoice.trim();
+        const locked = lockedVoice !== undefined;
         // ONE voice field for whichever provider card is selected above it. The
         // Gemini fold put Gemini into the provider grid, so this block serves it
         // too — but a separate "Gemini voice" field also rendered above, giving a
@@ -483,11 +501,14 @@ export function EngineVoiceFields({
                     onChange({ engine: 'cloud', cloudProvider: v, voice: next });
                   }}
                   enableHint={!cloudAlerted}
-                  hint={isCompat
+                  hint={compatSlot
+                    ? <>The server, model and voice of this fallback are set below.</>
+                    : isCompat
                     ? <>The base URL and model come from the station’s Cloud settings. Only the voice is set here.</>
                     : <>The API key and model come from the station’s Cloud settings. Only the voice is set here.</>}
                 />
               </div>
+              {compatSlot?.fields}
               <div className="field max-w-[420px]">
                 {geminiSelected && geminiAvail === false && notice('gemini')}
                 <Label>{geminiSelected ? 'Voice' : 'Cloud voice'}</Label>
@@ -495,7 +516,8 @@ export function EngineVoiceFields({
                   <>
                     <Input
                       aria-label="Cloud voice"
-                      value={value.voice}
+                      value={cloudVoice}
+                      disabled={locked}
                       maxLength={100}
                       placeholder="Server-specific (cloning ref or speaker id)"
                       onChange={(e: ChangeEvent<HTMLInputElement>) => onChange({ voice: e.target.value })}
@@ -511,6 +533,7 @@ export function EngineVoiceFields({
                   <>
                     <VoicePicker
                       value={isPreset ? voice : CUSTOM_VOICE_ID}
+                      disabled={locked}
                       onChange={val => {
                         // Clearing the preset flips isPreset false, which is
                         // what reveals the free-text input below.
@@ -520,7 +543,7 @@ export function EngineVoiceFields({
                       title={geminiSelected ? 'Voice' : 'Cloud voice'}
                       preview={geminiSelected
                         ? { engine: 'gemini', speed: previewSpeed, language: previewLanguage, voiceStyle: previewVoiceStyle, adminFetch }
-                        : { engine: 'cloud', cloudProvider, speed: previewSpeed, adminFetch }}
+                        : { engine: 'cloud', cloudProvider, speed: previewSpeed, fallbackServer: ownServer, adminFetch }}
                     />
                     {!isPreset && (
                       <Input
@@ -528,7 +551,8 @@ export function EngineVoiceFields({
                         // its own default — so don't flag it red.
                         className={cn('mt-2', voice || isCompat ? 'border-ink' : 'border-[var(--danger)]')}
                         aria-label={geminiSelected ? 'Custom Gemini voice id' : 'Custom cloud voice id'}
-                        value={value.voice}
+                        value={cloudVoice}
+                        disabled={locked}
                         maxLength={100}
                         placeholder={geminiSelected
                           ? 'Designed voice_… or replicated voicekey_… id'
@@ -572,12 +596,13 @@ export function EngineVoiceFields({
       <div className="mt-4">
         <VoicePreviewButton
           engine={effective.engine}
-          voice={effective.voice}
+          voice={lockedVoice ?? effective.voice}
           cloudProvider={effective.cloudProvider}
           speed={previewSpeed}
           lang={effective.engine === 'pocket-tts' ? previewPocketLang : undefined}
           language={previewLanguage}
           voiceStyle={previewVoiceStyle}
+          fallbackServer={ownServer}
           adminFetch={adminFetch}
         />
         {previewHint && <div className="field-hint mt-1.5">{previewHint}</div>}

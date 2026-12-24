@@ -13,6 +13,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../../../config.js';
 import * as settings from '../../../settings.js';
+import type { TtsFallbackServer } from '../../../schemas/tts-fallback.js';
 import { transcodeAudio, hasFfmpeg } from '../../../audio/audio-import.js';
 import { compatParamsBody } from '../../../settings/compat-params.js';
 import { cloudExpressionCueFamily, isElevenLabsV3, snapV3Stability, soulBrief } from '../core/pure.js';
@@ -260,8 +261,25 @@ export function deliveryHint(
   return {};
 }
 
-function cloudCfg() {
-  return settings.get().tts?.cloud || {};
+// The cloud settings a render uses. On the fallback's own server
+// (schemas/tts-fallback.ts) they are that server's: every credential and
+// request field is replaced here, before anything reads one, so the main
+// server's key cannot reach the other URL.
+function cloudCfg(server: TtsFallbackServer | null = null) {
+  const main = settings.get().tts?.cloud || {};
+  if (!server) return main;
+  return {
+    ...main,
+    provider: 'openai-compatible',
+    apiKey: '',
+    compatApiKey: server.apiKey,
+    baseUrl: server.baseUrl,
+    model: server.model,
+    voice: server.voice,
+    compatParams: server.compatParams,
+    compatSendLanguage: server.compatSendLanguage,
+    sendSpeed: server.sendSpeed,
+  };
 }
 
 // Merge the operator's extra body fields into the outgoing /audio/speech POST
@@ -327,9 +345,9 @@ function speechModel(c: any, compatLanguage?: string) {
 // this before routing to `cloud`, so a misconfigured station falls to a local
 // engine. `providerOverride` asks about a PERSONA's provider rather than the
 // global one — a persona on ElevenLabs needs ELEVENLABS_API_KEY even when the
-// global provider is OpenAI.
-export function isConfigured(providerOverride: string | null = null) {
-  const c = cloudCfg();
+// global provider is OpenAI. `server` asks about the fallback's own server.
+export function isConfigured(providerOverride: string | null = null, server: TtsFallbackServer | null = null) {
+  const c = cloudCfg(server);
   // Operator's explicit "Off" switch: unavailable even with a key.
   if (c.enabled === false) return false;
   const provider = providerOverride || c.provider;
@@ -364,12 +382,14 @@ export function isConfigured(providerOverride: string | null = null) {
 //
 // `cloudOverride` ({ provider, voice }) lets a persona pick its own cloud
 // provider + voice while still sharing the global model + apiKey from Settings.
+// `fallbackServer` renders on the station fallback's own server instead of the
+// one in those settings.
 export async function speak(
   text: string,
-  { outPath, cloudOverride = null, speedScale, language, alsoSpeaks, soul, signal }: { outPath?: string; cloudOverride?: any; speedScale?: number; language?: string; alsoSpeaks?: string[]; soul?: string; signal?: AbortSignal } = {},
+  { outPath, cloudOverride = null, speedScale, language, alsoSpeaks, soul, signal, fallbackServer = null }: { outPath?: string; cloudOverride?: any; fallbackServer?: TtsFallbackServer | null; speedScale?: number; language?: string; alsoSpeaks?: string[]; soul?: string; signal?: AbortSignal } = {},
 ) {
   if (!text || !text.trim()) throw new Error('Empty TTS text');
-  const base = cloudCfg();
+  const base = cloudCfg(fallbackServer);
   const c: any = { ...base, ...(cloudOverride || {}) };
   c.apiKey = sharedCloudApiKeyForRequest(
     c.provider,
@@ -465,8 +485,8 @@ export async function speak(
     }
 
     // Persona character (soul) + language → provider-native delivery hint
-    // (issues #579 / #558). The switch is station-wide, read from the saved cloud
-    // block, never from a persona or preview override.
+    // (issues #579 / #558). The switch is the server's, read from its settings
+    // (cloudCfg), never from a persona or preview override.
     const hint = deliveryHint({ language, soul, alsoSpeaks }, c.provider, c.model, {
       compatSendLanguage: base.compatSendLanguage === true,
     });
@@ -525,7 +545,7 @@ export async function speak(
     noteSuccess(holdTarget);
     return out;
   } catch (err) {
-    if (!signal?.aborted) noteFailure(holdTarget, `cloud voice (${c.provider})`, err);
+    if (!signal?.aborted) noteFailure(holdTarget, `${fallbackServer ? 'fallback' : 'cloud'} voice (${c.provider})`, err);
     throw err;
   }
 }
