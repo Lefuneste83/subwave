@@ -39,6 +39,7 @@ import type { TransitionEffect } from '../settings/vocab.js';
 import { djCallsAllowed } from './listeners.js';
 import { autoVoiceAllowed } from './voice-policy.js';
 import { speakClockAllowed } from './clock-policy.js';
+import { pickTempoLeanEnabled } from './regular-stem-mode.js';
 import { pickerAgent, requestAgent } from './dj-agent/agents.js';
 import { exactRequestIn, buildPickerTools, pickerScope, PICKER_TOOL_TIMEOUT_MS, waypointCandidatesOutside, type PickerScope } from '../llm/tools.js';
 import {
@@ -489,6 +490,9 @@ export async function livePickerScope(queue: any, { audioWaypoint = null, showAt
     // over the run's current waypoint, so the agent path drifts the sound the
     // same way the pool path does. The event text tells the agent to use it.
     audioWaypoint,
+    // The predecessor's own tempo, never a mix run's target: the target sits
+    // about 6 BPM away, which is already too far to blend.
+    tempoAnchorBpm: pickAnchor && pickTempoLeanEnabled() ? library.bpmKeyFor(pickAnchor).bpm : null,
     genreLock,
     eraLock,
     moodLock,

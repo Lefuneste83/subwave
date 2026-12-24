@@ -2973,6 +2973,24 @@ def edge_fade(s) =
   fade.in(duration=0.04, s)
 end
 
+# STOP SPEECH (#2759, POST /dj/speech/stop): the operator fades out the clip on
+# air and the music comes back up. One gain on both speech layers, after the mic
+# chain so the compressor can't lift the tail back up: 1 except while a stop
+# runs, when it ramps to 0 and holds there until the `speech_stop` command has
+# dropped the clips. It rides each layer's own duck (`special_gain`, DUCKING
+# below), so it adds no source to the chain. Its own gain, never fade.out
+# (edge_fade, above). The clock is the wall's, as the operator fade's is.
+SPEECH_STOP_FADE_SEC = 0.3
+speech_stop_at = ref(-1.)
+
+def speech_stop_gain() =
+  if speech_stop_at() < 0. then
+    1.
+  else
+    max(0., 1. - (time() - speech_stop_at()) / SPEECH_STOP_FADE_SEC)
+  end
+end
+
 # Per-segment voice trim: the controller stamps `liq_amplify` per spoken clip
 # (settings.tts.gainDb + audio/tts.ts:voiceGainDb, plus the opt-in clip trim from
 # audio/clip-level.ts), the same mechanism as the
@@ -3087,6 +3105,9 @@ music_bus =
 #     the normal side is `track.audio.amplify(override=null, c(normal_volume),
 #     normal)`, the track form of the same `amplify(override=null, ...)`
 #     that `fade.scale` is;
+#   * `~special_gain` is added: a second gain on the special side, multiplied
+#     into the level its `fade.scale` already applies, so it costs no operator.
+#     Stop speech (above) rides it; at its default of 1 nothing changes;
 #   * `mkfade(..., normal)` becomes `mkfade(..., clock)`: mkfade reads only
 #     `source.time`, the clock's time whatever source it is given;
 #   * the final `add(normalize=false, [normal, special])` becomes
@@ -3118,7 +3139,7 @@ music_bus =
 # scripts/liquidsoap-jingle-swap.py, which timed its swaps from that marker,
 # misfired (2 of 12 cases, none with the stdlib's); it now times from the
 # stinger. Nothing on air reads that order.
-def smooth_add_track(~duration, ~p, ~clock, ~normal, ~special) =
+def smooth_add_track(~duration, ~p, ~clock, ~special_gain=fun () -> 1., ~normal, ~special) =
   p = getter.function(p)
   last_p = ref(p())
 
@@ -3132,7 +3153,8 @@ def smooth_add_track(~duration, ~p, ~clock, ~normal, ~special) =
   end
 
   special_volume = ref(fun () -> 0.)
-  special = fade.scale(c(special_volume), special)
+  special_level = c(special_volume)
+  special = fade.scale(fun () -> special_level() * special_gain(), special)
   normal_volume = ref(fun () -> 1.)
   normal = track.audio.amplify(override=null, c(normal_volume), normal)
 
@@ -3168,6 +3190,7 @@ ducked = smooth_add_track(
   clock=music_bus,
   # Fade out now (above): 1 except while an operator fade runs.
   normal=track.audio.amplify(override=null, fade_out_gain, bus_tracks.audio),
+  special_gain=speech_stop_gain,
   special=voice
 )
 
@@ -3177,6 +3200,7 @@ radio = smooth_add_track(
   p={duck_intro()},   # 0.30 default, ~-10 dB
   clock=music_bus,
   normal=ducked,
+  special_gain=speech_stop_gain,
   special=intro
 )
 
@@ -4013,10 +4037,13 @@ server.register(
   fun(_) -> if idle_mode() then "on" else "off" end
 )
 
-# Skip the current track: .skip() on the final source propagates down the chain
+# Skip the current track: .skip() on music_bus propagates down the music chain
 # and force-ends the track, after which cross runs the normal dj_transition into
-# the next one (dj_queue item, else auto). PAUSED while the programme is frozen
-# (programme_paused): the skip would end the gate's silence and nothing else.
+# the next one (dj_queue item, else auto). Never on `radio`, the final source:
+# that carries the voice, link and effects layers too, and a skip there also
+# ended whatever clip was on air (#2750, scripts/liquidsoap-skip-speech.py).
+# PAUSED while the programme is frozen (programme_paused): the skip would end the
+# gate's silence and nothing else.
 #
 # Fade out now: the skip that ends a fade, the fade's own or an operator skip
 # while one runs. A hard switch, never a crossfade: it raises
@@ -4030,7 +4057,7 @@ def fade_out_skip() =
   gen = fade_out_gen()
   fade_out_skip_pending := true
   try
-    radio.skip()
+    music_bus.skip()
   catch err do
     log(label="subwave", "fade_out skip failed (#{err})")
   end
@@ -4042,8 +4069,20 @@ def fade_out_skip() =
   end)
 end
 
-# The cancelled mic hold's skip (on_meta above), as `skip` takes it.
-mic_hold_skip := fun () -> if fade_out_start() >= 0. then fade_out_skip() else radio.skip() end
+# Every skip from outside a fade: the `skip` command and both mic-hold skips.
+# Mid-fade it is the fade's hard switch, never a crossfade that brings the faded
+# track back up.
+def skip_music() =
+  if fade_out_start() >= 0. then
+    log("Skip during a fade: hard switch")
+    fade_out_skip()
+  else
+    music_bus.skip()
+  end
+end
+
+# The cancelled mic hold's skip (on_meta above).
+mic_hold_skip := skip_music
 
 server.register(
   "skip",
@@ -4053,15 +4092,8 @@ server.register(
     log("Skip refused: the programme is paused")
     "PAUSED"
   else
-    if fade_out_start() >= 0. then
-      # Mid-fade: a hard switch too (fade_out_skip above), never a crossfade
-      # that brings the faded track back up.
-      log("Skip requested via server command during a fade: hard switch")
-      fade_out_skip()
-    else
-      log("Skip requested via server command")
-      radio.skip()
-    end
+    log("Skip requested via server command")
+    skip_music()
     "OK"
   end
 )
@@ -4092,6 +4124,74 @@ server.register(
           fade_out_skip()
         end
       end)
+      "OK"
+    end
+  end
+)
+
+# Stop speech (#2759): fade out the clip on air, then drop it and whatever is
+# queued behind it. The controller hands over one segment at a time across both
+# speech layers, so what is behind it is the rest of the same segment, the other
+# speakers' lines. An over-music jingle ID rides intro_queue but is not speech,
+# so it is left alone.
+#
+# The song plays on, except under a pause-and-talk break or a bed: those are on
+# air only to carry the words, so the next song starts.
+#
+# OK once the fade has started, BUSY while one already runs, IDLE when nothing is
+# being said, PAUSED while the programme is frozen, as `skip`.
+def voice_waiting() =
+  source.remaining(voice_queue) > 0. or list.length(voice_queue.queue()) > 0
+end
+
+def intro_waiting() =
+  m = intro_overlay_metadata()
+  overlay = m["subwave_jingle_overlay"] == "true"
+  waiting = source.remaining(intro_queue) > 0. or list.length(intro_queue.queue()) > 0
+  waiting and not overlay
+end
+
+def drop_speech(name, drop) =
+  try
+    drop()
+  catch err do
+    log(label="subwave", "speech_stop: #{name} not dropped (#{err})")
+  end
+end
+
+def finish_speech_stop(in_voice, in_intro) =
+  if in_voice then
+    drop_speech("voice", fun () -> begin voice_queue.set_queue([]) voice_queue.skip() end)
+  end
+  if in_intro then
+    drop_speech("intro", fun () -> begin intro_queue.set_queue([]) intro_queue.skip() end)
+  end
+  # Nothing is being said any more, so the jingle gate opens: the one place it is
+  # shortened, because both layers are silent now.
+  voice_until := time() + 2.
+  if pause_talk_on_air() or bed_on_air() then skip_music() end
+  # Longer than a frame, shorter than the 0.5 s poll and the lead-in before the
+  # next clip's first word.
+  thread.run(delay=0.3, fun () -> speech_stop_at := -1.)
+end
+
+server.register(
+  "speech_stop",
+  description="Fade out the speech on air and drop the rest of its segment",
+  usage="speech_stop",
+  fun(_) -> begin
+    in_voice = voice_waiting()
+    in_intro = intro_waiting()
+    if programme_paused() then
+      "PAUSED"
+    elsif speech_stop_at() >= 0. then
+      "BUSY"
+    elsif not in_voice and not in_intro then
+      "IDLE"
+    else
+      log("Speech stopped via server command")
+      speech_stop_at := time()
+      thread.run(delay=SPEECH_STOP_FADE_SEC, fun () -> finish_speech_stop(in_voice, in_intro))
       "OK"
     end
   end
@@ -4203,7 +4303,7 @@ server.register(
     hold = string.trim(arg)
     if mic_hold_on_air() and mic_hold_id() == hold then
       log("Live mic hold #{hold} ended via server command")
-      if fade_out_start() >= 0. then fade_out_skip() else radio.skip() end
+      skip_music()
       "OK"
     else
       "NOT_ON_AIR"

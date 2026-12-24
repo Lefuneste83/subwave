@@ -37,6 +37,19 @@ Next.js App Router + Tailwind. Read [`DEPENDENCIES.md`](DEPENDENCIES.md) before 
 - Clickable chips use `<Pill onClick pressed>`, which renders a real `<button type="button">`.
 - `web/scripts/verify-forms.py` drives every converted form end to end against an isolated stack (the `verify` skill). It makes destructive writes, so it refuses to run without `SUBWAVE_VERIFY_ALLOW_DESTRUCTIVE=1`. Set that only when the isolated stack, and nothing else, is up on the script's hard-coded `API`/`WEB` ports.
 
+## Admin on a phone
+
+- iOS Safari draws the page past both ends of the viewport, behind the clock and the address bar, where `top: 0` and `inset: 0` don't reach. Anything that covers the screen carries `.screen-edges` (`globals.css`, PHONE EDGES), and a full-screen editor also `.screen-sheet`, which stops the page under it being painted. Chromium's phone emulation shows none of this.
+- A list of pills goes through `admin/FoldChips.tsx`: past its limit it folds behind "+N more" below `sm:`, and `keep` holds a selected pill on screen. Fold with `max-sm:` classes, never a viewport hook.
+- A card folds to its header below `sm:` with `foldKey` (`admin/ui.tsx`; `useFold` keeps the choice per browser). The body stays mounted, so a draft survives, and `foldHold` keeps a card open while something in it is live.
+- `.admin-root` clips sideways overflow, so a too-wide card is cut off with no scrollbar to give it away. A `grid` whose cells hold truncating text needs `grid-cols-1`: an undeclared column grows to its content.
+- A class in `globals.css` that sets `display` (`.lib-mtag`, `.lib-chip`) beats a `hidden` utility on the same element. Put `hidden` on a wrapper.
+
+## Admin page turns
+
+- A route change moves only the page's content (`admin/PageTransition.tsx`, the browser's View Transitions through React). A rail link takes its direction from the rail's order (`admin/page-turn.ts`), any other link cross-fades, and lite, reduced motion and the phone's nav drawer don't move.
+- The moving content is painted above the rest of the window, so anything that must stay on top of it needs a `view-transition-name` in `globals.css` (ADMIN PAGE TURNS). Never name something that can unmount during a turn, such as the nav drawer: the browser drops the turn.
+
 ## Admin server state (TanStack Query)
 
 - `lib/admin-query.ts` is the one bridge: `adminResponse`, `adminJson`, `useAdminQuery`, `useAdminMutation`, `useQueryErrorToast`. Cacheable reads, retained polls and cache-affecting writes go through it with a feature-owned key factory. Downloads, previews, credential tests, SSE streams and operator commands stay imperative.
@@ -52,6 +65,14 @@ Next.js App Router + Tailwind. Read [`DEPENDENCIES.md`](DEPENDENCIES.md) before 
 
 - `/changelog` prints the root `CHANGELOG.md` (release-please's own file, never a copy kept by hand) as player-piano rolls, one a month. Both web image builds copy it to `content/CHANGELOG.md`, so a change to one Dockerfile is a change to both. A new commit scope joins a column in `lib/changelog.ts` `LANES`, always twelve of them, one per key; an unlisted one prints in Station.
 - Every height on the paper is a multiple of 20 px, because the paper turns at a constant speed and the heights are the rhythm (`components/changelog/changelog.module.css`). The tune is pure (`score.ts`), and nothing sounds until Play is pressed.
+
+## Landing page and site header
+
+- The header's bar (nameplate, on-air chip and the ground behind them) never leaves the screen; only the sections fold, by `components/landing/headerFold.ts`, and only by transform, so the page under it never moves. Its ground is a real element with its own opaque `background-color` on touch screens and runs up past the top edge: iOS shows the page above a sticky bar, behind the clock, and a `backdrop-filter` there is re-blurred on every frame of a scroll.
+- A loop on the landing page animates transform or opacity only, and `PageStage.tsx` pauses it while its section is off screen (`data-offstage`). A scroll-driven animation is exempted there by name, because a paused one comes back out of step.
+- The paper grain is laid on without its blend mode on any page with the site header; the blend was over half the GPU cost of a scroll.
+- A link to a section of the landing page from the page itself is a plain `#id` anchor. A routed `/landing#id` reloads it at the top when it is being served at `/`.
+- The Observatory showcase's records are invented, so their sleeves are drawn (`observatory/Sleeve.tsx`), never fetched.
 
 ## Drawings
 

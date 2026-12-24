@@ -817,6 +817,15 @@ export type FadeBody = SkipBody;
 export const FADE_REFUSAL_REASONS = [...SKIP_REFUSAL_REASONS, 'ending', 'already-fading', 'nothing-on-air', 'blend-queued', 'mixer-too-old'] as const;
 export type FadeRefusalReason = (typeof FADE_REFUSAL_REASONS)[number];
 
+/**
+ * Why `POST /dj/speech/stop` stopped nothing (the `reason` of its 409/503):
+ *   * `no-speech`: nothing is being said;
+ *   * `programme-paused`: nobody is listening, or the station is off air;
+ *   * `mixer-too-old`: the mixer has no `speech_stop` (an older broadcast image).
+ */
+export const STOP_SPEECH_REFUSAL_REASONS = ['no-speech', 'programme-paused', 'mixer-too-old'] as const;
+export type StopSpeechRefusalReason = (typeof STOP_SPEECH_REFUSAL_REASONS)[number];
+
 // ─── from controller/src/schemas/file-format.ts ──────────────────────────
 
 // The playing file's own format on the Dash (GET /now-playing/file).
@@ -1418,7 +1427,12 @@ export function pickCallKind(trackSelection: unknown): string {
 
 /** The tagging row: the tagger's probes and row stamps read its model. */
 export const TAG_CALL_KIND = 'tag-library';
-export const LLM_CALL_MODEL_MAX = 200;
+
+/** The longest model id any model field stores: both LLM legs, the per-call map
+ *  below, embeddings and cloud TTS. One limit, so an id that saves in one saves
+ *  in all of them. Sized for a full Hugging Face GGUF path,
+ *  `hf:<owner>/<repo>/<file>.gguf` (#2738). */
+export const MODEL_ID_MAX = 256;
 
 export function isLlmCallKind(v: unknown): v is string {
   return typeof v === 'string' && KIND_IDS.has(v);
@@ -1433,7 +1447,7 @@ function callModelRow(kind: string, model: unknown): CallModelRow {
   if (!isLlmCallKind(kind)) return { problem: (label) => `${label}: unknown call kind "${kind}"` };
   if (typeof model !== 'string') return { problem: (label) => `${label}.${kind} must be a model id` };
   const id = model.trim();
-  if (id.length > LLM_CALL_MODEL_MAX) return { problem: (label) => `${label}.${kind} is longer than ${LLM_CALL_MODEL_MAX} characters` };
+  if (id.length > MODEL_ID_MAX) return { problem: (label) => `${label}.${kind} is longer than ${MODEL_ID_MAX} characters` };
   return { model: id };
 }
 
@@ -1739,6 +1753,15 @@ export const routerStatusSchema = z.object({
 
 export type RouterStatus = z.infer<typeof routerStatusSchema>;
 
+/** GET /internal/serving: what the router serves now, with no health probe. */
+export const routerServingSchema = z.object({
+  /** How many sources the served library is made of. */
+  sources: z.number(),
+  playlists: z.boolean(),
+});
+
+export type RouterServing = z.infer<typeof routerServingSchema>;
+
 export const routerTestResultSchema = z.object({
   ok: z.boolean().catch(false),
   state: z.enum(['healthy', 'unreachable', 'not-configured', 'error']).catch('error'),
@@ -2013,6 +2036,10 @@ export const llmProbeSchema = z
   );
 export type LlmProbeInput = z.output<typeof llmProbeSchema>;
 
+/** The longest model id and voice reference Fish Audio's client sends: shorter
+ *  than MODEL_ID_MAX, so every save path and the client read this one. */
+export const FISH_AUDIO_ID_MAX = 100;
+
 /**
  * Fish Audio's provider-specific save rule: a message, or null when fine. Not a
  * schema, because the tts patch belongs to settings.update() — this inspects one
@@ -2023,10 +2050,10 @@ export function fishAudioIssue(cloud: unknown): string | null {
   if (c.enabled !== true || c.provider !== 'fish-audio') return null;
   const bad = (v: unknown) => {
     const s = String(v ?? '').trim();
-    return !s || s.length > 100 || /[\r\n]/.test(s);
+    return !s || s.length > FISH_AUDIO_ID_MAX || /[\r\n]/.test(s);
   };
-  if (bad(c.model)) return 'Fish Audio model id must be 1-100 characters with no line breaks';
-  if (bad(c.voice)) return 'Fish Audio voice reference id must be 1-100 characters with no line breaks';
+  if (bad(c.model)) return `Fish Audio model id must be 1-${FISH_AUDIO_ID_MAX} characters with no line breaks`;
+  if (bad(c.voice)) return `Fish Audio voice reference id must be 1-${FISH_AUDIO_ID_MAX} characters with no line breaks`;
   return null;
 }
 
@@ -3186,6 +3213,17 @@ export type PlaylistCursorStore = z.output<typeof playlistCursorStoreSchema>;
 // with no ids, a patch that changes nothing, a generate with nothing to
 // generate from.
 
+// A playlist the station keeps itself (controller music/station-playlists.ts),
+// told from the music server's by its id alone. Longer than any router plugin's
+// id prefix may be (router host/ids.ts), so no source can publish one.
+export const STATION_PLAYLIST_PREFIX = 'station_';
+export function isStationPlaylistId(id: unknown): boolean {
+  return typeof id === 'string' && id.startsWith(STATION_PLAYLIST_PREFIX);
+}
+/** Where a new playlist is kept. */
+export const PLAYLIST_STORES = ['station', 'server'] as const;
+export type PlaylistStore = (typeof PLAYLIST_STORES)[number];
+
 export const playlistGenerationResultSchema = z.object({
   tracks: z.array(z.object({
     id: z.string(),
@@ -3358,6 +3396,10 @@ export const playlistSaveSchema = z.preprocess(
       .max(PLAYLIST_NAME_MAX, `name must be 1-${PLAYLIST_NAME_MAX} chars`),
     songIds: playlistIdList,
     playlistId: z.unknown().optional().transform((v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)),
+    // Read on a create only: an existing playlist stays where it is. Absent (or
+    // anything else) leaves the choice to the station.
+    store: z.unknown().optional().transform((v): PlaylistStore | undefined =>
+      PLAYLIST_STORES.find((s) => s === v)),
     keepInSync: z.unknown().optional().transform((v) => v === true),
     recipe: playlistRecipeSchema,
     // All three are optional and lenient: a caller from before they existed
@@ -5174,6 +5216,7 @@ export const transitionsPatchSchema = settingsBlockOf({
   stemsEnabled: settingsBoolLike(),
   stemsStyle: settingsStrictOneOf(['legacy', 'new-style'] as const, 'transitions.stemsStyle must be legacy or new-style'),
   newStyleStemBlends: settingsBoolLike(),
+  newStyleTempoMatch: settingsStrictOneOf([true, false], 'transitions.newStyleTempoMatch must be true or false'),
   cacheNewStyleStems: settingsStrictOneOf([true, false], 'transitions.cacheNewStyleStems must be true or false'),
   // Accept the old setting for compatibility with older clients.
   pairDrain: settingsBoolLike(),
