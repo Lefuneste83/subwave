@@ -135,6 +135,8 @@ export function useVoiceDiscoveryQuery(rawInput: VoiceDiscoveryInput, enabled: b
   }, [adminFetch, client, enabled, raw.provider, refreshInput]);
   return {
     voices: enabled && !isRawTransition && query.data?.ok && Array.isArray(query.data.voices) ? query.data.voices : [],
+    /** The input was just edited, so the rest still describes the previous one. */
+    stale: isRawTransition,
     loading: enabled && query.isFetching,
     error: discoveryError(query.data, query.error, enabled),
     refresh,

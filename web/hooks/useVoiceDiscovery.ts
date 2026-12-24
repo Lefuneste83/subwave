@@ -13,6 +13,7 @@ interface UseVoiceDiscoveryOpts {
 
 interface UseVoiceDiscoveryResult {
   voices: DiscoveredVoice[];
+  stale: boolean;
   loading: boolean;
   error: string | null;
   refresh: () => void;

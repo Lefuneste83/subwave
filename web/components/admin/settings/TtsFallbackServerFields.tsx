@@ -12,12 +12,13 @@ import {
   ttsFallbackFollowsMain, ttsFallbackKeyFor, ttsServerId, type TtsFallbackServer,
 } from '../../../lib/schemas.generated';
 import { useModelDiscovery } from '../../../hooks/useModelDiscovery';
+import { useVoiceDiscovery } from '../../../hooks/useVoiceDiscovery';
 import { Input } from '../../ui/input';
 import { Label } from '../../ui/label';
 import { ModelCombobox } from '../llm/ModelCombobox';
-import { Seg } from '../ui';
+import { Btn, Seg } from '../ui';
 import { CompatLanguageControl, CompatParamsControl } from './CompatTtsFields';
-import type { CloudTtsCfg, TtsFallbackForm } from './shared';
+import { KeyTestResult, type CloudTtsCfg, type TtsFallbackForm } from './shared';
 
 const ON_OFF = [{ id: 'off', label: 'Off' }, { id: 'on', label: 'On' }];
 
@@ -34,6 +35,22 @@ export function ownValuesFrom(
     compatSendLanguage: main.compatSendLanguage,
     sendSpeed: main.sendSpeed,
   };
+}
+
+/** What the last check of the server says. Its voice list is the test: speech
+ *  servers often have one and no model list. */
+export function serverCheck(
+  voices: { voices: readonly unknown[]; error: string | null },
+  models: { models: readonly unknown[] },
+): { ok: boolean; message: string; latencyMs: number } | null {
+  const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+  if (voices.voices.length) return { ok: true, message: `Connected: ${count(voices.voices.length, 'voice')} found.`, latencyMs: 0 };
+  if (models.models.length) {
+    return { ok: true, message: `Connected: ${count(models.models.length, 'model')} found. It lists no voices, so type their names.`, latencyMs: 0 };
+  }
+  return voices.error
+    ? { ok: false, message: `No voices or models from this server: ${voices.error}. Play sample below tries it for real.`, latencyMs: 0 }
+    : null;
 }
 
 interface TtsFallbackServerFieldsProps {
@@ -69,28 +86,52 @@ export function TtsFallbackServerFields({
     provider: 'openai-compatible',
     scope: 'tts-fallback',
     baseUrl: server?.baseUrl ?? '',
-    enabled: !!server && !follows,
+    enabled: !!server,
     adminFetch,
   });
+  // The same read the voice picker below makes, so it is asked once.
+  const voices = useVoiceDiscovery({
+    provider: 'openai-compatible',
+    slot: 'fallback',
+    baseUrl: server?.baseUrl ?? '',
+    enabled: !!server,
+    adminFetch,
+  });
+  const checking = voices.loading || discovery.loading || voices.stale;
+  const check = server && !checking ? serverCheck(voices, discovery) : null;
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-4">
       <div className="field">
         <Label {...urlAria.labelProps}>Fallback server URL</Label>
-        <Input
-          {...urlAria.controlProps}
-          value={value.baseUrl}
-          maxLength={200}
-          inputMode="url"
-          autoCapitalize="none"
-          spellCheck={false}
-          placeholder="http://192.168.1.102:5000/v1"
-          onChange={(e: ChangeEvent<HTMLInputElement>) => onChange({ baseUrl: e.target.value })}
-        />
+        <div className="flex flex-wrap items-stretch gap-2 sm:flex-nowrap">
+          <Input
+            {...urlAria.controlProps}
+            value={value.baseUrl}
+            maxLength={200}
+            inputMode="url"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="http://192.168.1.102:5000/v1"
+            onChange={(e: ChangeEvent<HTMLInputElement>) => onChange({ baseUrl: e.target.value })}
+          />
+          <Btn
+            onClick={() => { voices.refresh(); discovery.refresh(); }}
+            disabled={!server || checking}
+          >
+            {server && checking ? 'Testing…' : 'Test connection'}
+          </Btn>
+        </div>
         <p {...urlAria.descriptionProps} className="field-hint">
           A second OpenAI-compatible speech server, tried when the main one fails. Include{' '}
           <code>/v1</code>, and use an address the controller container can reach.
         </p>
+        <div role="status">
+          {check && <KeyTestResult result={check} />}
+          {check && keyInput.trim() && (
+            <p className="field-hint">Tested without the key you just typed. Save it, then test again.</p>
+          )}
+        </div>
         {!server && (
           <div role="alert" className="mt-2 border border-[var(--danger)] px-3 py-2.5 text-[11px] leading-[1.6] text-[var(--danger)]">
             {ttsServerId(value.baseUrl)
@@ -149,29 +190,36 @@ export function TtsFallbackServerFields({
           >
             <div className="field">
               <Label {...modelAria.labelProps} {...modelAria.labelledByProps}>Model</Label>
-              {!follows && discovery.models.length > 0 ? (
-                <div role="group" {...modelAria.groupProps}>
-                  <ModelCombobox
-                    models={discovery.models}
+              <div className="flex flex-wrap items-stretch gap-2 sm:flex-nowrap">
+                {!follows && discovery.models.length > 0 ? (
+                  <div role="group" {...modelAria.groupProps} className="min-w-0 flex-1">
+                    <ModelCombobox
+                      models={discovery.models}
+                      value={shown.model}
+                      onChange={model => onChange({ model })}
+                      placeholder="Select a model"
+                      allowCustom
+                    />
+                  </div>
+                ) : (
+                  <Input
+                    {...modelAria.controlProps}
                     value={shown.model}
-                    onChange={model => onChange({ model })}
-                    placeholder="Select a model"
-                    allowCustom
+                    maxLength={256}
+                    placeholder="chatterbox"
+                    onChange={(e: ChangeEvent<HTMLInputElement>) => onChange({ model: e.target.value })}
                   />
-                </div>
-              ) : (
-                <Input
-                  {...modelAria.controlProps}
-                  value={shown.model}
-                  maxLength={256}
-                  placeholder="chatterbox"
-                  onChange={(e: ChangeEvent<HTMLInputElement>) => onChange({ model: e.target.value })}
-                />
-              )}
+                )}
+                <Btn onClick={discovery.refresh} disabled={follows || discovery.loading} title="Refresh model list">↻</Btn>
+              </div>
               <p {...modelAria.descriptionProps} className="field-hint">
                 {discovery.loading
                   ? 'Checking the server for its models…'
-                  : 'Model id exactly as this server reports it at /v1/models, required.'}
+                  : !follows && discovery.models.length > 0
+                    ? `${discovery.models.length} model${discovery.models.length === 1 ? '' : 's'} found. Pick one from the list.`
+                    : !follows && discovery.error
+                      ? `This server gave no model list (${discovery.error}). Type the model id.`
+                      : 'Model id exactly as this server reports it at /v1/models, required.'}
               </p>
               {!server.model && (
                 <div role="alert" className="mt-2 text-[11px] leading-[1.6] text-[var(--danger)]">

@@ -10,7 +10,7 @@ import { TtsSection } from '../components/admin/settings/TtsSection';
 import { settingsForm, ttsFallbackForm } from '../components/admin/settings/form-state';
 import { ttsFallbackSaveBlock } from '../components/admin/settings/cloudSavePayload';
 import { fallbackServerDependency } from '../components/admin/tts/previewApi';
-import { ownValuesFrom } from '../components/admin/settings/TtsFallbackServerFields';
+import { ownValuesFrom, serverCheck } from '../components/admin/settings/TtsFallbackServerFields';
 import type { FormState } from '../components/admin/settings/shared';
 
 const MAIN = {
@@ -154,4 +154,23 @@ test('turning the flag off starts from main’s values, and never over values of
   assert.notEqual(seeded.compatParams![0], main.compatParams[0], 'a copy: editing one leaves the other');
   assert.equal(ownValuesFrom({ ...blank, voice: 'own-voice' }, main).voice, 'own-voice');
   assert.deepEqual(ownValuesFrom(ttsFallbackForm(FALLBACK), main), {});
+});
+
+test('the server has a test button and a model refresh, each off when it has nothing to ask', () => {
+  const button = (html: string, label: RegExp) => new RegExp(`<button[^>]*>(?:${label.source})</button>`).exec(html)?.[0] ?? '';
+  const TEST = /Test connection|Testing…/;
+  assert.ok(button(render(), TEST));
+  assert.match(button(render({ baseUrl: '' }), TEST), /disabled=""[^>]*>Test connection/);
+  assert.match(/<button[^>]*title="Refresh model list"[^>]*>/.exec(zone(render({ sameAsMain: false })))?.[0] ?? '', /<button/);
+  assert.match(/<button[^>]*title="Refresh model list"[^>]*>/.exec(zone(render()))?.[0] ?? '', /disabled=""/);
+});
+
+test('the check passes on a voice list alone, and says why a server gave nothing', () => {
+  const none = { models: [] };
+  assert.equal(serverCheck({ voices: [], error: null }, none), null);
+  assert.deepEqual(serverCheck({ voices: [1, 2], error: null }, none), { ok: true, message: 'Connected: 2 voices found.', latencyMs: 0 });
+  assert.match(serverCheck({ voices: [], error: 'HTTP 404' }, { models: [1] })?.message ?? '', /^Connected: 1 model found\. It lists no voices/);
+  const failed = serverCheck({ voices: [], error: 'Timed out' }, none);
+  assert.equal(failed?.ok, false);
+  assert.match(failed?.message ?? '', /Timed out/);
 });
