@@ -18,6 +18,16 @@ import { preparationSkillAt, prepareEpisodeContext } from '../broadcast/show-pre
 import { writingForLater } from '../broadcast/placed-line.js';
 import { z } from 'zod';
 import { queue } from '../broadcast/queue.js';
+import { currentTalkAir } from '../broadcast/talk-air.js';
+import { inOperatorPress } from '../broadcast/operator-lines.js';
+import {
+  aboutTrack,
+  segmentLeadSec,
+  segmentPosition,
+  trackTiedStandDown,
+  type SegmentPosition,
+  type TrackRef,
+} from '../broadcast/segment-position-policy.js';
 import * as session from '../broadcast/session.js';
 import * as settings from '../settings.js';
 import { defineAgent } from '../llm/agent.js';
@@ -317,8 +327,10 @@ export function skillVoiceFor(cap, speaker) {
 }
 
 // Capabilities on offer this tick: enabled, owned by the on-air persona,
-// off-cooldown, and in-window.
-function availableCapabilities(ctx, now: Date) {
+// off-cooldown, and in-window. A track-tied skill is also held back when its
+// line would land as the track on air ends (trackTiedStandDown): asked last,
+// so the log line says it only when nothing else had already ruled it out.
+function availableCapabilities(ctx, now: Date, onAir: OnAirMoment) {
   const s = settings.get();
   const enabled = s.skills?.enabled || {};
   const { host: persona, guests } = settings.getOnAirRoster(now);
@@ -345,6 +357,11 @@ function availableCapabilities(ctx, now: Date) {
     // in their SKILL.md frontmatter.
     if (cap.window === 'commute' && !ctx.clock?.isCommute) continue;
     if (cap.ready && !cap.ready()) continue;
+    const late = trackTiedStandDownNow(cap, onAir);
+    if (late) {
+      queue.log('scheduler', `[segment] ${cap.kind} not offered — ${late}`);
+      continue;
+    }
     out.push(cap);
   }
   return out;
@@ -374,7 +391,7 @@ ${onAirLocationGrounding()}
 
 ${NO_INVENTED_REQUESTER_CLAUSE}
 
-Your job: decide whether to air ONE between-track segment, or stay silent. You are NOT choosing music. ${tone}
+Your job: decide whether to air ONE spoken segment, or stay silent. You are NOT choosing music. ${tone}
 
 Capabilities available this tick (pick one of these kinds, or stay silent):
 ${capList}${sfxBlock(sfxCatalog)}${settings.agentLanguageReminder(persona, 'the "text" line')}${pinnedClause}`;
@@ -430,6 +447,63 @@ export const directorAgent = defineAgent({
   }),
 });
 
+// The track on air as a run about to write a line sees it, and where that line
+// lands on it (broadcast/segment-position-policy.ts). Read once per run, before
+// anything is written: the situation's on-air line and the track-tied
+// stand-down read the same answer, and a held track-tied segment is stamped
+// with this track, not the one on air when its words come back.
+export interface OnAirMoment {
+  track: TrackRef | null;
+  remainingSec: number | null;
+  position: SegmentPosition;
+}
+
+export function onAirMoment(): OnAirMoment {
+  // A line placed in the queue airs at a later change (broadcast/placed-line.ts),
+  // when this track is long gone, so it is not written around it.
+  const track = writingForLater() ? null : queue.current?.track ?? null;
+  const remainingSec = track ? queue.remainingSecOnAir() : null;
+  return {
+    track,
+    remainingSec,
+    position: segmentPosition({ talkAir: currentTalkAir(), remainingSec, leadSec: segmentLeadSec(segmentDeadline()) }),
+  };
+}
+
+// The stand-down for a skill about the track on air. Manual operator triggers
+// are exempt from every automatic gate; theirs is worded `ending` instead.
+function trackTiedStandDownNow(cap: { kind?: string }, onAir: OnAirMoment): string | null {
+  return trackTiedStandDown({
+    kind: cap.kind,
+    position: onAir.position,
+    manual: inOperatorPress(),
+    remainingSec: onAir.remainingSec,
+    title: onAir.track?.title,
+  });
+}
+
+// The `about` stamp for a held segment (segment-position-policy.ts aboutTrack),
+// spread into the delivery options only when there is one, so a segment about
+// no track is handed over exactly as before.
+function withAbout(kind: string, onAir: OnAirMoment): { about?: TrackRef } {
+  const about = aboutTrack(kind, onAir.track);
+  return about ? { about } : {};
+}
+
+// The situation's on-air line, worded for where the line lands. Mid-track is
+// the line as it always was.
+export function onAirLine({ track, position }: OnAirMoment): string | null {
+  if (!track) return null;
+  const named = `"${track.title}" by ${track.artist || 'unknown'}`;
+  if (position === 'after') {
+    return `On air now, and over by the time this airs: ${named} (this line waits for a change between songs and airs after it ends: if you mention it, speak of it as already played, a back-announce, never as starting, playing next or coming up)`;
+  }
+  if (position === 'ending') {
+    return `On air now, and ending as this airs: ${named} (this line lands in its last seconds or just after it: if you mention it, speak of it as ending or just played, never as starting, playing next or coming up)`;
+  }
+  return `On air now: ${named}`;
+}
+
 // The situation handed to the agent as its single user turn: what is on air plus
 // queue.getDjRecap(), never the track-pick session history.
 // `speaker` is who writes the spoken line (the date is given in their own
@@ -437,15 +511,14 @@ export const directorAgent = defineAgent({
 // `date` is the situation's date detail (broadcast/date-policy.ts): a prompt
 // written for one skill asks skillDateDetail(cap); the director, offering
 // many, gets the weekday, and a date-subject skill's tool data carries the
-// date instead (segment-tools.ts).
-export function buildSituation(ctx, { forced = false, contextFields, recentCuriosity, speaker, date }: { forced?: boolean; contextFields?: string[]; recentCuriosity?: string[]; speaker?: unknown; date?: DateDetail } = {}) {
+// date instead (segment-tools.ts). `onAir` is the run's own
+// reading (onAirMoment); without one the situation reads it now.
+export function buildSituation(ctx, { forced = false, contextFields, recentCuriosity, speaker, date, onAir }: { forced?: boolean; contextFields?: string[]; recentCuriosity?: string[]; speaker?: unknown; date?: DateDetail; onAir?: OnAirMoment } = {}) {
   const lines = ['The current moment:'];
   const ctxLines = buildContextLines(ctx, { contextFields, steer: true, speaker, date });
   if (ctxLines.length) lines.push(...ctxLines);
-  // A line placed in the queue airs at a later change (broadcast/placed-line.ts),
-  // when this track is long gone, so it is not written around it.
-  const cur = writingForLater() ? null : queue.current?.track;
-  if (cur) lines.push(`On air now: "${cur.title}" by ${cur.artist || 'unknown'}`);
+  const onAirText = onAirLine(onAir ?? onAirMoment());
+  if (onAirText) lines.push(onAirText);
   // Scale the recap cap with the persona's verbosity: at the default 140 chars
   // a long persona's segment is cut after its first sentence, hiding a repeated
   // topic from the anti-repeat instruction.
@@ -468,9 +541,9 @@ export function buildSituation(ctx, { forced = false, contextFields, recentCurio
   return lines.join('\n');
 }
 
-function buildCohostedSituation(ctx, cap, { forced = false, brief = null }: { forced?: boolean; brief?: string | null } = {}) {
+function buildCohostedSituation(ctx, cap, { forced = false, brief = null, onAir }: { forced?: boolean; brief?: string | null; onAir?: OnAirMoment } = {}) {
   const recentCuriosity = cap.kind === 'curiosity' ? recentAiredCuriosity() : undefined;
-  let situation = buildSituation(ctx, { forced, contextFields: effectiveContextFields(cap), recentCuriosity, date: skillDateDetail(cap) });
+  let situation = buildSituation(ctx, { forced, contextFields: effectiveContextFields(cap), recentCuriosity, date: skillDateDetail(cap), onAir });
   const openers = queue.getRecentOpeners();
   if (openers.length) situation += `\n\nRecent opening words (start the first contribution differently): ${openers.join(' | ')}`;
   if (brief) situation += `\n\n${brief}`;
@@ -524,7 +597,7 @@ ${onAirLocationGrounding()}
 
 ${NO_INVENTED_REQUESTER_CLAUSE}
 
-Your job: decide whether to air ONE between-track "${cap.kind}" segment, or stay silent. You are NOT choosing music. ${stationTone(freq)}
+Your job: decide whether to air ONE spoken "${cap.kind}" segment, or stay silent. You are NOT choosing music. ${stationTone(freq)}
 
 ${cap.desc}${sfxBlock(sfxCatalog)}${settings.agentLanguageReminder(persona, 'the "text" line')}`;
 }
@@ -551,7 +624,7 @@ async function deadlinedSegmentObject(args: Record<string, unknown>) {
 // usable or the skill permits free generation — one djObject call. Returns the
 // same shape agenticTick consumes from the agent, seg null for silence. Unusable
 // data is silence with no model call at all.
-async function runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData, onBrief = (_brief: string) => {} }) {
+async function runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData, onAir, onBrief = (_brief: string) => {} }) {
   const cap = chooseCapability(caps, ctx);
   if (!cap) return { seg: null, exchange: null, reason: 'nothing fresh to say' };
   if (cap.cohosts) {
@@ -559,7 +632,7 @@ async function runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData,
     if (!host || !guests.length) return { seg: null, exchange: null, reason: 'requires a co-hosted show' };
     const result = await runCohostedCapability({
       capability: cap, host, guests, context: ctx,
-      situation: buildCohostedSituation(ctx, cap),
+      situation: buildCohostedSituation(ctx, cap, { onAir }),
       segmentState, forced: false, onData,
     });
     if (result.aired) lastUnavailable.delete(cap.kind);
@@ -585,7 +658,7 @@ async function runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData,
   }
   lastUnavailable.delete(cap.kind);
   const recentCuriosity = cap.kind === 'curiosity' ? recentAiredCuriosity() : undefined;
-  const situation = buildSituation(ctx, { contextFields: effectiveContextFields(cap), recentCuriosity, speaker: skillWriterFor(cap, speaker), date: skillDateDetail(cap) });
+  const situation = buildSituation(ctx, { contextFields: effectiveContextFields(cap), recentCuriosity, speaker: skillWriterFor(cap, speaker), date: skillDateDetail(cap), onAir });
   onBrief(situation);
   const out = await deadlinedSegmentObject({
     system: simpleSystem(speaker, cap, freq, sfxCatalog),
@@ -625,7 +698,11 @@ export async function agenticTick(ctx) {
   );
   if (now.getTime() - lastSpoke < frequencyFloorMs(freq)) return;
 
-  const caps = availableCapabilities(ctx, now);
+  // Read before anything is offered or written (onAirMoment): what is offered,
+  // how the situation words the track on air and what a held segment is
+  // stamped as being about all follow this one reading.
+  const onAir = onAirMoment();
+  const caps = availableCapabilities(ctx, now, onAir);
   if (caps.length === 0) return;
 
   // Weather alone and not news (neither the sky nor its outlook changed, or no
@@ -648,12 +725,12 @@ export async function agenticTick(ctx) {
     let silentReason: string | undefined;
     let skippedBeforeLlm: string | undefined;
     if (settings.get().llm?.segmentRuntime === 'direct') {
-      ({ seg, exchange, reason: silentReason, skippedBeforeLlm } = await runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData, onBrief: sources.add }));
+      ({ seg, exchange, reason: silentReason, skippedBeforeLlm } = await runSimpleDirector(ctx, { caps, speaker, freq, sfxCatalog, onData, onAir, onBrief: sources.add }));
     } else {
       // Brief the agent with aired curiosity so a pool-exhausted fallback
       // doesn't repeat itself (#577).
       const recentCuriosity = caps.some(c => c.kind === 'curiosity') ? recentAiredCuriosity() : undefined;
-      const situation = buildSituation(ctx, { contextFields: unionContextFields(caps), recentCuriosity, speaker });
+      const situation = buildSituation(ctx, { contextFields: unionContextFields(caps), recentCuriosity, speaker, onAir });
       sources.add(situation);
       const { object } = await directorAgent.run({
         messages: [{ role: 'user', content: situation }],
@@ -674,7 +751,7 @@ export async function agenticTick(ctx) {
         } else {
           const result = await runCohostedCapability({
             capability: selected, host, guests, context: ctx,
-            situation: buildCohostedSituation(ctx, selected),
+            situation: buildCohostedSituation(ctx, selected, { onAir }),
             segmentState, forced: false, onData: weather.onData,
           });
           exchange = result.aired ? { kind: selected.kind, lines: result.lines || [], castNames: [host, ...guests].map(p => p.name) } : null;
@@ -691,6 +768,7 @@ export async function agenticTick(ctx) {
       // one (#2435); banter and programme beats keep their ducked delivery.
       const delivery = await queue.deliverExchange(exchange.lines, exchange.kind, {
         castNames: exchange.castNames, pauseTalkEligible: true,
+        ...withAbout(exchange.kind, onAir),
       });
       // Losing the boundary is a stand-down, not a render failure (#2259).
       if (!delivery.accepted && delivery.reason === 'boundary-taken') {
@@ -738,6 +816,7 @@ export async function agenticTick(ctx) {
       sfx: selectedSfx,
       hostSpeech,
       names: sources.texts,
+      ...withAbout(seg.kind, onAir),
     });
     if (!delivery.accepted) {
       // A stand-in means the skill had nothing to say: back off like the
@@ -902,6 +981,18 @@ export async function runCapability(
     throw new Error(`skill "${cap.skill}" is not ready${hint}`);
   }
 
+  // Read once, before anything is written (onAirMoment). An automatic run of a
+  // skill about the track on air (a cron fire, a programme beat) stands down
+  // when its line would land as that track ends. An operator's press is exempt
+  // from automatic gates and is worded for where it lands instead.
+  const onAir = onAirMoment();
+  const late = trackTiedStandDownNow(cap, onAir);
+  if (late) {
+    queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${late}`);
+    return { aired: false, queued: false, deferred: false, text: null, reason: late };
+  }
+  const about = withAbout(cap.kind, onAir);
+
   if (cap.cohosts) {
     const { host, guests } = settings.getOnAirRoster();
     // A solo hour is a normal, transient state, not a misconfiguration, so it
@@ -912,7 +1003,7 @@ export async function runCapability(
       queue.log('scheduler', `[skills] "${cap.kind}" stood down — ${reason}`);
       return { aired: false, queued: false, deferred: false, text: null, reason };
     }
-    const situation = buildCohostedSituation(ctx, cap, { forced: true, brief });
+    const situation = buildCohostedSituation(ctx, cap, { forced: true, brief, onAir });
     const result = await runCohostedCapability({
       capability: cap, host, guests, context: ctx, situation, segmentState, forced: true,
       onData: weather.onData,
@@ -928,6 +1019,7 @@ export async function runCapability(
     // beat passes false and keeps its ducked placement on a co-hosted show too.
     const delivery = await queue.deliverExchange(result.lines, cap.kind, {
       castNames: [host, ...guests].map(p => p.name), pauseTalkEligible,
+      ...about,
     });
     // Losing the boundary is a stand-down, not a render failure (#2259): a cron
     // fire or a programme beat whose exchange met a clip already waiting there.
@@ -953,7 +1045,7 @@ export async function runCapability(
   // Empty catalogue when SFX are disabled — the agent is never offered effects.
   const sfxCatalog = settings.get().sfx?.enabled === false ? [] : await sfx.catalog();
   const recentCuriosity = cap.kind === 'curiosity' ? recentAiredCuriosity() : undefined;
-  const situation = buildSituation(ctx, { forced: true, contextFields: effectiveContextFields(cap), recentCuriosity, speaker: skillWriterFor(cap, speaker), date: skillDateDetail(cap) })
+  const situation = buildSituation(ctx, { forced: true, contextFields: effectiveContextFields(cap), recentCuriosity, speaker: skillWriterFor(cap, speaker), date: skillDateDetail(cap), onAir })
     + (brief ? `\n\n${brief}` : '');
   const sources = runSources(situation);
 
@@ -1047,12 +1139,14 @@ export async function runCapability(
         sfx: selectedSfx,
         hostSpeech: speechOwner.hostSpeech,
         names: sources.texts,
+        ...about,
       }
     : {
         ...(voiced.overridden ? { persona: voiced.persona } : {}),
         pauseTalkEligible,
         sfx: selectedSfx,
         names: sources.texts,
+        ...about,
       });
   if (!delivery.accepted) {
     if (delivery.reason === 'stand-in') {

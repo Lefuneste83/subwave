@@ -1,391 +1,263 @@
-// Pins the clock-phrase regexes, circular-distance arithmetic, prompt-memory
-// stripping and air-time reconciliation so that small-model drift ("just after
-// ten" copied into a line aired an hour later) stays caught by CI.
+// A clock time stated in an aired line never comes back through prompt memory
+// (#2763, broadcast/clock-phrases.ts). The recap of one morning held "Ten in
+// the morning" and "as we approach ten"; at 10:45 an ident aired "Ten minutes
+// past ten", and at 10:59 a link "as we approach ten" word for word. Every
+// sentence that states a time leaves the recap, the openers lists and the
+// replayed session turns, as a stated date does (date-hourly-only.test.ts),
+// and the session file keeps what aired. The strip leans towards keeping a
+// sentence: song titles, lengths, scores and counts survive.
 // Run: npm test -- clock-phrases
-
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import {
-  findClockPhrases,
-  stripClockPhrases,
-  clockOffMinutes,
-  reconcileClockPhrases,
-  isEnglishSpeech,
-  CLOCK_CHECK_EXEMPT_KINDS,
-  spokenClockRule,
-  dropClockSentences,
-} from '../src/broadcast/clock-phrases.js';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { after, before } from 'node:test';
+import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 
-test('find: "just after ten" at 11:48 is off by 83', () => {
-  const phrases = findClockPhrases('just after ten');
-  assert.equal(phrases.length, 1);
-  assert.deepEqual([phrases[0].lo, phrases[0].hi], [600, 625]);
-  const off = clockOffMinutes(phrases[0], '11:48');
-  assert.equal(off, 83);
+const stateRoot = createTempDir(join(tmpdir(), 'subwave-clock-phrases-'));
+process.env.STATE_DIR = stateRoot;
+
+const settings = await import('../src/settings.js');
+const session = await import('../src/broadcast/session.js');
+const { findClockPhrases, stripClockSentences } = await import('../src/broadcast/clock-phrases.js');
+const { HOURLY_CHECK_STRIPPED, promptMemoryEntries, promptMemoryText, promptRecapEntries } = await import('../src/broadcast/prompt-memory.js');
+const { recentKindFrames } = await import('../src/broadcast/kind-openers.js');
+const { spokenTimePhrases } = await import('../src/time.js');
+const { queue } = await import('../src/broadcast/queue.js');
+
+before(async () => {
+  await settings.load();
+});
+after(async () => {
+  await new Promise(resolve => setTimeout(resolve, 1_100));
+  await removeTempDir(stateRoot);
 });
 
-test('find: "half past seven" yields ONE phrase (pattern a)', () => {
-  const phrases = findClockPhrases('half past seven');
-  assert.equal(phrases.length, 1);
-  assert.equal(phrases[0].text.toLowerCase(), 'half past seven');
-  // B=420, window [440, 460]
-  assert.deepEqual([phrases[0].lo, phrases[0].hi], [440, 460]);
+// The three lines the issue's recap carried, as they aired (10:00 is 18:00Z).
+const ISSUE_TURNS = [
+  { t: '2026-12-23T17:48:00.000Z', role: 'segment', kind: 'link', text: 'The morning light settles over North Van as we approach ten, and this one eases in.' },
+  { t: '2026-12-23T18:00:00.000Z', role: 'segment', kind: 'hourly-check', text: 'Ten in the morning, and the day is finding its feet.' },
+  { t: '2026-12-23T18:45:30.000Z', role: 'segment', kind: 'station-id', text: 'Ten minutes past ten finds us drifting on SUB/WAVE. Stay close.' },
+];
+
+test('the issue\'s clock lines leave prompt memory, and the rest of a line stays', () => {
+  const entries = promptMemoryEntries(ISSUE_TURNS);
+  assert.deepEqual(entries.map((e) => [e.kind, e.message]), [
+    ['station-id', 'Stay close.'],
+    ['hourly-check', HOURLY_CHECK_STRIPPED],
+  ], 'the link was only its time, so it goes; the hourly check leaves its stand-in');
+  const recap = promptRecapEntries(entries, { limit: 10, withinMinutes: 120, maxChars: 140 }, Date.parse('2026-12-23T18:51:00.000Z'));
+  assert.doesNotMatch(recap.map((e) => e.message).join('\n'), /\bten\b|eleven|approach/i);
+  assert.deepEqual(recentKindFrames(entries, 'station-id'), ['Stay close.'], 'no ident opens on a time it aired');
 });
 
-test('find: "It\'s quarter to nine" -> window [520, 530]', () => {
-  const phrases = findClockPhrases("It's quarter to nine");
-  assert.equal(phrases.length, 1);
-  assert.deepEqual([phrases[0].lo, phrases[0].hi], [520, 530]);
-});
-
-test('find: "approaching noon" -> [-25,0]; 11:50 off 0; 12:10 off 10', () => {
-  const phrases = findClockPhrases('approaching noon');
-  assert.equal(phrases.length, 1);
-  assert.deepEqual([phrases[0].lo, phrases[0].hi], [-25, 0]);
-  assert.equal(clockOffMinutes(phrases[0], '11:50'), 0);
-  assert.equal(clockOffMinutes(phrases[0], '12:10'), 10);
-});
-
-test('find: album title 5:55 not a phrase; "it\'s 9:45 now" is', () => {
-  assert.equal(findClockPhrases('drawn from the 2006 album 5:55.').length, 0);
-  assert.equal(findClockPhrases('"Night Time Intermission" from 5:55').length, 0);
-  const phrases = findClockPhrases("it's 9:45 now");
-  assert.equal(phrases.length, 1);
-});
-
-test('find: "hunched over my desk at 2AM" -> no; "it\'s 2am here" -> one', () => {
-  assert.equal(findClockPhrases('hunched over my desk at 2AM').length, 0);
-  const phrases = findClockPhrases("it's 2am here");
-  assert.equal(phrases.length, 1);
-});
-
-test('find: inside quotes -> no phrase', () => {
-  assert.equal(findClockPhrases('the song "Half Past Ten"').length, 0);
-});
-
-// The recap drops the whole SENTENCE that states a time, never just the
-// phrase: cutting the phrase out left a fragment ("in the afternoon on The
-// Free Electron.") that small models copied onto air as an opener or as a
-// whole line (18 Oct: 27 of 218 spoken lines; 0 on the three days before).
-test('strip: the sentence holding a clock goes, the others stay', () => {
-  assert.equal(
-    stripClockPhrases(
-      "The Free Electron rolls through Plakias just after ten on a Monday, and right now we're diving in."
-    ),
-    ''
-  );
-  assert.equal(
-    stripClockPhrases('Southern Star Plakias Radio. It is just past four on a proper Monday. Here is Len Faki.'),
-    'Southern Star Plakias Radio. Here is Len Faki.'
-  );
-  const plain = 'Hello world, no clock here.';
-  assert.equal(stripClockPhrases(plain), plain);
-});
-
-test('strip: the 18 Oct production lines leave no fragment behind', () => {
+test('spoken times are found in every English shape the DJ uses', () => {
   for (const line of [
-    'One down for our afternoon on The Free Electron and just gone four.',
-    'just gone one in the afternoon on The Free Electron.',
-    'Just past seven in the evening here in Plakias, and if you\'ve found yourself tuning in this late on a Sunday, then welcome to the after-party.',
-    'It is getting close to seven pm here on this quiet Sunday evening, and I am thinking about that EP called Importante.',
-  ]) assert.equal(stripClockPhrases(line), '', line);
-});
-
-test('strip: two clocks in two sentences both go, a third sentence stays', () => {
-  assert.equal(
-    stripClockPhrases('Half past three on a lazy Sunday. Bar.ba is up next. Approaching four, we keep it deep.'),
-    'Bar.ba is up next.'
-  );
-});
-
-// A dot inside a name or an abbreviation is not a sentence end: the replay of
-// 17-18 Oct aired lines left "ba drop Push The Button…" (Bar.ba) and "here on
-// Sunday inside The Free Electron…" (four p.m.) behind before this.
-test('strip: a dot inside a name or an abbreviation does not end the sentence', () => {
-  assert.equal(stripClockPhrases('Sunday approaching 2pm on The Free Electron, Packim and Bar.ba drop Push The Button from their 2024 EP.'), '');
-  assert.equal(stripClockPhrases('It is approaching four p.m. here on Sunday inside The Free Electron, so here is Deny Fate.'), '');
-  assert.equal(
-    stripClockPhrases('Just gone eleven with Hoom Side of the Moon, Vol. 04 by Dowden. Stay close.'),
-    'Stay close.'
-  );
-});
-
-test('reconcile drop: an abbreviation inside the sentence is dropped with it', () => {
-  const r = reconcileClockPhrases('It is approaching four p.m. here on Sunday. Here is Deny Fate.', {
-    airHhmm: '09:00',
-    supplied: null,
-  });
-  assert.equal(r.text, 'Here is Deny Fate.');
-});
-
-test('reconcile keep: within tolerance leaves text unchanged', () => {
-  const r = reconcileClockPhrases("It's just after ten on a Monday.", {
-    airHhmm: '10:12',
-    supplied: 'just after 10am',
-  });
-  assert.equal(r.text, "It's just after ten on a Monday.");
-  assert.equal(r.changes.length, 0);
-});
-
-test('reconcile replace: production case 12 Oct 11:48', () => {
-  const r = reconcileClockPhrases(
-    'The Free Electron rolls through Plakias just past ten on a Monday.',
-    { airHhmm: '11:48', supplied: 'approaching noon' }
-  );
-  assert.equal(
-    r.text,
-    'The Free Electron rolls through Plakias approaching noon on a Monday.'
-  );
-  assert.equal(r.changes.length, 1);
-  assert.deepEqual(r.changes[0], { from: 'just past ten', to: 'approaching noon', offMin: 83 });
-});
-
-test('reconcile replace at sentence start capitalises', () => {
-  const r = reconcileClockPhrases(
-    'Just after two on a proper Monday, and here we go.',
-    { airHhmm: '15:15', supplied: 'around half past 3pm' }
-  );
-  assert.ok(r.text.startsWith('Around half past 3pm on a proper Monday'));
-  assert.equal(r.changes.length, 1);
-});
-
-test('reconcile drop: removes sentence when no supplied', () => {
-  const r = reconcileClockPhrases(
-    'Southern Star Plakias Radio. It is just past four on a proper Monday.',
-    { airHhmm: '16:56', supplied: null }
-  );
-  assert.equal(r.text, 'Southern Star Plakias Radio.');
-  assert.equal(r.changes.length, 1);
-  assert.equal(r.changes[0].to, null);
-});
-
-test('reconcile drop-all: only sentence removed -> empty', () => {
-  const r = reconcileClockPhrases('Just after two on a proper Monday.', {
-    airHhmm: '09:00',
-    supplied: null,
-  });
-  assert.equal(r.text, '');
-});
-
-test('reconcile: no airHhmm but supplied given -> replaces (off null)', () => {
-  const r = reconcileClockPhrases('It is half past four right now.', {
-    airHhmm: null,
-    supplied: 'around half past 9pm',
-  });
-  assert.equal(r.changes.length, 1);
-  assert.equal(r.changes[0].offMin, null);
-  assert.ok(r.text.includes('around half past 9pm'));
-});
-
-test('isEnglishSpeech: accepted and rejected languages', () => {
-  assert.equal(isEnglishSpeech(undefined), true);
-  assert.equal(isEnglishSpeech(''), true);
-  assert.equal(isEnglishSpeech('en'), true);
-  assert.equal(isEnglishSpeech('en-GB'), true);
-  assert.equal(isEnglishSpeech('English'), true);
-  assert.equal(isEnglishSpeech('fr'), false);
-  assert.equal(isEnglishSpeech('Greek'), false);
-  assert.equal(isEnglishSpeech('el'), false);
-});
-
-test('CLOCK_CHECK_EXEMPT_KINDS contains hourly-check and remember', () => {
-  assert.ok(CLOCK_CHECK_EXEMPT_KINDS.has('hourly-check'));
-  assert.ok(CLOCK_CHECK_EXEMPT_KINDS.has('remember'));
-});
-
-// Added in review: a wrong edit changes a true line, so the phrases that only
-// LOOK like a clock must stay untouched.
-test('find: an hour word followed by a quantity is not a clock', () => {
-  for (const line of [
-    'Back after two years away, this one still hits.',
-    'Approaching ten thousand plays on this station.',
-    'Released just after one decade of silence.',
-    'The record went quiet after three albums.',
-  ]) assert.deepEqual(findClockPhrases(line), [], line);
-});
-
-test('find: the production phrases still match with the follower guard', () => {
-  for (const line of [
-    'The Free Electron rolls through Plakias just after ten on a Monday.',
-    'It is just past four.',
-    'Good morning, just past seven, and the café is full.',
-    'approaching noon here in Crete',
-    "It's coming up to eleven o'clock",
-  ]) assert.equal(findClockPhrases(line).length, 1, line);
-});
-
-test('find: a digit run is not split into an hour ("25pm" is not "5pm")', () => {
-  assert.deepEqual(findClockPhrases("it's 25pm"), []);
-});
-
-// Production lines a replay over 9 Sep–16 Oct would have changed although
-// they were true: neither states the time now.
-test('find: a bare "after midnight" is a stretch of the night, not a clock', () => {
-  assert.deepEqual(findClockPhrases('it is Saturday after midnight on Friday Drive'), []);
-  assert.equal(findClockPhrases('it is just after midnight on Friday Drive').length, 1);
-});
-
-test('T1 find: half-past midnight is a clock phrase', () => {
-  const phrases = findClockPhrases('it is half-past midnight on a Sunday here');
-  assert.equal(phrases.length, 1);
-  assert.equal(phrases[0].text, 'half-past midnight');
-  assert.deepEqual([phrases[0].lo, phrases[0].hi], [20, 40]);
-});
-
-test('T2 find: half past noon', () => {
-  const phrases = findClockPhrases('half past noon');
-  assert.equal(phrases.length, 1);
-  assert.deepEqual([phrases[0].lo, phrases[0].hi], [20, 40]);
-});
-
-test('T3 find: quarter past midnight', () => {
-  const phrases = findClockPhrases("It's a quarter past midnight.");
-  assert.equal(phrases.length, 1);
-  assert.equal(phrases[0].text, 'quarter past midnight');
-  assert.deepEqual([phrases[0].lo, phrases[0].hi], [10, 20]);
-});
-
-test('T4 find: quarter to midnight', () => {
-  const phrases = findClockPhrases('quarter to midnight');
-  assert.equal(phrases.length, 1);
-  assert.deepEqual([phrases[0].lo, phrases[0].hi], [-20, -10]);
-});
-
-test('T5 find: deictic "it is past midnight"', () => {
-  const phrases = findClockPhrases('It is past midnight on a Cretan Sunday, and we turn to Lambchop.');
-  assert.equal(phrases.length, 1);
-  assert.equal(phrases[0].text, 'past midnight');
-  assert.deepEqual([phrases[0].lo, phrases[0].hi], [0, 59]);
-});
-
-test('T6 find: "it\'s gone midnight" and "it is now past noon"', () => {
-  const a = findClockPhrases("it's gone midnight here");
-  assert.equal(a.length, 1);
-  assert.equal(a[0].text, 'gone midnight');
-  const b = findClockPhrases('it is now past noon');
-  assert.equal(b.length, 1);
-  assert.equal(b[0].text, 'past noon');
-});
-
-test('T7 find: "it is just past midnight" yields exactly ONE phrase', () => {
-  const phrases = findClockPhrases('it is just past midnight');
-  assert.equal(phrases.length, 1);
-  assert.equal(phrases[0].text, 'just past midnight');
-  assert.deepEqual([phrases[0].lo, phrases[0].hi], [0, 25]);
-});
-
-test('T8 find: bare after/past midnight with no deictic anchor stays unmatched', () => {
-  assert.deepEqual(findClockPhrases('it is Saturday after midnight on Friday Drive'), []);
-  assert.deepEqual(findClockPhrases('we play records long past midnight'), []);
-  assert.deepEqual(findClockPhrases('music after midnight'), []);
-});
-
-test('T9 reconcile: replace deictic "past midnight" at 03:09', () => {
-  const r = reconcileClockPhrases(
-    'It is past midnight on a Cretan Sunday, and we turn to Lambchop.',
-    { airHhmm: '03:09', supplied: 'just after 3am' }
-  );
-  assert.equal(r.text, 'It is just after 3am on a Cretan Sunday, and we turn to Lambchop.');
-  assert.equal(r.changes.length, 1);
-  assert.deepEqual(r.changes[0], { from: 'past midnight', to: 'just after 3am', offMin: 130 });
-});
-
-test('T10 reconcile keep: "past midnight" at 00:41 within tolerance', () => {
-  const r = reconcileClockPhrases(
-    'It is past midnight on a Cretan Sunday, and we turn to Lambchop.',
-    { airHhmm: '00:41', supplied: 'just after 3am' }
-  );
-  assert.equal(r.text, 'It is past midnight on a Cretan Sunday, and we turn to Lambchop.');
-  assert.deepEqual(r.changes, []);
-});
-
-test('T11 reconcile keep: "half-past midnight" at 00:43 under tolerance', () => {
-  const r = reconcileClockPhrases(
-    'it is half-past midnight on a Sunday here',
-    { airHhmm: '00:43', supplied: 'approaching 1am' }
-  );
-  assert.equal(r.text, 'it is half-past midnight on a Sunday here');
-  assert.deepEqual(r.changes, []);
-});
-
-test('T12 strip: half-past midnight removed with its sentence', () => {
-  assert.equal(stripClockPhrases('it is half-past midnight on a Sunday here'), '');
-  assert.equal(
-    stripClockPhrases('Southern Star. it is half-past midnight on a Sunday here.'),
-    'Southern Star.'
-  );
-});
-
-// "Getting close to seven pm" was not a clock at all: never stripped from the
-// recap, never checked on air, so it re-aired at 19:12 and 19:31 on 18 Oct.
-test('find: "getting close to seven pm" is an approach reading', () => {
-  const line = 'It is getting close to seven pm here on this quiet Sunday evening.';
-  const phrases = findClockPhrases(line);
-  assert.equal(phrases.length, 1);
-  assert.equal(phrases[0].text, 'getting close to seven pm');
-  assert.deepEqual([phrases[0].lo, phrases[0].hi], [395, 420]);
-  assert.equal(clockOffMinutes(phrases[0], '19:31'), 31);
-  assert.equal(clockOffMinutes(phrases[0], '18:51'), 0);
-});
-
-test('find: the other approach words', () => {
-  for (const [line, text] of [
-    ['We are close to nine pm on Future Frequencies.', 'close to nine pm'],
-    ['Closing in on eight here in Plakias.', 'Closing in on eight'],
-    ["It's approaching seven pm here.", 'approaching seven pm'],
-  ] as const) {
-    const p = findClockPhrases(line);
-    assert.equal(p.length, 1, line);
-    assert.equal(p[0].text, text, line);
+    'Ten minutes past ten finds us drifting.',
+    'Ten past eleven drifts into the light.',
+    'The light settles as we approach ten, and this one eases in.',
+    'Ten in the morning, and the day is finding its feet.',
+    'Half past four on a grey Tuesday.',
+    'It is a quarter to eleven.',
+    'Quarter of ten here.',
+    'Five minutes after ten, and still raining.',
+    'Twenty-five past nine, a slow one.',
+    'It\'s ten to eleven, so here we go.',
+    'Twenty after midnight.',
+    'Ten o\'clock and all is well.',
+    'Right on 10 o\'clock.',
+    'Six-forty Pee-Emm by the station clock.',
+    'It is 10 pm somewhere.',
+    'We started at 9am.',
+    'See you at ten p.m. sharp.',
+    'Eleven at night, and the city hums.',
+    'Just gone ten, and here is Nina Simone.',
+    'Coming up on eleven.',
+    'Nearly midnight now.',
+    'It\'s gone ten.',
+    'It\'s ten forty-five on a Wednesday.',
+    'Ten oh five, and the kettle is on.',
+    'Ten forty in the morning, or near enough.',
+    'One in the morning, and still up.',
+    'It\'s one at night out there.',
+  ]) {
+    assert.ok(findClockPhrases(line).length > 0, `found in: ${line}`);
+    assert.equal(stripClockSentences(line), '', `stripped: ${line}`);
   }
 });
 
-test('find: "close to" a quantity or a person is not a clock', () => {
-  for (const line of [
-    'Close to ten thousand plays on this station.',
-    'We feel close to one another tonight.',
-    'He came close to two decades of releases.',
-  ]) assert.deepEqual(findClockPhrases(line), [], line);
-});
-
-test('reconcile: "getting close to seven pm" at 19:31 is replaced whole, pm included', () => {
-  const r = reconcileClockPhrases(
-    'It is getting close to seven pm here on this quiet Sunday evening.',
-    { airHhmm: '19:31', supplied: 'around half past 7pm' },
-  );
-  assert.equal(r.text, 'It is around half past 7pm here on this quiet Sunday evening.');
-  assert.deepEqual(r.changes, [{ from: 'getting close to seven pm', to: 'around half past 7pm', offMin: 31 }]);
-});
-
-test('find: a time the line refers back or ahead to is not the time now', () => {
-  assert.deepEqual(findClockPhrases('It has been humming through the show since half past seven; now it plays.'), []);
-  assert.deepEqual(findClockPhrases('Stay with us until nine o\'clock.'), []);
-});
-
-test('find: production phrases followed by a clause word still match', () => {
-  for (const line of [
-    "it's that awkward Wednesday hour just past six where the light fades",
-    'this Monday just past three finds us chasing neon ghosts',
-    'Southern Star Plakias | It is just past six | Tom Avro: exactly',
-  ]) assert.equal(findClockPhrases(line).length, 1, line);
-  // ...while a time stated as a compound minute is left to the reader.
-  assert.deepEqual(findClockPhrases('It is just past four-thirty, and the world is quiet.'), []);
-});
-
-test('spokenClockRule: English primary corrects, no English drops, English in the mix passes', () => {
-  assert.equal(spokenClockRule({ primary: 'English' }), 'english');
-  assert.equal(spokenClockRule({ primary: 'en-GB', mix: ['Greek'] }), 'english');
-  assert.equal(spokenClockRule({ primary: 'Greek' }), 'foreign');
-  assert.equal(spokenClockRule({ primary: 'French', mix: ['Spanish'] }), 'foreign');
-  assert.equal(spokenClockRule({ primary: 'Japanese', mix: [] }), 'foreign');
-  assert.equal(spokenClockRule({ primary: 'Greek', mix: ['English'] }), 'pass');
-});
-
-test('dropClockSentences: each sentence stating an English clock goes, whatever time it states', () => {
-  const out = dropClockSentences('Ναι, οι κουρτίνες πέφτουν αργά — just gone five in the morning. Ακούμε Moon.');
-  assert.equal(out.text, 'Ακούμε Moon.');
-  assert.deepEqual(out.changes, [{ from: 'just gone five', to: null, offMin: null }]);
-  for (const line of ['Μόλις έξι το απόγευμα.', 'Il est presque dix heures, voici Moon.', 'Ακούμε το «Half Past Two».', 'Ακούμε το "Nine O\'Clock".']) {
-    assert.deepEqual(dropClockSentences(line), { text: line, changes: [] }, line);
+test('every wording the hourly check is dictated is found, at every minute of the day', () => {
+  for (let minute = 0; minute < 1440; minute++) {
+    for (const phrase of spokenTimePhrases(Math.floor(minute / 60), minute % 60)) {
+      const line = `It's ${phrase} on the station.`;
+      assert.equal(stripClockSentences(line), '', `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')} ${line}`);
+    }
   }
+});
+
+test('a digit time is found in any language, and its sentence goes', () => {
+  assert.equal(stripClockSentences('Il est 10:45, bonjour à tous. On continue.'), 'On continue.');
+  assert.equal(stripClockSentences('Son las 22:30 en la radio. Seguimos.'), 'Seguimos.');
+  assert.equal(stripClockSentences('Είναι 09:05 το πρωί. Πάμε.'), 'Πάμε.');
+  assert.equal(stripClockSentences('Es ist 7:15 Uhr. Weiter geht\'s.'), 'Weiter geht\'s.');
+  assert.equal(stripClockSentences('It\'s 10:45am. Here is Nina.'), 'Here is Nina.');
+  // A spoken time in another language is not looked for.
+  assert.equal(stripClockSentences('Il est dix heures et quart. On continue.'), 'Il est dix heures et quart. On continue.');
+});
+
+test('lengths, scores, ratios, counts, odds and titles keep their sentence', () => {
+  for (const line of [
+    // Lengths and places in a track.
+    'This one runs 7:45, so settle in.',
+    'It clocks in at 12:30 and earns every second.',
+    'A 4:30 slow-burner from 1971.',
+    'About 2:30 in, the drums arrive.',
+    'Listen for the 3:20 mark.',
+    'Here is 1:02:30 of uninterrupted Eno.',
+    'The last 2:30 of this one is pure ambience.',
+    // Scores and ratios.
+    'They won it 3:1 last night.',
+    'Shot in 16:9 widescreen.',
+    'They lost ten to eleven, sadly.',
+    // Counts.
+    'Top ten tracks of the year.',
+    'We are approaching ten thousand listeners.',
+    'Somewhere between five to ten minutes of drone.',
+    'It went from five to ten in a week.',
+    'Just after ten years away, they came back.',
+    'A ten-minute epic.',
+    'Five to ten tracks a night.',
+    'Ten to one says you know this one.',
+    // A thing, not one o'clock.
+    'This is the one in the morning I always reach for.',
+    'A quiet one in the morning light.',
+    'The slow one at night is the best.',
+    // Titles: quoted, or with a capitalised word after the first.
+    'Bastille, with Quarter Past Midnight.',
+    'Alan Jackson\'s Five O\'Clock Somewhere.',
+    'Next, "ten past ten" by the Slow Show.',
+    'Here is Iron Maiden and 2 Minutes To Midnight.',
+    'Jay-Z\'s "4:44".',
+    // The part of the day alone is allowed.
+    'Good morning, it is the top of the hour.',
+    'Something for this afternoon.',
+    'Late at night, the city hums.',
+    'Here in the evening.',
+  ]) {
+    assert.deepEqual(findClockPhrases(line), [], `kept: ${line}`);
+    assert.equal(stripClockSentences(line), line, `kept: ${line}`);
+  }
+});
+
+// A lead or "twenty to" followed by more words is how a model speaks a link
+// prompt's own forecast ("approaching 11am"), so the hour counts when one of
+// on, with, in or at follows, and only a count's idiom keeps it a count.
+test('an hour after a lead or "twenty to" counts with more words after it, and a stated time always goes', () => {
+  for (const line of [
+    'Just gone ten with Nina Simone.',
+    'Approaching eleven on SUB/WAVE.',
+    'Coming up on eleven in North Van.',
+    'Coming up on eleven in a minute.',
+    'Just after ten on a grey morning.',
+    'Twenty to eleven on SUB/WAVE.',
+    'Twenty to midnight at the station.',
+    'It is now ten fifty.',
+    'Ten thirty, and here is Air.',
+    'Good morning, ten thirty, and here we go.',
+    '10:45 on SUB/WAVE.',
+    'It\'s 10:45 from all of us.',
+    'See you at 10 am Pacific.',
+    'Ten am on the dot.',
+    'It is 2 am, and quiet.',
+  ]) {
+    assert.equal(stripClockSentences(line), '', `stripped: ${line}`);
+  }
+});
+
+test('a count, a rank, a tempo, a credited digit title and another language\'s "am" keep their sentence', () => {
+  for (const line of [
+    // A count's idiom after the hour.
+    'Nearly ten in a row now.',
+    'Five to ten at a time.',
+    'Almost eleven in all.',
+    'Nearly ten in a week.',
+    // A digit title, back-announced or introduced and credited to a name.
+    'That was 4:44 from Jay-Z.',
+    'Up next, 11:11 by Rufus Wainwright.',
+    // A rank.
+    'Top ten in the evening chart.',
+    'No. 3 in the morning charts.',
+    '#1 in the evening chart.',
+    // A tempo.
+    'Here it is at three fifty BPM.',
+    'It\'s one twenty BPM.',
+    // A bare "am" that is a word: German, the AM band, the verb.
+    'Platz 1 am Freitag.',
+    'Die Top 10 am Abend.',
+    'Two AM tracks to come.',
+    'Which one am I?',
+    // Minutes that run on into a count.
+    'Ten thirty-second spots, all day.',
+  ]) {
+    assert.deepEqual(findClockPhrases(line), [], `kept: ${line}`);
+    assert.equal(stripClockSentences(line), line, `kept: ${line}`);
+  }
+});
+
+// The cases the header lists as ambiguous, decided as it says.
+test('what stays ambiguous is decided as clock-phrases.ts says', () => {
+  for (const line of [
+    'That was 4:44.',
+    'Up next, 11:11.',
+    '10:15 Saturday Night by The Cure.',
+    'Nearly ten in the queue.',
+    'Five to ten on the list.',
+    'One twenty, please.',
+    'Nine eleven, and after.',
+  ]) {
+    assert.equal(stripClockSentences(line), '', `read as a time: ${line}`);
+  }
+  for (const line of [
+    'That was 10:45 from SUB/WAVE.',
+    'Ten to eleven drifts on.',
+    'It\'s ten, and the rain keeps on.',
+    'Doors 10 am Monday.',
+  ]) {
+    assert.equal(stripClockSentences(line), line, `read as not a time: ${line}`);
+  }
+  assert.equal(stripClockSentences('Doors at 10 am Monday.'), '', 'a clock word before a separate "am" makes it the clock');
+});
+
+test('a line wrapped in quotes is still the DJ telling the time', () => {
+  assert.equal(stripClockSentences('"Ten past ten, and here we go."'), '');
+});
+
+test('only the sentence holding the time goes, and abbreviation dots are not sentence ends', () => {
+  assert.equal(stripClockSentences('Lovely stuff. It is ten p.m. here in the city. Stay close.'), 'Lovely stuff. Stay close.');
+  assert.equal(stripClockSentences('Mary J. Blige now. Half past nine, give or take.'), 'Mary J. Blige now.');
+  assert.equal(stripClockSentences('No time here at all.'), 'No time here at all.');
+});
+
+test('promptMemoryText strips a date and a time in one line', () => {
+  assert.equal(promptMemoryText('Monday, 30 November. Ten past two. Here comes the rain.'), 'Here comes the rain.');
+});
+
+test('the recap, both openers lists and the replayed turns withhold a stated time, and the session keeps the words', () => {
+  session.start({ at: '2026-12-23T18:00:00.000Z', dominantMood: 'calm', listeners: 1, weather: null, festival: null } as never);
+  session.appendTurn({ role: 'event', kind: 'pick', text: 'Pick the next track.' });
+  session.appendTurn({ role: 'segment', kind: 'hourly-check', text: 'Ten in the morning, and the day is finding its feet.' });
+  session.appendTurn({ role: 'segment', kind: 'station-id', text: 'Ten minutes past ten finds us drifting on SUB/WAVE.' });
+  session.appendTurn({ role: 'segment', kind: 'link', text: 'As we approach ten, this one eases in. Here is something warm.' });
+
+  const recap = queue.getDjRecap({ limit: 10, withinMinutes: 120, maxChars: 400 }) ?? '';
+  assert.match(recap, /\[hourly\]: "\(the top-of-the-hour time check aired here/);
+  assert.match(recap, /\[link\]: "Here is something warm\."/);
+  assert.doesNotMatch(recap, /Ten in the morning|minutes past ten|approach ten/);
+  assert.deepEqual(queue.getRecentOpeners(), ['Here is something warm.']);
+  assert.deepEqual(queue.getRecentKindOpeners('station-id'), []);
+
+  const window = session.windowMessages().map((m) => m.content).join('\n');
+  assert.ok(window.includes('Here is something warm.'));
+  assert.doesNotMatch(window, /Ten in the morning|minutes past ten|approach ten/);
+  const aired = session.getSession()!.messages.map((m) => m.text);
+  assert.ok(aired.includes('Ten minutes past ten finds us drifting on SUB/WAVE.'), 'the session file keeps what aired');
 });

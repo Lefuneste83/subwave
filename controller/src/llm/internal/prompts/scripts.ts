@@ -8,7 +8,7 @@ import { djText } from '../strategy/text.js';
 import { promptHandover } from '../../../broadcast/host-name-guard.js';
 import { djSystem, lengthPhrase } from './system.js';
 import { onAirLocationGrounding } from './grounding.js';
-import { NO_INVENTED_REQUESTER_CLAUSE, NO_REQUEST_CLAUSE } from './requester-grounding.js';
+import { NO_INVENTED_REQUESTER_CLAUSE, NO_REQUEST_CLAUSE, noRequestBriefLine, UNNAMED_REQUESTER_CLAUSE } from './requester-grounding.js';
 import { quotedSteer } from '../../../schemas/steer.js';
 import { buildContextLines, coarseDaypart, decoratePrompt, localizedDateLine, pickTimePhrase, promptDaypart, randomSeed, steerLine } from './context.js';
 import { speakClockAllowed } from '../../../broadcast/clock-policy.js';
@@ -22,7 +22,7 @@ import { announceLine, nextAnnounceForm } from '../../../broadcast/announce-line
 import * as library from '../../../music/library.js';
 import { contextSleeveNotesFor, releaseYearMentionEligible, selectSleeveNotes, stationHistoryNoteFor } from './sleeve-notes.js';
 import { stripRecapSpokenTags, stripSpokenTags } from './recent-speech.js';
-import { dropClockSentences, reconcileClockPhrases, spokenClockRule } from '../../../broadcast/clock-phrases.js';
+import { dropClockSentences, reconcileClockPhrases, spokenClockRule } from '../../../broadcast/spoken-clock.js';
 import { logEvent } from '../../../observability/events.js';
 import { namedSubjectLine } from '../../../broadcast/preparation-subject-wording.js';
 
@@ -204,6 +204,12 @@ export async function generateIntro({ track, context, requestedBy = null, reques
   // an unknown year is (#2117).
   const album = track.album && !albumIsCompilation(track) ? track.album : null;
   ctxLines.push(`Now starting: "${track.title}" by ${track.artist}${album ? ` from ${album}` : ''}${eraYear ? ` (${eraYear})` : ''}${feelSuffix}`);
+  // An unsigned request says so last, after the context lines rather than in
+  // the Rules above them: the show line among them can carry a brief that asks
+  // to credit whoever asked by name, so the rule comes after the brief, the
+  // order the hourly check's NO_REQUEST_BRIEF_CLAUSE takes (#2644). A named
+  // request adds nothing here.
+  if (!namedBy) ctxLines.push(UNNAMED_REQUESTER_CLAUSE);
 
   // Talk-within-the-intro (A.3 phase 1): when the track's intro runway is
   // known, budget the line to land before the vocals. Advisory + additive —
@@ -242,7 +248,6 @@ export function stationIdPrompt({ context = null, persona = null }: any = {}) {
   const speaker = persona || settings.getEffectivePersona();
   const djName = speaker?.name || 'your host';
   const stationName = settings.get().station;
-  const ctxLines = buildContextLines(context, { contextFields: SCRIPT_CONTEXT_FIELDS, speaker });
   // Daypart only: an ident is generated at the cron tick but airs after
   // LLM + TTS + voice-queue latency — an exact "18:15" routinely lands on air
   // minutes late (issue #864). "Keep it loose, never the exact minutes" was
@@ -252,14 +257,22 @@ export function stationIdPrompt({ context = null, persona = null }: any = {}) {
   // computed in code (context.clock.spokenDaypart, "in the afternoon") and
   // the hour is banned outright, not just the minutes.
   //
+  // Banning the hour while still showing it was not enough either (#2763):
+  // handed "Local time: 10:45 am" two lines above the ban, a 9B model aired
+  // "Ten minutes past ten" at 10:45. So the reading is withheld
+  // (clockReading: false keeps the tags, "after dark") and the ban says no
+  // time was supplied, the pairing a handoff has (handoffClockClause, #2724).
+  //
   // The nudge has to move with the field, not just alongside it: withholding
   // the Local time line while still telling the model to nod at the clock is
-  // how you get an invented one (broadcast/clock-policy.ts).
+  // how you get an invented one (broadcast/clock-policy.ts). With the clock
+  // switched off there is no nudge at all, as before.
+  const ctxLines = buildContextLines(context, { contextFields: SCRIPT_CONTEXT_FIELDS, speaker, clockReading: false });
   const daypart = context?.clock?.spokenDaypart;
   const clockNudge = speakClockAllowed()
     ? (daypart
-        ? ` If you nod to the clock, say only "${daypart}" — never the hour and never the minutes (this airs a few minutes after you write it, and the hour may have changed by then).${clockWordingNote(speaker)}`
-        : ` If you nod to the clock, name only the part of the day (morning, afternoon, evening, night) — never the hour and never the minutes (this airs a few minutes after you write it, and the hour may have changed by then).`)
+        ? ` If you mention the time, say only "${daypart}": never an hour, never minutes, because no clock time was supplied.${clockWordingNote(speaker)}`
+        : ' Do not state a clock time; none was supplied.')
     : '';
   const handover = context?.showHandover;
   const nextShow = handover?.phase === 'final-quarter-hour'
@@ -268,6 +281,8 @@ export function stationIdPrompt({ context = null, persona = null }: any = {}) {
     ? ` ${String(handover.nextShow.presenter).trim()} presents the next scheduled show, "${String(handover.nextShow.name).trim()}". If natural, give it one brief nod; never describe it as your own show, make it a required signpost, or explain the schedule.`
     : '';
   ctxLines.push(`Task: ${lengthPhrase('stationId', speaker)} for ${stationName} with ${djName}. A little understated.${clockNudge}${handoverNudge}`);
+  const briefRule = noRequestBriefLine(context);
+  if (briefRule) ctxLines.push(briefRule);
   return ctxLines.join('\n');
 }
 
@@ -655,7 +670,7 @@ export function nextHourlyTimeClause(clock: any, persona: unknown = null) {
 // that speaks no English gets each as a reading to put in its own language:
 // told to "say exactly" one, a Greek DJ aired "…αργά — just gone five in the
 // morning." Empty for every other persona, so their prompts are unchanged.
-// Who counts as speaking no English is clock-phrases.spokenClockRule's call,
+// Who counts as speaking no English is spoken-clock.spokenClockRule's call,
 // the same one the air-side check makes.
 export function clockWordingNote(persona: unknown): string {
   const languages = settings.personaLanguages(persona);
@@ -678,6 +693,8 @@ export async function generateHourlyTime({ recap = null, context = null, recentO
   if (showWelcome && context?.activeShow?.name) {
     ctxLines.push(`The schedule is now in "${context.activeShow.name}". After the required time check, you may add one short, natural welcome to it. The complete line may be two short sentences. Do not introduce yourself by name, mention an outgoing presenter, or claim the show began at a particular time.`);
   }
+  const briefRule = noRequestBriefLine(context);
+  if (briefRule) ctxLines.push(briefRule);
   return djText({
     system: djSystem(persona || undefined) + '\n\n' + HOURLY_NO_WEATHER_RULE + '\n\n' + NO_REQUEST_CLAUSE,
     prompt: decoratePrompt(ctxLines.join('\n'), { kind: 'hourly', recap, recentOpeners, kindOpeners: { of: 'hourly-check', label: 'time checks' } }),
