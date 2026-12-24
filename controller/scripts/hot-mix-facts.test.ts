@@ -87,6 +87,19 @@ test('the choice and its order are those of one synchronous read', async () => {
   assert.deepEqual(ids(await scope().collect(TRACKS, 12, { order: 'source' })), ids(expected).slice(0, 12));
 });
 
+test('the Stem Blend tempo lean never reorders a Hot Mix pick', async () => {
+  const order = async (scope: object) => {
+    const ctx = buildPickerContext(pickerScope({ tempoWindow: WINDOW, ...scope }));
+    return (await ctx.collect(TRACKS, 200, { maxPerArtist: Infinity })).map((t: any) => Math.round(library.mixTempoFor(t)! * 10) / 10);
+  };
+  for (const t of TRACKS) db.upsertTrackAnalysis(t.id, { bpm: Math.round(library.mixTempoFor(t)!) } as never);
+  const targetFirst = (list: number[]) => {
+    const last = list.lastIndexOf(124);
+    return list.slice(0, last).every((bpm) => bpm !== 122 && bpm !== 127);
+  };
+  for (let i = 0; i < 5; i++) assert.ok(targetFirst(await order({ tempoAnchorBpm: 122 })), 'the curve target leads');
+});
+
 test('a grid measured again while the pick reads is judged on its new tempo', async () => {
   const first = TRACKS[3];
   assert.equal(Math.round(library.mixTempoFor(first)!), 124);

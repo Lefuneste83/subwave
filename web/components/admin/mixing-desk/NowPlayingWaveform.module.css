@@ -1,6 +1,8 @@
 .deck {
+  --grip-height: 23px;
   position: relative;
   isolation: isolate;
+  padding-bottom: var(--grip-height);
 }
 
 .viewport,
@@ -394,41 +396,27 @@
   text-shadow: 0 1px 2px var(--ink);
 }
 
-/* "Now": a hairline between two arrowheads that point at each other. Nothing
-   here may cover, blur or bend the waveform beside the line, which is what the
-   operator reads it against. */
+/* The playhead: a thin line over the waveform, and its grip in a strip of its
+   own below. Nothing but the line covers the waveform, because the operator
+   reads what is under "now" to sync it by ear. */
 .playhead {
   position: absolute;
   z-index: 3;
-  inset-block: -7px;
+  inset-block: 0;
   left: 25%;
-  width: 13px;
+  width: 2px;
   transform: translateX(-50%);
   pointer-events: none;
-  filter: drop-shadow(0 0 1px var(--bg)) drop-shadow(0 0 1px var(--bg));
 }
 
-.playhead::before {
+.playheadNeedle {
   position: absolute;
-  inset-block: 7px;
-  left: 50%;
-  width: 1.5px;
-  transform: translateX(-50%);
+  inset: 0 0 3px;
   background: var(--ink);
-  content: '';
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--bg) 70%, transparent);
 }
 
-/* One shape for both arrowheads: the path between them has no width. Ink, not
-   accent, which the beat ticks under them already use. */
-.playhead::after {
-  position: absolute;
-  inset: 0;
-  background: var(--ink);
-  clip-path: polygon(0 0, 100% 0, 50% 9px, 50% calc(100% - 9px), 100% 100%, 0 100%, 50% calc(100% - 9px), 50% 9px);
-  content: '';
-}
-
-/* The hand on the playhead: a full touch target over the line. */
+/* The hand on the playhead: a full touch target over the line and the grip. */
 .playheadHandle {
   position: absolute;
   z-index: 3;
@@ -436,7 +424,6 @@
   left: 50%;
   width: 44px;
   transform: translateX(-50%);
-  border-radius: 20px;
   pointer-events: auto;
   cursor: ew-resize;
   touch-action: none;
@@ -444,17 +431,47 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-
-.playheadHandle:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 1px;
+/* The grip: a bead of clear Liquid Glass where glass may draw, a solid pill
+   where not. It keeps a gap below the waveform, so the glass has room to swell. */
+.playheadGrip {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 20px;
+  margin-left: -20px;
+  border-radius: 10px;
+  pointer-events: none;
+  background: var(--ink);
 }
 
-/* A press focuses it from script, which browsers can read as a key's focus, so
-   the ring would stay on after a drag. A key brings it back. */
-.playheadHandle:focus:not(:focus-visible),
-.playheadHandle[data-pointer]:focus-visible,
-.playheadHandle:active { outline: none; }
+/* Three ridges, to say it slides sideways. */
+.playheadGrip i {
+  position: relative;
+  z-index: 1;
+  width: 9px;
+  height: 6px;
+  background: repeating-linear-gradient(90deg, var(--bg) 0 1px, transparent 1px 4px);
+}
+
+.playhead[data-syncing] .playheadGrip { background: var(--accent); }
+
+/* A touch screen keeps :hover after the finger lifts. */
+@media (hover: hover) {
+  .playheadHandle:hover .playheadGrip { background: var(--accent); }
+}
+
+.playheadHandle:focus { outline: none; }
+
+.playheadHandle:focus-visible .playheadGrip {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* A press focuses it from script, which browsers can read as a key's focus. */
+.playheadHandle:active .playheadGrip { outline: none; }
 
 .playheadReadout {
   position: absolute;

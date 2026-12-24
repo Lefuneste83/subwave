@@ -22,6 +22,7 @@ export interface ShowPlaylist {
   id: string;
   name: string;
   songCount: number | null;
+  source?: string;
 }
 
 export const showKeys = {

@@ -39,6 +39,7 @@ is added here.
 - The `published` day on each dated item from the generated feed tool, which reaches the DJ with no key to set.
 - A PocketTTS persona whose language is French, German, Italian, Spanish, Portuguese or Dutch, which now speaks with that language's model where every line went through the English one (`audio/pocket-tts-language.ts`, `broadcast.md`, #2667).
 - A show whose mood, energy or vocal filter has data on too few of the tracks it can draw from (under 10% and under 100), whose filter now stands down where one covered track anywhere in the library switched it on (on the coast, the in-order walk and a prepared artist episode too, #2709); and a strict show whose tracks carry audio moods or energy but no mood tags, whose DJ searches are now held to those filters (`music.md`, #2701).
+- A new playlist on a station that combines several sources, which is now kept on the station (`state/playlists.db`) unless the caller names the music server, where it went to one of the servers and lost the other sources' tracks. A source that can't hold playlists, where the save used to fail, does the same. Existing playlists stay where they are (`playlists.playlistStores`, `music.md`).
 
 **Audio and the library**
 
@@ -48,6 +49,7 @@ is added here.
 - One more whole read of each file that lane has already measured, in its normal runs, for the 25 ms levels a close waveform is drawn from (loudness v3; its figures don't change, `music.md`, #2691).
 - A station with legacy stem blends on, whose blends change with New Style Stems: the clip carries four to eight bars and drops the incoming drums on the first sustained, audible drum phrase, refusing a pair with none (`no-sustained-incoming-drums`), where it always carried four; a clip seam holds the outgoing gain through the incoming wait (`clip_fade`) where both sides faded over the lead; and a track that came in from a clip and hands out into another clip has its cue-in landing taken back at that seam (`broadcast.md`, #2598).
 - The Opus mount's track metadata, now Ogg's own chained tags with ICY metadata off for every station (the `oggIcyMetadata` setting is gone, an old saved value is dropped, and its handoff file is ignored). Icecast-KH refuses `/admin/metadata` on an Ogg Opus mount, so the old default sent Opus listeners no titles; a client that reads Ogg tags only at connect keeps the title it joined on (#2648).
+- A station with New Style Stem Blend already on, whose DJ now leans towards songs close in tempo to the one before, so more pairs can blend. It only reorders what a search offers (`music/tempo-lean.ts`, `music.md`, Tempo lean).
 - Original years no source knew, which are asked again after 90 days, and once each for those stored before #2288, up to 200 a station day by a small daily job (`embedding.enrichment.originalYearRetryDays`, 0 = no expiry; `music.md`, #2681).
 - A station with whole-track beat grids on: a new grid also gets its bar structure and percussion phase in the same preparation (three more reads of the recording, no model), and the drop and kicks where its bar line is unsure (`music.md`, The per-bar structure).
 

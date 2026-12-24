@@ -8,6 +8,7 @@ import { adminJson, adminResponse, useAdminQuery } from '../../../lib/admin-quer
 import { useAdminAuth } from '../../../lib/adminAuth';
 import { createColorProbe, mix, readThemeRgb, watchTheme } from '../../../lib/theme-rgb';
 import { useDial } from '../../skins/useDial';
+import { PlayheadGrip } from './PlayheadGrip';
 import styles from './NowPlayingWaveform.module.css';
 import { deckElapsedSeconds, finishedTrackSpan, segmentOffsets, queuedTransition, stemTransitionWindow,
   storedWaveformScale, trackLayoutSpan, waveformSnapPosition, displayWaveformPeaks } from './waveform-timeline';
@@ -781,11 +782,11 @@ export default function NowPlayingWaveform({ children }: {
           </div>}
         </div>
       </div>
-      <div ref={playhead} className={styles.playhead} data-syncing={syncing || undefined}>
-        <div {...syncHandle} className={styles.playheadHandle} title="Drag onto what you hear to sync the timeline"
-          onPointerDownCapture={e => { e.currentTarget.dataset.pointer = 'true'; }}
-          onKeyDownCapture={e => { delete e.currentTarget.dataset.pointer; }}
-          onBlur={e => { delete e.currentTarget.dataset.pointer; }} />
+      <div ref={playhead} className={styles.playhead} data-playhead="" data-syncing={syncing || undefined}>
+        <span className={styles.playheadNeedle} aria-hidden="true" />
+        <div {...syncHandle} className={styles.playheadHandle} title="Drag onto what you hear to sync the timeline">
+          <PlayheadGrip syncing={syncing} />
+        </div>
         {syncing && <span className={styles.playheadReadout} aria-hidden="true">{formatOffset(syncOffsetMs)}</span>}
       </div>
     </div>

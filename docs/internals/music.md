@@ -400,7 +400,7 @@ An `openai-compatible` (local or hosted) or `locca` leg can carry two lists of `
 - **`toolCallBodyParams`** are laid over them, key by key, on the leg's **no-think client** only: every forced-tool and structured-extraction call (the agent's native and done-tool runs, done-only recovery, `objectViaToolCall`, djObject's text recovery). A value of `null` removes that key there. This is where a thinking field's off-switch goes, because thinking is what breaks a forced tool call (#914, and a 400 on DeepSeek and DashScope), and the 64- and 128-token calls cannot fit any thinking at all.
 - A field never overwrites one the SDK set, and the reserved names (`model`, `messages`, `tools`, `tool_choice`, `stream`, `max_tokens`, `max_completion_tokens`, `response_format`, `stream_options`) are refused at save time and skipped at send. Values that parse as JSON are sent as JSON. The row grammar is `tts.cloud.compatParams`' (`settings/compat-params.ts`, rule constants in `schemas/settings.ts`).
 - On a local leg the existing no-think injection (`openAICompatibleFetch`) runs after the operator's fields. It fills only top-level keys they left unset (so an operator `thinking` or `parallel_tool_calls` wins, on forced calls too), except `chat_template_kwargs`, which it merges with `enable_thinking: false` on top, as it always has. An operator `reasoning_effort` also keeps its `thinking` and `reasoning` blocks out (#2575): a server that reads `reasoning` before `reasoning_effort` (Ollama's `/v1`) took `reasoning: {enabled:false}` as an empty effort, the model's default, and cancelled the operator's `"none"`.
-- **Ollama's `/v1` on Auto-detect** (#2575). Ollama's OpenAI layer reads one thinking switch, `reasoning_effort` (or `reasoning.effort`, read first), and ignores `chat_template_kwargs`, `reasoning_format`, `thinking` and `think`, so the local no-think set never stopped a thinking model there (gemma4 spent 1,000+ reasoning tokens a pick with the switch off). A leg whose Auto-detect named the server `ollama` (`capabilities.ts` `ollamaBehindCompatible`; `resolveCompatibleMode` carries it as `compatServer`, which keys the client cache) gets `reasoning_effort: 'none'` instead of that set whenever it would be no-think, and never over an operator's own field. An explicit Local choice, and an Auto leg before its first detection lands, keep the historical body. `tool_choice` is untouched: Ollama's `/v1` does not read it. The admin form's detection note points such a leg at the native Ollama provider, the tuned path.
+- **Ollama's `/v1` on Auto-detect** (#2575). Ollama's OpenAI layer reads one thinking switch, `reasoning_effort` (or `reasoning.effort`, read first), and ignores `chat_template_kwargs`, `reasoning_format`, `thinking` and `think`, so the local no-think set never stopped a thinking model there (gemma4 spent 1,000+ reasoning tokens a pick with the switch off). A leg whose Auto-detect named the server `ollama` (`capabilities.ts` `ollamaBehindCompatible`; `resolveCompatibleMode` carries it as `compatServer`, which keys the client cache) gets `reasoning_effort: 'none'` instead of that set whenever it would be no-think, and never over an operator's own field. An explicit Local choice, and an Auto leg before its first detection lands, keep the historical body. `tool_choice` is untouched: Ollama's `/v1` does not read it. The admin form's detection note points such a leg at the native Ollama provider, the tuned path. **An outage never changes the verdict**: a look that got no answer, or only 5xx (a proxy in front of a server that is down), keeps the server already detected (`compat-detect.ts` `keepThroughOutage`) and is tried again in two minutes, as is any verdict made without reaching the server. The hourly re-check, and a doctor run, used to overwrite it, so the model thought again until a later probe landed. The test is whether the server answered, not the new mode, because an unreachable public HTTPS address classifies `hosted`. **A `done` written as text** in Gemma 4's own syntax (`call:done{id:<|"|>…<|"|>}`, which reaches us as content when the opening tag is missing) is read by the agent's last salvage (`core/pure.ts` `leakedToolCallArgs`), schema-checked like any other, and so is an `emit` from the single-turn call before it. Only those two: a leaked discovery call is not an answer, and that run still ends in the pool.
 - Both lists are captured at construction, so both key the client cache. On hosted the no-think client is the same instance as the normal one unless `toolCallBodyParams` is non-empty, so a station with neither list sends exactly what it did before (`scripts/llm-body-params.test.ts`, and the #1693 tests unchanged). Both lists are in `LLM_LEG_FIELDS`, so a swap moves them with the leg.
 - A server may accept a budget field and ignore it (Hetzner took `chat_template_kwargs.thinking_budget` and thought until `length`), and may return an empty `reasoning_content` while thinking. Check `usage.completion_tokens_details.reasoning_tokens`, not `reasoning_content`.
 
@@ -525,6 +525,23 @@ protection against old in-flight responses after a server change.
 Unfinished reads coalesce only for callers with the same cancellation signal;
 a request and a live pick with different deadlines fetch independently. Completed
 pools remain shared, and cancelled results cannot publish a cooldown.
+
+**Tempo lean** (`music/tempo-lean.ts`, only while New Style Stem Blend can run:
+`regular-stem-mode.ts` `pickTempoLeanEnabled`). A blend needs two tempos within
+6%, and most fallbacks were pairs further apart. The songs were there: over
+1,246 real picks from one station, a similarity search found 13 to 16 close
+tempos in its 60 neighbours, but the shuffle showed the model about 2 in 8, and
+it picked one 38% of the time (19% by chance). So `collect()` draws again with
+`TEMPO_LEAN_WEIGHT` × `bpmCompat` added, the pool picker's own tempo weight.
+Replaying half those picks, that shows 4 to 5 in 8, with the same similarity,
+energy and mood match; the share picked should reach about 64 to 71%, assuming
+the model favours a close tempo as much as it does now. It runs after every show
+filter and reorders only, so no lock, recency rule or artist cap changes; it
+draws from at most 60 tracks, because the best eight of a mood's two thousand
+would all share one tempo; and `tracksByMood`'s energy preference still leads.
+A source-ordered list and the request path never lean. The anchor is the
+predecessor's own tempo, never a mix run's target, which sits about 6 BPM away.
+With it off no track is scored. Pinned by `scripts/pick-tempo-lean.test.ts`.
 
 Energy inside `tracksByMood` is a soft preference: eligible matches lead, then
 other tracks in that same mood fill remaining slots. Recency, artist caps,
@@ -1718,7 +1735,7 @@ Pinned by `scripts/library-mixes.test.ts`: `keyCompat` for every pair on the whe
 
 ## The playlist builder (`/admin/playlists`)
 
-The page opens on the crate, every Navidrome playlist as a sleeve, and one
+The page opens on the crate, every playlist on the music server as a sleeve, and one
 press in is the set editor: a recipe rail beside the deck it fills. The web
 side is `web/components/admin/PlaylistBuilderPanel.tsx` over
 `playlist-builder/`, whose rules are pure modules with their own tests
@@ -1728,7 +1745,7 @@ side is `web/components/admin/PlaylistBuilderPanel.tsx` over
 - **An opened playlist is the whole playlist.** `GET /playlists/:id` reads
   through `subsonic.getPlaylistDetail`, which keeps never-play tracks and flags
   them (`blockedBy`). The editor saves back the list it was shown, so the
-  filtered read it used before deleted those tracks from Navidrome on the next
+  filtered read it used before deleted those tracks from the server on the next
   save. Airing paths still read through `getPlaylist`, which drops them.
 - **A recipe with nothing to match on is never stored.** The candidate pool
   reads an absent knob as no filter, so an empty recipe matches the library and
@@ -1738,6 +1755,57 @@ side is `web/components/admin/PlaylistBuilderPanel.tsx` over
   (`synced: false`). The editor closes the other half: opening a synced
   playlist restores the rail from its stored recipe (`recipeToForm`), because
   the next Update stores the rail back. `recipe.test.ts` holds the round trip.
+- **A sync never deletes a recipe.** It used to, on any failed read of the
+  playlist. After a source switch every recipe points at the old server's
+  playlists, so the first tagging run on the new one deleted them all, and one
+  timeout did the same. "Not found" (Subsonic code 70) now skips the recipe and
+  keeps it, so switching back finds it working; any other failure is an error.
+  Deleting the playlist through the station, or saving it with sync off, is
+  what removes a recipe. One deleted on the server itself leaves an inert
+  recipe behind, which costs one failed read a run.
+- **A playlist lives in one of two places, and `music/playlists.ts` is the one
+  door to both.** An id that starts `station_` is the station's own
+  (`music/station-playlists.ts`, two tables in `state/playlists.db`); any other is
+  the music server's, through `subsonic.ts`. A station playlist answers the same
+  rows, so shows, exclusions, steers, never-play rules, recipes, block queueing
+  and the coast need nothing for it. Only `id-rotation.ts` reads the server's list
+  alone, because it is checking the server's ids. The prefix is longer than a
+  router plugin's may be, and `canonicalId` leaves it alone.
+  - **Outside `library.db`, as the blocklist is**: a library reset wipes that
+    file, and a playlist is the operator's work. The backup carries it as a
+    document (`playlists.json`) and a restore goes through its owner: a playlist in
+    the backup goes back to how it was, one made since stays.
+  - **Where a new one goes** is `playlistStores()`: the server, unless it cannot
+    hold playlists or the router serves more than one source, where a set is
+    routinely a mix. It asks the router's `GET /internal/serving`, which probes
+    nothing. A caller that names no `store` and is refused by the server falls back
+    to the station; one that asked for the server gets the 409.
+  - **An item is an id and what the track was called.** The id airs. An adoption
+    moves it with the likes and the blocklist (`applyRotation`); after a finished
+    tag or reconcile walk `settleStationPlaylists` re-links what is left by the
+    source switch's own strict match, then flags what the library lost. Flagged
+    tracks are never offered to a pick and never removed: the editor shows and
+    saves them back. A never-play rule or a show exclusion still counts them
+    (`show-playlist.wholePlaylist`): while a source switch is pending every track
+    reads as missing, though adding a source keeps the first one's ids playing.
+    A track with no library row that no walk has judged airs on its stored words,
+    which is what keeps a playlist playing on a station that has not walked yet,
+    or after a reset.
+  - **`getPlaylists` throws when the server does not answer**, though the station
+    half could: the show editor reads a short list as "those are gone". One station
+    playlist still reads, and airs, with the server down.
+- **A write answers what landed, not what was sent.** In a combined library a
+  playlist lives on one server and the router drops the other servers' tracks
+  from it, answering ok. So after a save, an append or a sync the station reads
+  the playlist back (`subsonic.missingFromPlaylist`) and answers `added` and
+  `skipped`, which every save in the admin words through `playlist-receipt.ts`.
+  The read is best effort and capped at 5 s: when it fails, `skipped` is 0 and
+  the save stands. Ids go up 100 at a time and the router judges each request
+  alone, so a first hundred with nothing the playlist can hold is passed over and
+  the next one starts it; only a list with nothing that fits is refused. A write
+  the source refuses outright is a 409
+  (`subsonic.playlistRefusal`), never a 5xx, because the apps read a 5xx on a
+  save as "it may have saved anyway".
 - **A seam is the Mixes fit.** `POST /playlists/flow` scores each pair of
   neighbours with `mix-fit.ts`, out of the key one track ends in and into the
   key the next opens in, so the deck calls a pair tight where the station would

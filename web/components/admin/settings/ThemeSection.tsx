@@ -6,7 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useDynamicStyle } from '../../../hooks/useDynamicStyle';
 import { notify, errorMessage } from '../../../lib/notify';
 import { adminJson, useAdminMutation, useAdminQuery } from '../../../lib/admin-query';
-import { applyTheme, cacheTheme, resolveTokenValue, themeAssetUrl } from '../../../lib/theme';
+import { applyGeneratedTokens, applyTheme, cacheTheme, resolveTokenValue, themeAssetUrl } from '../../../lib/theme';
 import { useThemeSwitcher } from '../../ThemeProvider';
 import { V3AlertDialog } from '../../ui/alert-dialog';
 import { Modal } from '../../ui/modal';
@@ -288,7 +288,8 @@ function ThemeEditorModal({
     if (t.name && !name.trim()) setName(t.name);
     if (t.description) setDescription(t.description);
     if (t.mode) setMode(t.mode);
-    if (t.tokens) setTokens(prev => ({ ...prev, ...t.tokens }));
+    const generated = t.tokens;
+    if (generated) setTokens(prev => applyGeneratedTokens(prev, generated));
   };
 
   const save = async () => {
@@ -360,7 +361,7 @@ function ThemeEditorModal({
           />
         </div>
         <div className="grid gap-1.5">
-          {THEME_TOKENS.map(({ key, label, type, group, fontSet, keywordSet }, i) => (
+          {THEME_TOKENS.map(({ key, label, type, group, fontSet, keywordSet, optional }, i) => (
             <div key={key} className="grid gap-1.5">
               {group !== (i > 0 ? THEME_TOKENS[i - 1]?.group : null) && (
                 <div className="mt-2 text-[10px] tracking-[0.16em] text-ink-faint uppercase first:mt-0">{group}</div>
@@ -411,7 +412,7 @@ function ThemeEditorModal({
                     value={tokens[key] || ''}
                     maxLength={100}
                     onChange={(e: ChangeEvent<HTMLInputElement>) => setTokens(prev => ({ ...prev, [key]: e.target.value }))}
-                    placeholder="#000000 or rgba(…)"
+                    placeholder={optional ? 'automatic' : '#000000 or rgba(…)'}
                     className="font-mono text-[12px]"
                   />
                 )}
