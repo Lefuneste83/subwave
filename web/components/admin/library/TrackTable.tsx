@@ -186,7 +186,7 @@ function TrackRows(p: TrackTableProps) {
               {t.bpm != null && <span className="lib-mtag lib-atag" title="tempo">{Math.round(t.bpm)} BPM</span>}
               {t.musicalKey && <span className="lib-mtag lib-atag" title="musical key">{t.musicalKey}</span>}
               {t.loudnessLufs != null && <span className="lib-mtag lib-atag" title="integrated loudness (LUFS)">{t.loudnessLufs.toFixed(1)} LUFS</span>}
-              {vocal && <span className="lib-mtag lib-atag" title={vocal.title}>{vocal.label}</span>}
+              {vocal && <span className={cn('lib-mtag lib-atag', vocal.missing && 'lib-atag--missing')} title={vocal.title}>{vocal.label}</span>}
               {t.similarity != null && <span className="lib-mtag lib-atag" title="sound match vs your description">≈ {Math.round(t.similarity * 100)}%</span>}
             </div>
             <div className="flex items-center justify-end gap-1.5">

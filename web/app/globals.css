@@ -2362,6 +2362,8 @@ html.lite .sw-ripple-circle {
 .admin-root {
     --accent-soft: color-mix(in oklab, var(--accent) 12%, transparent);
     --danger: #c5302a;
+    /* "Fine". Leans on --ink, so it darkens on a light theme and lifts on a dark one. */
+    --ok: color-mix(in oklab, #2f9e44 75%, var(--ink));
     --ink-soft: color-mix(in oklab, var(--ink) 6%, transparent);
     --ink-softer: color-mix(in oklab, var(--ink) 3%, transparent);
     /* Higher-contrast muted than the listener surfaces — the theme's editorial
@@ -3527,6 +3529,7 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
     display: flex; align-items: center; justify-content: center;
     border: 1px solid currentColor; border-radius: 50%; color: var(--muted);
 }
+.admin-root .lib-status-row--ok .lib-status-glyph { color: var(--ok); background: color-mix(in oklab, var(--ok) 12%, transparent); }
 .admin-root .lib-status-row--todo .lib-status-glyph { color: var(--accent); background: var(--accent-soft); }
 .admin-root .lib-status-row--blocked .lib-status-glyph { color: var(--danger); background: color-mix(in oklab, var(--danger) 10%, transparent); }
 /* The basis lets the action drop under the text on a narrow screen, where its
@@ -3769,6 +3772,8 @@ html:has(.admin-booth)::view-transition-new(admin-toasts) {
     border-style: dashed; font-variant-numeric: tabular-nums;
     letter-spacing: 0.04em; font-size: 9px;
 }
+/* a measurement the track still lacks, picked out of the grey ones */
+.admin-root .lib-atag--missing { color: var(--accent); border-color: currentColor; }
 /* never-play marker — rides the TITLE line, not .lib-tags (which the ≤860px query
    hides). Solid danger fill so it reads as a stop at a glance. */
 .admin-root .lib-btag {
