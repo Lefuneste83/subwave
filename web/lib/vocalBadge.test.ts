@@ -22,3 +22,9 @@ test('a payload without the field shows no badge', () => {
   assert.equal(vocalBadge(undefined, { unknown: 'badge' }), null);
   assert.equal(vocalBadge(undefined), null);
 });
+
+test('only the unmeasured badge is marked missing', () => {
+  assert.equal(vocalBadge(null, { unknown: 'badge' })?.missing, true);
+  assert.equal(vocalBadge(true)?.missing, undefined);
+  assert.equal(vocalBadge(false)?.missing, undefined);
+});
