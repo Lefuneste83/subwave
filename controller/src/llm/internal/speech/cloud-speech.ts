@@ -13,7 +13,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../../../config.js';
 import * as settings from '../../../settings.js';
-import type { TtsFallbackServer } from '../../../schemas/tts-fallback.js';
+import { resolveTtsFallbackServer, type TtsFallbackServer } from '../../../schemas/tts-fallback.js';
 import { transcodeAudio, hasFfmpeg } from '../../../audio/audio-import.js';
 import { compatParamsBody } from '../../../settings/compat-params.js';
 import { cloudExpressionCueFamily, isElevenLabsV3, snapV3Stability, soulBrief } from '../core/pure.js';
@@ -377,6 +377,23 @@ export function isConfigured(providerOverride: string | null = null, server: Tts
   return !!(settingsKey || envKey);
 }
 
+// How long one line may wait for its server, the SDK's retries included. A
+// server that takes the request and never answers would otherwise hold the line
+// for minutes before the rescue is asked. 180 s matches the other engines;
+// with a second server ready to speak, waiting that long buys nothing.
+// CLOUD_TTS_REQUEST_TIMEOUT_MS sets both, for a server slower than that.
+export function cloudRenderLimitMs(secondServerReady: boolean, override = process.env.CLOUD_TTS_REQUEST_TIMEOUT_MS): number {
+  const set = Number(override);
+  if (Number.isFinite(set) && set > 0) return set;
+  return secondServerReady ? 60_000 : 180_000;
+}
+
+function secondServerReady(): boolean {
+  const tts = settings.get().tts;
+  const server = tts?.fallback?.enabled ? resolveTtsFallbackServer(tts) : null;
+  return !!server && isConfigured(null, server);
+}
+
 // Generate speech and write it to a file. Returns the path — same contract as
 // piper.speak / kokoro.speak so tts.js treats all three engines alike.
 //
@@ -415,6 +432,9 @@ export async function speak(
   const holdTarget = holdKey(`cloud-tts:${c.provider}:${c.model || ''}`, c.baseUrl || c.provider,
     c.provider === 'fish-audio' ? process.env.FISH_API_KEY : c.apiKey);
   checkHold(holdTarget);
+  const limitMs = cloudRenderLimitMs(!fallbackServer && secondServerReady());
+  const deadline = AbortSignal.timeout(limitMs);
+  const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
   const render = async (): Promise<string> => {
 
     // Speech rate — the per-call speedScale (persona + current programme pacing)
@@ -481,7 +501,7 @@ export async function speak(
         latency: c.latency,
         speed,
         outPath,
-      }, { signal });
+      }, { signal: requestSignal });
     }
 
     // Persona character (soul) + language → provider-native delivery hint
@@ -507,7 +527,7 @@ export async function speak(
       // `result.audio.format` below drives the file extension regardless.
       ...(isCompat ? {} : { outputFormat: c.provider === 'elevenlabs' ? 'mp3' : 'wav' }),
       ...(elevenlabsOpts ? { providerOptions: elevenlabsOpts } : {}),
-      abortSignal: signal,
+      abortSignal: requestSignal,
     });
 
     const audio = Buffer.from(result.audio.uint8Array);
@@ -544,7 +564,11 @@ export async function speak(
     const out = await render();
     noteSuccess(holdTarget);
     return out;
-  } catch (err) {
+  } catch (caught) {
+    // Named, so the log says why, and so it counts towards the hold.
+    const err = deadline.aborted && !signal?.aborted
+      ? Object.assign(new Error(`no answer within ${Math.round(limitMs / 1000)}s`, { cause: caught }), { name: 'TimeoutError' })
+      : caught;
     if (!signal?.aborted) noteFailure(holdTarget, `${fallbackServer ? 'fallback' : 'cloud'} voice (${c.provider})`, err);
     throw err;
   }
