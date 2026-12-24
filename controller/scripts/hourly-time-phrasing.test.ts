@@ -120,9 +120,9 @@ test('generateHourlyTime hands a Greek persona the note, and an English one none
 test('the station ID\'s daypart nudge carries the same note for a persona that speaks no English', () => {
   const context = { clock: { spokenDaypart: 'in the evening' } };
   const greek = stationIdPrompt({ context, persona: { name: 'Niki', language: 'Greek' } });
-  assert.match(greek, /say only "in the evening" — never the hour.*hour may have changed by then\)\. Time phrases given here are in English only to fix the reading: say any you use in Greek/);
+  assert.match(greek, /say only "in the evening": never an hour, never minutes, because no clock time was supplied\. Time phrases given here are in English only to fix the reading: say any you use in Greek/);
   const english = stationIdPrompt({ context, persona: { name: 'Niki', language: '' } });
-  assert.match(english, /hour may have changed by then\)\./);
+  assert.match(english, /no clock time was supplied\./);
   assert.doesNotMatch(english, /in English only/);
 });
 
