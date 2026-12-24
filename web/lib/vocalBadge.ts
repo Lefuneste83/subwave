@@ -18,13 +18,15 @@ export type VocalVerdict = boolean | null | undefined;
 export interface VocalBadge {
   label: string;
   title: string;
+  // Nothing measured yet: the list picks this badge out in the theme's accent.
+  missing?: boolean;
 }
 
 export function vocalBadge(instrumental: VocalVerdict, opts: { unknown?: 'badge' | 'hide' } = {}): VocalBadge | null {
   if (instrumental === true) return { label: 'instrumental', title: 'no singing detected in the analysed windows' };
   if (instrumental === false) return { label: 'vocal', title: 'singing detected in the analysed windows' };
   if (instrumental === null && opts.unknown === 'badge') {
-    return { label: 'not analysed', title: 'vocals not analysed yet' };
+    return { label: 'not analysed', title: 'vocals not analysed yet', missing: true };
   }
   return null;
 }

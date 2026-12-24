@@ -1,6 +1,7 @@
 // Fork (B47 follow-up): the Library page's Damaged files report row lights up
 // like the "to look at by hand" row (the To do tone) while a file is too
-// damaged, and stays the plain automatic row otherwise. The download stays.
+// damaged, is fine once none is refused or waiting for a scan, and stays the
+// plain automatic row otherwise. The download stays.
 // Run: npm test -- damaged-files-row
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -27,7 +28,15 @@ test('it is the same row component and tone as the "to look at by hand" row', ()
   assert.equal(cls(render({ refused: 2, tolerated: 0, pending: 0 })), cls(todo));
 });
 
-test('none too damaged, none known, or an older controller: the neutral row, the download kept', () => {
+test('none too damaged and none waiting: the fine row, the download kept', () => {
+  for (const g of [{ refused: 0, tolerated: 0, pending: 0 }, { refused: 0, tolerated: 5, pending: 0 }]) {
+    const html = render(g);
+    assert.match(html, /class="lib-status-row lib-status-row--ok"/);
+    assert.match(html, /Download report/);
+  }
+});
+
+test('some waiting for a scan, none known, or an older controller: the neutral row, the download kept', () => {
   for (const g of [{ refused: 0, tolerated: 5, pending: 2 }, null, undefined]) {
     const html = render(g);
     assert.match(html, /class="lib-status-row lib-status-row--auto"/);
