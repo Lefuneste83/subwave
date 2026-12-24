@@ -20,7 +20,8 @@ const PLAYHEAD_START_SECONDS = 15;
 const WAVEFORM_HEIGHT = 44;
 const SYNC_OFFSET_KEY = 'subwave.mixing-desk.sync-offset-ms';
 const SYNC_STEP_MS = 100;
-const MAX_SYNC_OFFSET_MS = 10_000;
+/** No further than the finished tracks the desk keeps drawn. */
+const MAX_SYNC_OFFSET_MS = HISTORY_SECONDS * 1000;
 /** The drag's own step: under a pixel of travel, so the playhead stays under the hand. */
 const SYNC_DRAG_STEP_MS = 10;
 const DEFAULT_COLORS = { current: '#d94b2a', next: '#d94b2a' };
@@ -581,7 +582,7 @@ export default function NowPlayingWaveform({ children }: {
       // The offset goes on after the reduced-motion step, or a drag would move a second at a time.
       const liveElapsed = currentStartedAt
         ? deckElapsedSeconds((Date.now() - currentStartedAt) / 1000, motionPreference.matches) + syncOffsetMs / 1000 : 0;
-      const { snappedSeconds, playheadPercent } = waveformSnapPosition(liveElapsed, syncing ? viewSeconds.current : undefined);
+      const { snappedSeconds, playheadPercent } = waveformSnapPosition(liveElapsed, syncing ? viewSeconds.current : undefined, historySeconds);
       viewSeconds.current = snappedSeconds;
       const scrollLeft = Math.min(sidePadding + (trimmedHistorySeconds + historySeconds + snappedSeconds) * pxPerSec, maxScroll);
       const transform = `translate3d(${-scrollLeft}px, 0, 0)`;

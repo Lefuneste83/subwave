@@ -65,3 +65,15 @@ test('a held playhead keeps its view past the page turn, and lets go once it run
   assert.equal(waveformSnapPosition(47, 60).snappedSeconds, 30);
   assert.equal(waveformSnapPosition(2, 180).snappedSeconds, 0);
 });
+
+test('behind a track change the view stays on the track still being heard', async () => {
+  const { waveformSnapPosition } = await import('./waveform-timeline');
+  // 13 s behind, as the next track starts: 13 s before it, on the page before its first.
+  assert.deepEqual(waveformSnapPosition(-13, undefined, 200), { snappedSeconds: -30, playheadPercent: 25 + 17 / 30 * 50 });
+  assert.deepEqual(waveformSnapPosition(0, undefined, 200), { snappedSeconds: 0, playheadPercent: 25 });
+  // Never past what is drawn: one page, or the history there is.
+  assert.deepEqual(waveformSnapPosition(-45, undefined, 200), { snappedSeconds: -30, playheadPercent: 25 });
+  assert.equal(waveformSnapPosition(-13, undefined, 6).playheadPercent, 25 + 24 / 30 * 50);
+  // Nothing before it (a page just opened): the marker waits at the start.
+  assert.deepEqual(waveformSnapPosition(-13), { snappedSeconds: 0, playheadPercent: 25 });
+});
