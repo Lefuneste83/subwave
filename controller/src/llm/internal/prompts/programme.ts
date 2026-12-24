@@ -317,7 +317,7 @@ Rules:
 - ${beatTask}
 - Plain spoken words only: no stage directions, no asterisks, no emoji. No invented listener messages, callers, or events.
 - ${onAirLocationGrounding()}
-- ${PROGRAMME_GROUNDING_RULE}${langClause}${settings.castHouseRulesBlock()}`;
+- ${PROGRAMME_GROUNDING_RULE}${langClause}${settings.castHouseRulesBlock(lang)}`;
 }
 
 // The guest exchange's prompt lines, a pure builder for the same reason as

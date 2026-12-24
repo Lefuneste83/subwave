@@ -247,6 +247,11 @@ export function SystemPromptModal({
                 that must never be skipped: TTS control tags, &ldquo;spell out numbers and
                 dates in words&rdquo;, language-specific spelling. Leave empty for none.
               </p>
+              <p className="mb-2 max-w-[70ch] text-[12px] leading-[1.6] text-muted">
+                For rules only some DJs need, put the language alone on a line, like{' '}
+                <code>[Greek]</code>. Everything below it goes only to DJs who speak that
+                language, until another language or <code>[All]</code>.
+              </p>
               <Textarea
                 rows={5}
                 value={houseRules}

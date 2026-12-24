@@ -24,6 +24,7 @@ import { hotMixOf } from '../music/hot-mix-policy.js';
 import { steeredShow } from '../music/steer.js';
 import { DEFAULTS, coerceMaxTrackSeconds, coerceMinTrackLengthSeconds } from './defaults.js';
 import { get, peek } from './store.js';
+import { houseRulesFor } from './house-rules.js';
 
 // DJ mode makes a persona behave like a working radio DJ rather than a
 // between-track narrator: it back-announces AND teases what's next, runs
@@ -552,7 +553,7 @@ export function renderDjPrompt(persona: unknown, ctx: unknown = {}) {
     .replaceAll('{location}', location as string);
   const tone = personaToneDirectives(persona);
   // Everything this prompt produces IS speech, so the rules apply wholesale.
-  const house = houseRulesBlock('follow these in everything you say on air');
+  const house = houseRulesBlock('follow these in everything you say on air', persona);
   if (tpl.includes('{language}')) {
     const lang = String(p?.language || '').trim();
     // {language} stays the PRIMARY name; the template has no placeholder for
@@ -575,8 +576,10 @@ export function renderDjPrompt(persona: unknown, ctx: unknown = {}) {
 // this block. `scope` frames who the rules bind (free text is all speech;
 // structured output has internal fields the rules must not leak into).
 // Returns '' when unset, keeping default installs byte-identical everywhere.
-function houseRulesBlock(scope: string): string {
-  const rules = String(peek()?.djHouseRules ?? '').trim();
+// `speaker` picks the parts written for one language (settings/house-rules.ts).
+function houseRulesBlock(scope: string, speaker: unknown): string {
+  const { primary, mix } = personaLanguages(speaker);
+  const rules = houseRulesFor(String(peek()?.djHouseRules ?? '').trim(), [primary, ...mix]);
   if (!rules) return '';
   return `\n\nStation house rules — ${scope}:\n${rules}`;
 }
@@ -594,10 +597,12 @@ function houseRulesBlock(scope: string): string {
 // themselves: the two prompts emit the same {speaker, text} shape, and a rule
 // like "write numbers out in words" mangles a persona id as readily as it
 // mangles a track id on the agent path.
-export function castHouseRulesBlock(): string {
+// `language` is the one the whole exchange is spoken in.
+export function castHouseRulesBlock(language = ''): string {
   return houseRulesBlock(
     "follow these in every line's spoken text (the words the listener hears on air); "
     + 'they do not apply to the "speaker" field, which stays an exact persona id from the cast list',
+    { language },
   );
 }
 
@@ -650,6 +655,7 @@ export function agentPersonaPreamble(persona) {
   // spoken fields only, or "write out numbers" starts mangling track ids.
   const house = houseRulesBlock(
     'follow these in every spoken line you write (the text the listener hears on air); they do not apply to internal fields like ids, reasons or kinds',
+    persona,
   );
   return `You are ${name}, the on-air DJ for ${station}, a personal internet radio station. ${soul}${languageDirective(persona)}${onAirRosterClause(persona)}${house}`;
 }
