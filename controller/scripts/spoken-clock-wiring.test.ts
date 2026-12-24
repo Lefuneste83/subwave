@@ -1,13 +1,13 @@
 // M1 wiring: a stated clock copied from the DJ's earlier speech never reaches
 // a prompt again, and a wrong one never reaches air.
 //
-// clock-phrases.test.ts pins the matcher; this pins the CALLERS, which is
+// spoken-clock.test.ts pins the matcher; this pins the CALLERS, which is
 // where the bug actually lived: the recap, the opener list and the agent's
 // chat window each handed the model its own stale "just after ten", and
 // nothing checked the time a finished line stated. Asserts on what reaches
 // the prompt builders and _speak, not on the helper.
 //
-// Run: npm test -- clock-phrases-wiring
+// Run: npm test -- spoken-clock-wiring
 
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';

@@ -1,363 +1,289 @@
-// The DJ's own aired lines are fed back into later prompts so the model avoids
-// repeating itself, and small models copy the clock phrase in them ("just after
-// ten") into lines that air an hour later. This module finds English clock
-// phrases, strips them from prompt memory, and corrects a stated time that does
-// not match the air time. The phrases and the corrections are English, so the
-// rule a line gets follows its speaker's languages (spokenClockRule).
+// Stated clock times in the DJ's own aired lines, for prompt memory (#2763).
+//
+// Only the hourly time check is handed a time it may say (time.ts
+// spokenTimePhrases); an ident names the part of the day, a link at most a
+// forecast phrase. A time any line aired would otherwise come back in the
+// recap, the openers lists and the replayed session turns of every later
+// prompt, and a model copies what it is shown as readily as what it is told:
+// its recap holding "Ten in the morning" and "as we approach ten", a 9B model
+// aired "Ten minutes past ten" at 10:45, and a link at 10:59 "as we approach
+// ten" word for word. So prompt memory drops every SENTENCE that states a
+// clock time (prompt-memory.ts promptMemoryText), beside the date strip and
+// through its sentence splitter (date-phrases.ts stripSentencesAt). The
+// session file keeps the words that aired.
+//
+// What counts as a stated time:
+// - a digit time: 10:45, 09:05, 22:30 (hour 0–23, minutes 00–59), unless
+//   English words beside it make it a length or a place in a track ("runs
+//   7:45", "a 4:30 slow-burner", "2:30 in, the drums", "the 3:20 mark") or a
+//   title back-announced with its artist ("That was 4:44 from Jay-Z", "Up next,
+//   11:11 by Rufus Wainwright"). h:mm:ss is a length and stays;
+// - English spoken times:
+//   * minutes past or to an hour: "ten past eleven", "ten minutes past ten",
+//     "half past ten", "a quarter to eleven", "twenty to eleven on SUB/WAVE";
+//   * an hour with o'clock, a.m./p.m. or a part of the day: "ten o'clock",
+//     "10 pm", "six-forty pee-emm", "ten in the morning", "eleven at night";
+//   * an hour after a lead only a clock takes: "just gone ten with Nina
+//     Simone", "coming up on eleven in North Van", "approaching eleven on
+//     SUB/WAVE", "nearly midnight";
+//   * an hour and its minutes after "it's", "it is now" or "at" ("it's ten
+//     forty-five"), or opening a sentence and ending its clause ("Ten thirty,
+//     and here is Air").
+//   Every wording the hourly check can be dictated is one of these.
+//
+// The module is never told a line's language, so every pattern runs on every
+// line. The English-word patterns need English words, so another language's
+// spoken time ("dix heures et quart") is never found, and the patterns built on
+// digits find a digit time in any language ("Il est 10:45"). The one known
+// overlap is a bare "am", which is also a word: German "am" ("Platz 1 am
+// Freitag", "die Top 10 am Abend") and the AM band ("Two AM tracks"). So a
+// number with a.m., p.m., "pm", "10am" written as one word, or "ay-emm" counts
+// anywhere, and a number then a separate "am" only where its clause ends, an
+// English word a time takes follows ("10 am sharp", "ten am on the dot"), or an
+// English clock word comes before it ("at 10 am Pacific").
+//
+// Biased towards keeping a line, as the date strip is: a miss leaves a time
+// the next prompt may copy, a false hit costs one sentence of memory, never
+// anything on air. So a bare number word stays a number unless a clock word
+// pins it as an hour: after a lead or in "twenty to eleven", the hour counts
+// only where its clause ends, a clock word follows, or one of and, now, here,
+// already, on, with, in or at follows and no count's idiom starts there ("in a
+// row", "at a time", "in all", "in a week"). So "approaching ten thousand",
+// "five to ten minutes", "from five to ten", "just after ten years", "ten to
+// one" (odds) and "lost ten to eleven" (a score) stay. A rank is not an hour
+// ("Top ten in the evening chart", "No. 3 in the morning"), nor a tempo ("at
+// three fifty BPM"). A phrase written as a title stays: inside double quotes,
+// or with a word after its first capitalised ("Quarter Past Midnight", "Five
+// O'Clock Somewhere"). Scores and ratios ("3:1", "16:9") never match.
+//
+// What stays ambiguous, decided as written here and pinned by
+// clock-phrases.test.ts:
+// - an unquoted digit title not back-announced with its artist is read as a
+//   time: "Up next, 11:11." and "10:15 Saturday Night by The Cure" go, and so
+//   would a time said that way ("That was 10:45 from SUB/WAVE" stays, a line
+//   no DJ says);
+// - a count followed by on, with, in or at is read as a time: "nearly ten in
+//   the queue" and "five to ten on the list" go;
+// - an hour followed by any other word is read as a count: "Ten to eleven
+//   drifts on" and "It's ten, and..." stay;
+// - a separate "am" with no clock word before it and another word after it is
+//   read as a word: "Doors 10 am Monday" stays ("at 10 am Monday" goes);
+// - a pair of number words opening a sentence is read as a time: "One twenty,
+//   please" (a price) and "Nine eleven, and after" go.
 
-import { isEnglishSpeech } from './dj-agent/pick-reason-language.js';
+import { stripSentencesAt } from './date-phrases.js';
 
-export interface ClockPhrase {
-  start: number;
-  end: number;
-  text: string;
-  lo: number;
-  hi: number;
+export interface ClockPhrase { start: number; end: number; text: string }
+
+const ONES = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+const TEENS = ['ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+const TENS = ['twenty', 'thirty', 'forty', 'fifty'];
+
+// Longest first, so "fourteen" is tried before "four".
+const alt = (words: readonly string[]) => [...words].sort((a, b) => b.length - a.length).join('|');
+
+const HOUR = `(?:${alt([...ONES, 'ten', 'eleven', 'twelve'])})`;
+const LANDMARK = '(?:midnight|noon|midday)';
+const HOUR_DIGIT = '(?:1[0-2]|0?[1-9])';
+const HOUR_TARGET = `(?:${HOUR}|${LANDMARK}|${HOUR_DIGIT})`;
+// One to fifty-nine in words: "five", "twenty-five", "twenty five".
+const MINUTE = `(?:(?:${alt(TENS)})(?:[\\s-](?:${alt(ONES)}))?|${alt([...TEENS, ...ONES])})`;
+// The minutes said after an hour: "oh five", "fifteen", "forty-five".
+const MINUTE_AFTER_HOUR = `(?:oh[\\s-](?:${alt(ONES)})|(?:${alt(TENS)})(?:[\\s-](?:${alt(ONES)}))?|${alt(TEENS)})`;
+const TIME_WORDS = `${HOUR}(?:[\\s-]+${MINUTE_AFTER_HOUR})?`;
+const QUARTER = '(?:a\\s+)?quarter';
+const MINUTES_COUNT = `(?:(?:${MINUTE}|\\d{1,2})[\\s-]+minutes?|a\\s+(?:few|couple(?:\\s+of)?)\\s+minutes|a\\s+minute(?:\\s+or\\s+so)?)`;
+// a.m. and p.m. as no other word is written: dotted, spelled out, or "pm".
+const AMPM_MARK = '(?:a\\.\\s?m\\.?|p\\.\\s?m\\.?|pm|ay[\\s-]?emm?|pee[\\s-]?emm?)(?![\\p{L}\\p{N}])';
+// A bare "am" is also a word (German "am Freitag", the AM band, "which one am
+// I"), so amIsTheClock judges it where it stands apart from its number.
+const AMPM = `(?:${AMPM_MARK}|am(?!\\s+I\\b)(?![\\p{L}\\p{N}]))`;
+const DAYPART = '(?:in\\s+the\\s+(?:morning|afternoon|evening)|at\\s+night)';
+const END = '(?![\\p{L}\\p{N}])';
+const LEAD = 'just\\s+(?:gone|past|turned|after|before)|a\\s+(?:little|bit)\\s+(?:after|before|past)|shortly\\s+(?:after|before)'
+  + '|coming\\s+up\\s+(?:on|to)|closing\\s+in\\s+on|nearly|almost|approach(?:es|ing)?|gone';
+
+// What may follow an hour a bare number word could also be: the clause ends,
+// or a clock word comes next.
+const CLAUSE_END = new RegExp(`^(?:\\s*(?:$|[,.;:!?…—–)])|\\s+-\\s|\\s+o['’]?\\s?clock|\\s+${AMPM}|\\s+${DAYPART}|\\s+(?:and|now|here|already)${END})`, 'iu');
+// After a lead or in "twenty to eleven", a word that follows a time and not a
+// count also ends the doubt ("just gone ten with Nina Simone", "approaching
+// eleven on SUB/WAVE"), unless a count's idiom starts there ("nearly ten in a
+// row", "five to ten at a time").
+const TIME_FOLLOW = new RegExp(`^\\s+(?:on|with|in|at)${END}`, 'iu');
+const COUNT_IDIOM = new RegExp(`^\\s+(?:in\\s+a\\s+row|at\\s+a\\s+time|at\\s+once|on\\s+the\\s+trot|in\\s+all|in\\s+total`
+  + `|in\\s+(?:a|an|one)\\s+(?:day|night|week|month|year|go|sitting))${END}`, 'iu');
+
+type Guard = (text: string, m: RegExpMatchArray) => boolean;
+
+const after = (text: string, m: RegExpMatchArray) => text.slice(m.index! + m[0].length);
+const before = (text: string, m: RegExpMatchArray) => text.slice(0, m.index!);
+
+const clauseEnds: Guard = (text, m) => CLAUSE_END.test(after(text, m));
+
+const timeFollows: Guard = (text, m) => {
+  const rest = after(text, m);
+  return CLAUSE_END.test(rest) || (TIME_FOLLOW.test(rest) && !COUNT_IDIOM.test(rest));
+};
+
+const notFromBetween: Guard = (text, m) => !/\b(?:from|between)\s+$/i.test(before(text, m));
+
+// "ten to one", "five to one": odds before they are ten to one o'clock.
+const notOdds: Guard = (_text, m) => !/\bto\s+one$/i.test(m[0]);
+
+// "they lost ten to eleven": a score.
+const notAScore: Guard = (text, m) =>
+  !/\b(?:won|win|wins|lost|lose|loses|beat|beaten|drew|draw|drawn|scored|score|finished|ended|final)\s+$/i.test(before(text, m));
+
+// "a quiet one in the morning", "that one at night": a thing, not one o'clock.
+// "one" is the hour only when it opens its clause or a clock word comes before
+// it ("it's one in the morning", "just after one at night").
+const ONE_AS_HOUR_BEFORE = /(?:^|[,.;:!?…—–(]\s*|\b(?:it['’]?s|is|was|past|after|to|till|til|before|gone|turned|nearly|almost|around|about|at|by|until|since|approaching|approach|on)\s+)$/i;
+const oneIsAnHour: Guard = (text, m) =>
+  !/^one\b/i.test(m[0]) || ONE_AS_HOUR_BEFORE.test(before(text, m));
+
+// "Top ten in the evening chart", "No. 3 in the morning": a rank, not an hour.
+const notARank: Guard = (text, m) => !/(?:\b(?:top|number|no\.)|#)\s*$/i.test(before(text, m));
+
+// "at three fifty BPM", "it's one twenty beats a minute": a tempo, not a time.
+const notATempo: Guard = (text, m) => !/^\s*(?:bpm|beats?|rpm|per|percent|%)(?!\p{L})/iu.test(after(text, m));
+
+// A number and then a separate "am" is the clock only where its clause ends,
+// an English word a time takes follows, or an English clock word comes before
+// it: never "Platz 1 am Freitag", "die Top 10 am Abend" or "Two AM tracks".
+// a.m., p.m., "pm" and "10am" written as one word are the clock anywhere.
+const AM_FOLLOW = new RegExp(`^(?:\\s*(?:$|[,.;:!?…—–)])|\\s+-\\s|\\s+(?:on|and|in|at|here|now|sharp|so|till|until|to|tomorrow|today|tonight|this|every|already)${END})`, 'iu');
+const AM_CLOCK_BEFORE = /\b(?:at|it['’]?s|is|was|now|from|till|til|until|by|before|after|around|about|since|past|gone|nearly|almost|approaching|turned|to)\s+$/i;
+const amIsTheClock: Guard = (text, m) => !/[\s-]am$/i.test(m[0])
+  || AM_FOLLOW.test(after(text, m)) || AM_CLOCK_BEFORE.test(before(text, m));
+
+// An hour and its minutes opening a sentence or a clause: "Ten thirty, and
+// here is Air."
+const opensItsClause: Guard = (text, m) => /(?:^|[,.;:!?…—–(]\s*|^\s*["“„«‘']\s*)$/.test(before(text, m));
+
+const PATTERNS: { re: RegExp; guards?: Guard[] }[] = [
+  // "ten past eleven", "ten minutes past ten", "half past ten", "a quarter past midnight".
+  { re: new RegExp(`\\b(?:${QUARTER}|half|${MINUTES_COUNT}|${MINUTE}|\\d{1,2})\\s+past\\s+${HOUR_TARGET}${END}`, 'giu') },
+  // "a quarter to eleven", "quarter of ten", "five minutes after ten".
+  { re: new RegExp(`\\b(?:${QUARTER}\\s+(?:to|till|til|before|after|of)|${MINUTES_COUNT}\\s+(?:to|till|til|before|after))\\s+${HOUR_TARGET}${END}`, 'giu') },
+  // "ten to eleven,", "twenty to eleven on SUB/WAVE", "twenty after midnight."
+  // A bare count to a bare count ("five to ten minutes", "from five to ten"),
+  // odds and scores are not a time.
+  { re: new RegExp(`\\b(?:five|ten|twenty(?:[\\s-]five)?)\\s+(?:to|till|til|after)\\s+(?:${HOUR}|${LANDMARK})${END}`, 'giu'), guards: [timeFollows, notFromBetween, notOdds, notAScore] },
+  // "ten o'clock", "10 o'clock".
+  { re: new RegExp(`\\b(?:${HOUR}|${HOUR_DIGIT})\\s*o['’]?\\s?clock${END}`, 'giu') },
+  // "ten pm", "six-forty pee-emm", "10pm", "10:45 a.m."
+  { re: new RegExp(`\\b(?:${TIME_WORDS}[\\s-]+|${HOUR_DIGIT}(?::[0-5]\\d)?\\s*)${AMPM}`, 'giu'), guards: [amIsTheClock] },
+  // "ten in the morning", "eleven forty at night", "3 in the afternoon".
+  { re: new RegExp(`\\b(?:${TIME_WORDS}|${HOUR_DIGIT}(?::[0-5]\\d)?)\\s+${DAYPART}${END}`, 'giu'), guards: [oneIsAnHour, notARank] },
+  // "just gone midnight", "approaching ten,", "coming up on eleven in North Van."
+  { re: new RegExp(`\\b(?:${LEAD})\\s+${LANDMARK}${END}`, 'giu') },
+  { re: new RegExp(`\\b(?:${LEAD})\\s+${HOUR}${END}`, 'giu'), guards: [timeFollows] },
+  // "it's ten forty-five", "it is now ten fifty", "at ten fifteen" (never "ten
+  // fifteen-minute sets", nor "at one twenty BPM").
+  { re: new RegExp(`\\b(?:it['’]s|it\\s+is|at)(?:\\s+now)?\\s+${HOUR}[\\s-]+${MINUTE_AFTER_HOUR}(?![\\p{L}\\p{N}-])`, 'giu'), guards: [notATempo] },
+  // "ten oh five,".
+  { re: new RegExp(`\\b${HOUR}[\\s-]+oh[\\s-]+(?:${alt(ONES)})${END}`, 'giu'), guards: [clauseEnds] },
+  // "Ten thirty, and here is Air."
+  { re: new RegExp(`\\b${HOUR}[\\s-]+${MINUTE_AFTER_HOUR}(?![\\p{L}\\p{N}-])`, 'giu'), guards: [opensItsClause, clauseEnds] },
+];
+
+// A digit time: hour 0–23, minutes 00–59, not part of a longer number or an
+// h:mm:ss length, not a score or ratio (one digit after the colon).
+const DIGIT_TIME = /(?<![\p{L}\p{N}:.,])(?:[01]?\d|2[0-3]):[0-5]\d(?![\p{N}:])/gu;
+
+// English words that make a digit time a length or a place in a track.
+const LENGTH_VERB = /\b(?:runs?|running|ran|clocks?|clocking|clocked|lasts?|lasting|length|runtime|duration|timed|totals?|totall?ing|spans?|spanning|stretches|stretching)\b/i;
+const LENGTH_AFTER = new RegExp('^\\s*(?:-\\s*)?(?:long|minutes?|mins?|seconds?|secs?|mark|runtime|running\\s+time|of\\b|into\\b'
+  + '|in(?=\\s*(?:[,.;:!?…—–]|$|and\\b|the\\s+(?:song|track|record|tune|mix|cut)\\b)))', 'i');
+
+function isLength(text: string, start: number, end: number): boolean {
+  const words = text.slice(0, start).toLowerCase().match(/[\p{L}'’]+/gu) ?? [];
+  const last = words.slice(-3);
+  if (last.some((w) => LENGTH_VERB.test(w))) return true;
+  const previous = last[last.length - 1];
+  if (previous === 'a' || previous === 'an') return true;
+  if (last.slice(-2).join(' ') === 'in at') return true;
+  return LENGTH_AFTER.test(text.slice(end));
 }
 
-export const CLOCK_TOLERANCE_MIN = 10;
+// "That was 4:44 from Jay-Z", "Up next, 11:11 by Rufus Wainwright": a digit
+// title, back-announced or introduced AND credited to a name. Both, so a time
+// said beside a name ("10:45 on SUB/WAVE", "It's 10:45 from all of us") still
+// goes.
+const TITLE_BEFORE = /\b(?:that\s+was|that['’]s\s+been|you(?:['’]ve)?\s+(?:just\s+)?heard|here['’]s|here\s+is|(?:up\s+)?next,?|now\s+playing,?)\s+$/i;
+const TITLE_AFTER = /^\s+(?:from|by)\s+(?:the\s+)?\p{Lu}/u;
 
-export const CLOCK_CHECK_EXEMPT_KINDS: ReadonlySet<string> = new Set(['hourly-check', 'remember']);
-
-// --- internals ---
-
-const HW = 'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve';
-const HOUR = `(?:${HW}|1[0-2]|[1-9])`;
-const HOUR_OR_MID = `(?:${HW}|midnight|noon|midday|1[0-2]|[1-9])`;
-const OC = `(?:\\s+o[\\s']?clock)?`;
-// An optional am/pm the approach pattern swallows with the hour, so the whole
-// phrase is what gets replaced. The trailing dot is optional and backtracked
-// away when a word boundary must follow.
-const AMPM = `(?:\\s*(?:a\\.?m|p\\.?m)\\.?)?`;
-// What may follow the hour in "just after ten" / "approaching ten" for it to
-// be a time at all: the end of a clause or a word that carries the sentence on
-// ("on a Monday", "and", "here"). Without it, "back after two years" and
-// "approaching ten thousand plays" read as clocks and would be "corrected",
-// which is worse than missing one: a wrong edit changes a true line.
-const TIME_FOLLOWER = `(?=\\s*(?:$|[,.;:!?|\u2014\u2013)]|\\s+-\\s|\\s*(?:on|in|at|and|here|there|now|this|tonight|already|sharp|so|but|with|as|or|where|when|while|which|that|we|you|i|it|it's|is|has|finds|feels|brings|sees|o[\\s']?clock|a\\.?m\\b|p\\.?m\\b)\\b))`;
-
-function hourVal(w: string): number {
-  const n = parseInt(w, 10);
-  if (Number.isFinite(n) && n >= 1 && n <= 12) return n;
-  const m: Record<string, number> = {
-    one: 1, two: 2, three: 3, four: 4, five: 5, six: 6,
-    seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
-    midnight: 12, noon: 12, midday: 12,
-  };
-  return m[w.toLowerCase()] ?? NaN;
+function isCreditedTitle(text: string, start: number, end: number): boolean {
+  return TITLE_BEFORE.test(text.slice(0, start)) && TITLE_AFTER.test(text.slice(end));
 }
 
-// Odd number of straight quotes (or more open-curly than close-curly) before
-// the index means the match sits inside a title/quote and must be skipped.
-// `guillemets` counts « » the same way: the quotes a Greek, French or Russian
-// line puts round a title ("Ακούμε το «Half Past Two»"). Only the non-English
-// drop asks for it, so English matching is exactly what it was.
-function insideQuotes(text: string, index: number, guillemets = false): boolean {
-  let straight = 0;
-  let open = 0;
-  let close = 0;
-  let gOpen = 0;
-  let gClose = 0;
-  for (let i = 0; i < index; i++) {
-    const c = text[i];
-    if (c === '"') straight++;
-    else if (c === '\u201c') open++;
-    else if (c === '\u201d') close++;
-    else if (c === '\u00ab') gOpen++;
-    else if (c === '\u00bb') gClose++;
+// Double-quoted stretches (straight, curly, guillemets, „…“, 「…」): a title or
+// a quotation, not the DJ telling the time. A pair wrapping the whole line is
+// the line itself, not a title.
+const QUOTED = [/"[^"\n]*"/g, /“[^”\n]*”/g, /«[^»\n]*»/g, /„[^“”\n]*[“”]/g, /「[^」\n]*」/g];
+
+function quotedRanges(text: string): [number, number][] {
+  const out: [number, number][] = [];
+  const first = text.search(/\S/);
+  const last = text.trimEnd().length;
+  for (const re of QUOTED) {
+    for (const m of text.matchAll(re)) {
+      const start = m.index!;
+      const end = start + m[0].length;
+      if (start === first && end === last) continue;
+      out.push([start, end]);
+    }
   }
-  return straight % 2 === 1 || open > close || (guillemets && gOpen > gClose);
+  return out;
 }
 
-function normCirc(v: number): number {
-  const r = v % 720;
-  return r < 0 ? r + 720 : r;
+// "Quarter Past Midnight", "Five O'Clock Somewhere": a capitalised word after
+// the first one (a.m./p.m. and digits aside) is a title's.
+const NOT_A_TITLE_WORD = /^(?:a\.?m\.?|p\.?m\.?|am|pm|ay|emm?|pee|i|\d.*)$/i;
+
+function readsAsTitle(phrase: string): boolean {
+  return phrase.split(/[\s-]+/).slice(1).some((w) => !NOT_A_TITLE_WORD.test(w) && /^\p{Lu}/u.test(w));
 }
 
-function circDist(a: number, b: number): number {
-  const d = Math.abs(normCirc(a) - normCirc(b));
-  return Math.min(d, 720 - d);
-}
-
-function isInArc(t: number, lo: number, hi: number): boolean {
-  const nlo = normCirc(lo);
-  const nhi = normCirc(hi);
-  const nt = normCirc(t);
-  if (nlo <= nhi) return nt >= nlo && nt <= nhi;
-  return nt >= nlo || nt <= nhi;
-}
-
-function tidy(s: string): string {
-  s = s.replace(/ {2,}/g, ' ');
-  s = s.replace(/ ([,.!?;])/g, '$1');
-  s = s.replace(/,\s*,/g, ',');
-  s = s.replace(/^,\s*/g, '');
-  return s.trim();
-}
-
-interface Raw {
-  start: number;
-  end: number;
-  text: string;
-  lo: number;
-  hi: number;
-  pri: number;
-}
-
-// --- public API ---
-
-// One English test for every speech path: the pick-note policy owns it
-// (upstream #2425), and the clock rule reads the same function.
-export { isEnglishSpeech };
-
-// Which clock rule a spoken line gets, from settings.personaLanguages():
-// - 'english': an English primary (the default) — wrong times corrected to
-//   the supplied phrase, as below;
-// - 'foreign': no English among the persona's languages — an English clock
-//   phrase is a leak whatever time it states, and correcting it would insert
-//   more English, so the sentence carrying it is dropped (dropClockSentences).
-//   The finder only knows English, so a time said in the persona's own
-//   language is never touched. No kind is exempt: the hourly check is the
-//   clock's authority in English, and its English wording copied into a Greek
-//   line ("…αργά — just gone five in the morning.") was still a leak;
-// - 'pass': a non-English primary that also speaks English — English words
-//   are its own, and a correction would decide its language for it, so the
-//   line passes unchanged, as every non-English line used to.
-export type SpokenClockRule = 'english' | 'foreign' | 'pass';
-
-export function spokenClockRule(languages: { primary: string; mix?: readonly string[] }): SpokenClockRule {
-  if (isEnglishSpeech(languages.primary)) return 'english';
-  return (languages.mix ?? []).some(isEnglishSpeech) ? 'pass' : 'foreign';
-}
-
-// Every sentence that states a clock in English, gone; the rest of the line kept.
-export function dropClockSentences(text: string): ReturnType<typeof reconcileClockPhrases> {
-  return reconcileClockPhrases(text, { airHhmm: null, supplied: null, guillemets: true });
-}
-
-export function findClockPhrases(text: string, { guillemets = false }: { guillemets?: boolean } = {}): ClockPhrase[] {
+export function findClockPhrases(text: string): ClockPhrase[] {
   if (!text) return [];
-  const raw: Raw[] = [];
-
-  function add(re: RegExp, pri: number, win: (g: string[]) => [number, number] | null): void {
-    const gre = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
-    let m: RegExpExecArray | null;
-    while ((m = gre.exec(text)) !== null) {
-      if (m[0].length === 0) { gre.lastIndex++; continue; }
-      const w = win(Array.from(m).slice(1));
-      if (!w) continue;
-      raw.push({ start: m.index, end: m.index + m[0].length, text: m[0], lo: w[0], hi: w[1], pri });
+  const quoted = quotedRanges(text);
+  const inQuotes = (start: number, end: number) => quoted.some(([s, e]) => start >= s && end <= e);
+  const found: ClockPhrase[] = [];
+  for (const { re, guards } of PATTERNS) {
+    for (const m of text.matchAll(re)) {
+      const start = m.index!;
+      const end = start + m[0].length;
+      if (inQuotes(start, end) || readsAsTitle(m[0])) continue;
+      if (guards && !guards.every((g) => g(text, m))) continue;
+      found.push({ start, end, text: m[0] });
     }
   }
-
-  // a. half past H / half-past H / half H -> [B+20, B+40]
-  add(new RegExp(`\\bhalf(?:[-\\s]?past)?\\s+(${HOUR_OR_MID})\\b`, 'gi'), 0, (g) => {
-    const H = hourVal(g[0]); if (!Number.isFinite(H)) return null;
-    return [(H % 12) * 60 + 20, (H % 12) * 60 + 40];
-  });
-
-  // b. quarter past H -> [B+10, B+20]
-  add(new RegExp(`\\bquarter\\s+past\\s+(${HOUR_OR_MID})\\b`, 'gi'), 1, (g) => {
-    const H = hourVal(g[0]); if (!Number.isFinite(H)) return null;
-    return [(H % 12) * 60 + 10, (H % 12) * 60 + 20];
-  });
-
-  // c. quarter to H -> [B-20, B-10]
-  add(new RegExp(`\\bquarter\\s+to\\s+(${HOUR_OR_MID})\\b`, 'gi'), 2, (g) => {
-    const H = hourVal(g[0]); if (!Number.isFinite(H)) return null;
-    return [(H % 12) * 60 - 20, (H % 12) * 60 - 10];
-  });
-
-  // d. (just) gone|past|after H (o'clock) -> [B, B+25]
-  add(new RegExp(`\\b(?:(?:just\\s+)?(?:gone|past|after)\\s+)(${HOUR})${OC}\\b${TIME_FOLLOWER}`, 'gi'), 3, (g) => {
-    const H = hourVal(g[0]); if (!Number.isFinite(H)) return null;
-    return [(H % 12) * 60, (H % 12) * 60 + 25];
-  });
-
-  // e. approaching|nearly|almost|coming up on|coming up to|(getting) close to|
-  //    closing in on H (o'clock)(am|pm) -> [B-25, B]. The am/pm rides inside
-  //    the match so a replacement never leaves a stray "pm" behind it, and
-  //    "getting" so it never leaves "It is getting approaching 8pm".
-  //    "(getting) close to seven pm" was missing: on 18 Oct it was neither
-  //    stripped from the recap nor checked on air, and re-aired 31 min late.
-  add(new RegExp(`\\b(?:(?:approaching|nearly|almost|coming\\s+up\\s+(?:on|to)|(?:getting\\s+)?close\\s+to|closing\\s+in\\s+on)\\s+)(${HOUR})${OC}${AMPM}\\b${TIME_FOLLOWER}`, 'gi'), 4, (g) => {
-    const H = hourVal(g[0]); if (!Number.isFinite(H)) return null;
-    return [(H % 12) * 60 - 25, (H % 12) * 60];
-  });
-
-  // f. H o'clock / H oclock -> [B-10, B+10]
-  add(new RegExp(`\\b(${HOUR})\\s+o[\\s']?clock\\b`, 'gi'), 5, (g) => {
-    const H = hourVal(g[0]); if (!Number.isFinite(H)) return null;
-    return [(H % 12) * 60 - 10, (H % 12) * 60 + 10];
-  });
-
-  // h. qualified noon / midday / midnight
-  add(new RegExp(`\\b(?:(?:approaching|nearly|almost)\\s+)(noon|midday|midnight)\\b`, 'gi'), 6, () => [-25, 0]);
-  // "just" is required: a bare "after midnight" names a stretch of the night,
-  // not a reading of the clock.
-  add(new RegExp(`\\b(?:just\\s+(?:after|past|gone)\\s+)(noon|midday|midnight)\\b`, 'gi'), 6, () => [0, 25]);
-  // A deictic "it is past midnight" IS a reading of the clock (the bare
-  // "after midnight" above is not): it claims the hour has only just turned.
-  add(new RegExp(`(?<=\\b(?:it\\s+is|it's|it\u2019s)\\s+(?:now\\s+)?)(?:past|gone|after)\\s+(noon|midday|midnight)\\b`, 'gi'), 6, () => [0, 59]);
-
-  // i. H am/pm -> [B-10, B+59] only with deictic context
-  add(new RegExp(`\\b(${HOUR})\\s*(?:a\\.?m\\.?|p\\.?m\\.?)\\b`, 'gi'), 7, (g) => {
-    const H = hourVal(g[0]); if (!Number.isFinite(H)) return null;
-    return [(H % 12) * 60 - 10, (H % 12) * 60 + 59];
-  });
-
-  // j. H:MM digits -> [B±5] only with "it's/at/around/now/clock" context
-  add(new RegExp(`\\b(\\d{1,2}):(\\d{2})\\b`, 'g'), 8, (g) => {
-    const H = parseInt(g[0], 10);
-    const M = parseInt(g[1], 10);
-    if (H < 0 || H > 23 || M < 0 || M > 59) return null;
-    const B = (H % 12) * 60 + M;
-    return [B - 5, B + 5];
-  });
-
-  // Overlaps are resolved BEFORE filtering: a rejected long match must take
-  // its inner fragments with it ("since half past seven" must not leave
-  // "past seven" behind). Earlier-listed pattern first, then earlier, longer.
-  raw.sort((a, b) => a.pri - b.pri || a.start - b.start || (b.end - b.start) - (a.end - a.start));
-  const claimed: Raw[] = [];
-  for (const r of raw) {
-    if (!claimed.some((k) => r.start < k.end && k.start < r.end)) claimed.push(r);
+  for (const m of text.matchAll(DIGIT_TIME)) {
+    const start = m.index!;
+    const end = start + m[0].length;
+    if (inQuotes(start, end) || isLength(text, start, end) || isCreditedTitle(text, start, end)) continue;
+    found.push({ start, end, text: m[0] });
   }
-
-  // Then drop what is not a statement of the time now.
-  const kept = claimed.filter((r) => {
-    if (insideQuotes(text, r.start, guillemets)) return false;
-    // "since half past seven", "until nine o'clock": a time the line refers
-    // BACK or ahead to, not a statement of the time now.
-    if (/\b(?:since|from|until|till|before)\s+$/i.test(text.slice(Math.max(0, r.start - 12), r.start))) return false;
-    if (r.pri === 7) {
-      const ctx = text.slice(Math.max(0, r.start - 20), r.start).toLowerCase();
-      if (!/(?:it's|it is|now|right now)/.test(ctx)) return false;
+  found.sort((a, b) => a.start - b.start || b.end - a.end);
+  // One span per stretch of text: overlapping matches would have the strip
+  // test a later sentence's offsets against text that has already moved.
+  const merged: ClockPhrase[] = [];
+  for (const p of found) {
+    const prev = merged[merged.length - 1];
+    if (prev && p.start < prev.end) {
+      if (p.end > prev.end) merged[merged.length - 1] = { start: prev.start, end: p.end, text: text.slice(prev.start, p.end) };
+      continue;
     }
-    if (r.pri === 8) {
-      const ctx = text.slice(0, r.start).replace(/\s+$/, '').toLowerCase();
-      if (!/(?:it's|it is|at|around|now|clock)$/.test(ctx)) return false;
-    }
-    return true;
-  });
-
-  kept.sort((a, b) => a.start - b.start);
-  return kept.map((r) => ({ start: r.start, end: r.end, text: r.text, lo: r.lo, hi: r.hi }));
-}
-
-// Prompt memory: drop every SENTENCE that states a time, not just the phrase.
-// Cutting the phrase out ("Just gone one in the afternoon on The Free
-// Electron.") left a fragment ("in the afternoon on The Free Electron.") that
-// a model which parrots its recap aired as an opener or as a whole line —
-// 27 of 218 spoken lines on 18 Oct, none on the three days before M1. A
-// model that does not parrot loses nothing it needed: the sentence's only
-// fresh content was the time, and the time is supplied anew every prompt.
-// A line whose every sentence states a time comes back empty; callers drop it.
-export function stripClockPhrases(text: string): string {
-  return dropSentencesAt(text, findClockPhrases(text));
-}
-
-// Every sentence holding one of `spans` (start-ordered matches in `text`),
-// gone; the rest of the line kept, tidied. The one sentence splitter the
-// prompt-memory strips share (date-phrases.ts drops stated dates with it).
-// `text` unchanged when there is nothing to drop.
-export function dropSentencesAt(text: string, spans: readonly { start: number; end: number; text: string }[]): string {
-  if (spans.length === 0) return text;
-  let out = text;
-  for (let i = spans.length - 1; i >= 0; i--) {
-    const p = spans[i];
-    // Already gone with a later phrase's sentence.
-    if (p.start >= out.length || out.slice(p.start, p.end) !== p.text) continue;
-    out = out.slice(0, sentenceStart(out, p.start)) + out.slice(sentenceEnd(out, p.end));
+    merged.push(p);
   }
-  return tidy(out);
+  return merged;
 }
 
-export function clockOffMinutes(phrase: ClockPhrase, hhmm: string): number | null {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
-  if (!m) return null;
-  const HH = parseInt(m[1], 10);
-  const MM = parseInt(m[2], 10);
-  if (HH < 0 || HH > 23 || MM < 0 || MM > 59) return null;
-  const t = (HH % 12) * 60 + MM;
-  if (isInArc(t, phrase.lo, phrase.hi)) return 0;
-  return Math.min(circDist(t, phrase.lo), circDist(t, phrase.hi));
-}
-
-// A [.!?] ends a sentence only when whitespace (or the end) follows it and it
-// is not the dot of an abbreviation. Without both checks "Bar.ba drop…" was
-// cut at "Bar." and "four p.m. here…" at "p.m.", leaving the rest of the
-// sentence behind as a fragment — the thing the strip exists to prevent.
-const ABBREV_BEFORE_DOT = /(?:\b[a-z]|\b(?:a\.m|p\.m|mr|mrs|ms|dr|st|vol|vs|no|feat|ft|jr|sr|op|inc|ltd))$/i;
-
-function isSentenceEnd(text: string, i: number): boolean {
-  if (!/[.!?]/.test(text[i])) return false;
-  if (i + 1 < text.length && !/\s/.test(text[i + 1])) return false;
-  if (text[i] === '.' && ABBREV_BEFORE_DOT.test(text.slice(Math.max(0, i - 6), i))) return false;
-  return true;
-}
-
-function sentenceStart(text: string, pos: number): number {
-  let i = pos - 1;
-  while (i >= 0) {
-    if (isSentenceEnd(text, i)) {
-      let j = i + 1;
-      while (j < text.length && /\s/.test(text[j])) j++;
-      return j;
-    }
-    i--;
-  }
-  return 0;
-}
-
-function sentenceEnd(text: string, pos: number): number {
-  let i = pos;
-  while (i < text.length) {
-    if (isSentenceEnd(text, i)) {
-      let j = i + 1;
-      while (j < text.length && /\s/.test(text[j])) j++;
-      return j;
-    }
-    i++;
-  }
-  return text.length;
-}
-
-export function reconcileClockPhrases(text: string, opts: {
-  airHhmm: string | null;
-  supplied: string | null;
-  toleranceMin?: number;
-  guillemets?: boolean;
-}): { text: string; changes: { from: string; to: string | null; offMin: number | null }[] } {
-  const phrases = findClockPhrases(text, { guillemets: opts.guillemets === true });
-  if (phrases.length === 0) return { text, changes: [] };
-
-  const tolerance = opts.toleranceMin ?? CLOCK_TOLERANCE_MIN;
-  let out = text;
-  const changes: { from: string; to: string | null; offMin: number | null }[] = [];
-
-  for (let i = phrases.length - 1; i >= 0; i--) {
-    const p = phrases[i];
-    const off = opts.airHhmm ? clockOffMinutes(p, opts.airHhmm) : null;
-    if (off !== null && off < tolerance) continue;
-
-    // Phrase may have been swallowed by a prior sentence removal.
-    if (p.start >= out.length || out.slice(p.start, p.end) !== p.text) continue;
-
-    if (opts.supplied && opts.supplied.trim()) {
-      let repl = opts.supplied.trim();
-      if (p.start === 0 || /[.!?]\s$/.test(out.slice(0, p.start))) {
-        repl = repl.charAt(0).toUpperCase() + repl.slice(1);
-      }
-      out = out.slice(0, p.start) + repl + out.slice(p.end);
-      changes.unshift({ from: p.text, to: repl, offMin: off });
-    } else {
-      const s0 = sentenceStart(out, p.start);
-      const s1 = sentenceEnd(out, p.end);
-      out = out.slice(0, s0) + out.slice(s1);
-      changes.unshift({ from: p.text, to: null, offMin: off });
-    }
-  }
-
-  return { text: tidy(out), changes };
+// Every sentence that states a clock time, gone; the rest of the line kept,
+// tidied. A line that was nothing but times comes back empty and its caller
+// drops it; a line with no time comes back unchanged.
+export function stripClockSentences(text: string): string {
+  return stripSentencesAt(text, findClockPhrases(text));
 }

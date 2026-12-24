@@ -3,7 +3,7 @@
 // times measured on air (9 Sep–16 Oct). The only mocked component is the
 // OpenAI-compatible HTTP boundary; generateLink, prompt composition and the
 // clock check all run.
-// Run: npm test -- clock-phrases-link
+// Run: npm test -- spoken-clock-link
 
 import assert from 'node:assert/strict';
 import { chatCompletionResponse } from './test-utils/llm.js';
