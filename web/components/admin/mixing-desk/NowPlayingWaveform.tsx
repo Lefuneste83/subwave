@@ -782,7 +782,10 @@ export default function NowPlayingWaveform({ children }: {
         </div>
       </div>
       <div ref={playhead} className={styles.playhead} data-syncing={syncing || undefined}>
-        <div {...syncHandle} className={styles.playheadHandle} title="Drag onto what you hear to sync the timeline" />
+        <div {...syncHandle} className={styles.playheadHandle} title="Drag onto what you hear to sync the timeline"
+          onPointerDownCapture={e => { e.currentTarget.dataset.pointer = 'true'; }}
+          onKeyDownCapture={e => { delete e.currentTarget.dataset.pointer; }}
+          onBlur={e => { delete e.currentTarget.dataset.pointer; }} />
         {syncing && <span className={styles.playheadReadout} aria-hidden="true">{formatOffset(syncOffsetMs)}</span>}
       </div>
     </div>

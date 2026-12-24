@@ -450,8 +450,10 @@
   outline-offset: 1px;
 }
 
-/* A press focuses it from script, which browsers can read as a key's focus. */
+/* A press focuses it from script, which browsers can read as a key's focus, so
+   the ring would stay on after a drag. A key brings it back. */
 .playheadHandle:focus:not(:focus-visible),
+.playheadHandle[data-pointer]:focus-visible,
 .playheadHandle:active { outline: none; }
 
 .playheadReadout {
