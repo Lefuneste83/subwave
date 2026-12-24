@@ -143,8 +143,7 @@ import {
   unknownLandingAction,
   type LandingSeam,
   DEADLINE_PICK_COOLDOWN_SEC,
-  STEM_BEATS_PICK_LEAD_SEC,
-  STEM_BLEND_PICK_LEAD_SEC,
+  successorPickLeadSec,
 } from './drain-policy.js';
 import {
   abandonedRenderWaitable,
@@ -6936,8 +6935,11 @@ class Queue {
     // of a plain one.
     const rem = seamWindowSec(this.remainingSecOnAir(), seamOverlapSec(this.current));
     const leadSec = this.upcoming.length > 0
-      ? stemBeatsEnabled() ? STEM_BEATS_PICK_LEAD_SEC
-        : regularStemBlendsEnabled() ? STEM_BLEND_PICK_LEAD_SEC : undefined
+      ? successorPickLeadSec({
+          stemBeats: stemBeatsEnabled(),
+          stemBlends: regularStemBlendsEnabled(),
+          hotMix: hotMixOf(settings.resolveActiveShow()) != null,
+        })
       : undefined;
     if (!shouldDeadlinePick(rem, leadSec)) return;
     // Attempt cooldown: the watcher tick re-enters every 1.5s for the whole

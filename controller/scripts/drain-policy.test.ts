@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {
   remainingSec, drainAction, shouldDeadlinePick, introRenderBudgetSec, cueProbeBudgetMs, mountCheckBudgetMs,
   seamOverlapSec, seamWindowSec, unknownLandingAction,
-  DRAIN_DEADLINE_SEC, HARD_DEADLINE_SEC, DEADLINE_PICK_COOLDOWN_SEC, STEM_BEATS_PICK_LEAD_SEC, STEM_BLEND_PICK_LEAD_SEC,
+  DRAIN_DEADLINE_SEC, HARD_DEADLINE_SEC, DEADLINE_PICK_COOLDOWN_SEC, STEM_BEATS_PICK_LEAD_SEC, STEM_BLEND_PICK_LEAD_SEC, HOT_MIX_PICK_LEAD_SEC, successorPickLeadSec,
   DRAIN_COMMIT_RESERVE_SEC, MIN_PRERENDER_BUDGET_SEC, CUE_PROBE_TIMEOUT_MS, MOUNT_CHECK_TIMEOUT_MS,
   MIXER_SEAM_SLACK_SEC, SEAM_HANDOFF_MARGIN_SEC, HOT_MIX_CUE_PROBE_TIMEOUT_MS,
 } from '../src/broadcast/drain-policy.js';
@@ -106,6 +106,14 @@ assert.equal(shouldDeadlinePick(360, STEM_BEATS_PICK_LEAD_SEC), true, 'long trac
 assert.equal(shouldDeadlinePick(STEM_BEATS_PICK_LEAD_SEC, STEM_BEATS_PICK_LEAD_SEC), false);
 assert.equal(shouldDeadlinePick(240, STEM_BLEND_PICK_LEAD_SEC), false, 'regular blends retain the 240-second window');
 assert.equal(shouldDeadlinePick(HARD_DEADLINE_SEC - 1, STEM_BEATS_PICK_LEAD_SEC), false, 'Stem Beats respects the same hard cutoff');
+{
+  const off = { stemBeats: false, stemBlends: false, hotMix: false };
+  assert.equal(successorPickLeadSec(off), undefined, 'every other station keeps the ordinary window');
+  assert.equal(successorPickLeadSec({ ...off, hotMix: true }), HOT_MIX_PICK_LEAD_SEC);
+  assert.equal(successorPickLeadSec({ ...off, stemBlends: true, hotMix: true }), STEM_BLEND_PICK_LEAD_SEC);
+  assert.equal(successorPickLeadSec({ stemBeats: true, stemBlends: true, hotMix: true }), STEM_BEATS_PICK_LEAD_SEC);
+  assert.ok(HOT_MIX_PICK_LEAD_SEC - HARD_DEADLINE_SEC > 93, 'a 93 s pick round still beats the hard deadline');
+}
 
 // The two deadlines must leave a real pick+render window between them.
 assert.ok(DRAIN_DEADLINE_SEC - HARD_DEADLINE_SEC >= 60, 'pick window is at least a minute');
