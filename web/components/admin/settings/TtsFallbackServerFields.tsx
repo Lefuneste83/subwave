@@ -21,6 +21,21 @@ import type { CloudTtsCfg, TtsFallbackForm } from './shared';
 
 const ON_OFF = [{ id: 'off', label: 'Off' }, { id: 'on', label: 'On' }];
 
+/** Turning "same as main" off starts from main's values, not a blank form, as
+ *  long as this server has none of its own yet. */
+export function ownValuesFrom(
+  value: TtsFallbackForm, main: CloudTtsCfg & { sendSpeed: boolean },
+): Partial<TtsFallbackForm> {
+  if (value.model || value.compatParams.length || value.compatSendLanguage || value.sendSpeed) return {};
+  return {
+    voice: value.voice || main.voice,
+    model: main.model,
+    compatParams: main.compatParams.map(row => ({ ...row })),
+    compatSendLanguage: main.compatSendLanguage,
+    sendSpeed: main.sendSpeed,
+  };
+}
+
 interface TtsFallbackServerFieldsProps {
   value: TtsFallbackForm;
   onChange: (patch: Partial<TtsFallbackForm>) => void;
@@ -110,7 +125,9 @@ export function TtsFallbackServerFields({
               type="checkbox"
               checked={follows}
               disabled={!mainIsCompat}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => onChange({ sameAsMain: e.target.checked })}
+              onChange={(e: ChangeEvent<HTMLInputElement>) => onChange(e.target.checked
+                ? { sameAsMain: true }
+                : { sameAsMain: false, ...ownValuesFrom(value, main) })}
               className="mt-1 accent-[var(--accent)]"
             />
             <span className="min-w-0">

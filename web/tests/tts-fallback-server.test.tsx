@@ -10,6 +10,7 @@ import { TtsSection } from '../components/admin/settings/TtsSection';
 import { settingsForm, ttsFallbackForm } from '../components/admin/settings/form-state';
 import { ttsFallbackSaveBlock } from '../components/admin/settings/cloudSavePayload';
 import { fallbackServerDependency } from '../components/admin/tts/previewApi';
+import { ownValuesFrom } from '../components/admin/settings/TtsFallbackServerFields';
 import type { FormState } from '../components/admin/settings/shared';
 
 const MAIN = {
@@ -141,4 +142,16 @@ test('a sample is keyed by the server’s content, not its object', () => {
   assert.equal(fallbackServerDependency(server), fallbackServerDependency({ ...server }));
   assert.notEqual(fallbackServerDependency(server), fallbackServerDependency({ ...server, apiKey: 'k' }));
   assert.notEqual(fallbackServerDependency(server), fallbackServerDependency(undefined));
+});
+
+test('turning the flag off starts from main’s values, and never over values of its own', () => {
+  const main = { ...settingsForm({ tts: { cloud: MAIN } }).tts.cloud, sendSpeed: true };
+  const blank = ttsFallbackForm({ ...FALLBACK, voice: '', model: '', compatParams: [] });
+  const seeded = ownValuesFrom(blank, main);
+  assert.deepEqual(seeded, {
+    voice: 'main-voice', model: 'main-model', compatParams: MAIN.compatParams, compatSendLanguage: true, sendSpeed: true,
+  });
+  assert.notEqual(seeded.compatParams![0], main.compatParams[0], 'a copy: editing one leaves the other');
+  assert.equal(ownValuesFrom({ ...blank, voice: 'own-voice' }, main).voice, 'own-voice');
+  assert.deepEqual(ownValuesFrom(ttsFallbackForm(FALLBACK), main), {});
 });
