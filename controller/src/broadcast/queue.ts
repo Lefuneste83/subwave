@@ -660,7 +660,9 @@ class Queue {
   pickerBusy = false;          // prevent concurrent LLM picks
   autoPick = true;             // toggle: should we ask Ollama for next track when idle
   autoLink = true;             // toggle: random DJ links between auto tracks
-  tracksUntilLink = pickLinkInterval();
+  // Drawn at the first pick, never here: this module loads before the settings
+  // do, and a draw made then is the default persona's, up to 15 tracks.
+  tracksUntilLink: number | null = null;
   _transitionsSinceSfx = 999;  // DJ-mode transition-FX spacing counter (see drainToLiquidsoap)
   _lastBed: string | null = null;      // last bed aired — anti-repeat for bed-policy.pickBed
   // The seam record of the track on air, as written to plays.transition_* when
@@ -6929,6 +6931,9 @@ class Queue {
   runPickCycle({ isAutonomous, pickAnchorItem = null }: { isAutonomous: boolean; pickAnchorItem?: QueueItem | null }) {
     let wantLink = false;
     if (this.autoLink && isAutonomous && this.history[0]) {
+      // Infinity is a silent persona's draw: asked again, or the next host
+      // would never link either.
+      if (this.tracksUntilLink == null || this.tracksUntilLink === Infinity) this.tracksUntilLink = pickLinkInterval();
       this.tracksUntilLink--;
       if (this.tracksUntilLink <= 0) {
         this.tracksUntilLink = pickLinkInterval();
