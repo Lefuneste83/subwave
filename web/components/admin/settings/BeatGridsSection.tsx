@@ -1,6 +1,6 @@
 'use client';
 
-// Settings → Beat grids: the station-wide side of Hot Mix's beat grids, on one
+// Settings → Hot Mix: the station-wide side of Hot Mix's beat grids, on one
 // page like Stems. In order: the audio.* switches (Playback,
 // BeatGridCard, moved here from Broadcast & mixer), how many tracks can take
 // each Hot Mix transition (readiness, the former Library Transitions tab,

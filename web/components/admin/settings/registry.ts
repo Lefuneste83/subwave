@@ -53,7 +53,7 @@ export const STEM_FORM_KEYS = [
   'transitions.stemCacheGb', 'transitions.beatGridPickTimeDevice',
 ] as const;
 
-// The Beat grids page's switches (BeatGridCard, its Playback card), edited
+// The Hot Mix page's switches (BeatGridCard, its Playback card), edited
 // under `transitions` and saved to `audio.*` by that page alone
 // (beatGridsSavePayload). Read by the section's dirty check and its SaveBar's
 // error scope.
@@ -147,12 +147,13 @@ export const SECTIONS = [
     formKeys: STEM_FORM_KEYS,
   },
   {
-    // Beat grids, the Stems page's twin for Hot Mix: what a grid and a bar
+    // Hot Mix (id `beatgrids`, from when the page was called Beat grids, so old
+    // links still land), the Stems page's twin: what a grid and a bar
     // line are and which commands to run (documentation), what measures them
     // (no station-wide control), and the three audio.* switches, moved here
     // off Broadcast & mixer. Like Stems it owns a leaf slice of `transitions`
     // (saved to `audio`); per-show Hot Mix stays in the show editor.
-    id: 'beatgrids', group: 'operations', label: 'Beat grids',
+    id: 'beatgrids', group: 'operations', label: 'Hot Mix',
     hint: 'playback · transitions · docs', icon: Drum,
     formKeys: BEAT_GRID_FORM_KEYS,
   },

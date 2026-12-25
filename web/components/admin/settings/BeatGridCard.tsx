@@ -1,8 +1,8 @@
 'use client';
 
-// Settings → Beat grids → "Playback": the station-wide switches over
+// Settings → Hot Mix → "Playback": the station-wide switches over
 // the library's tempos and bar lines and Hot Mix's whole-track grids (moved off Broadcast & mixer with
-// the Beat grids page, BeatGridsSection.tsx). They live in `audio.*`
+// the Hot Mix page, BeatGridsSection.tsx). They live in `audio.*`
 // (controller settings/defaults.ts, all off by default) and, like the stem
 // cache, the form keeps them under `transitions` and the page's save posts
 // them back to `audio` (save-payload.ts beatGridsSavePayload, form-diff.ts

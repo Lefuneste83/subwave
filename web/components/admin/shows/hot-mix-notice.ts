@@ -10,7 +10,7 @@ import { BAR_LINES_JOB_LABEL } from '../library/beat-grid-jobs';
 
 export interface HotMixGridStatus {
   enabled: boolean;
-  /** Fork: Settings → Beat grids → "Whole-track grids for Hot Mix". Hot Mix
+  /** Fork: Settings → Hot Mix → "Whole-track grids for Hot Mix". Hot Mix
    *  mixes on the grids with either switch on (controller hotMixGridsEnabled). */
   shadow?: boolean;
   paused: boolean;

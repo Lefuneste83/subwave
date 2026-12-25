@@ -1,6 +1,6 @@
 'use client';
 
-// Settings → Beat grids → Hot Mix transitions: how many tracks can take each Hot Mix transition,
+// Settings → Hot Mix → Hot Mix transitions: how many tracks can take each Hot Mix transition,
 // for the whole library and per Hot Mix show (the words and the arithmetic:
 // transition-readiness-view.ts). Presentational: the read is the card's
 // (settings/BeatGridReadinessCard.tsx), so this renders from props alone.

@@ -33,7 +33,7 @@ export function gridRunDecision(s: SavedSettings): { run: true } | { run: false;
   if (!hotMixStretchWanted(s)) return { run: false };
   // whole-beat-grid.ts hotMixGridsEnabled, on the saved settings.
   if (s?.audio?.wholeTrackBeatGrids !== true && s?.audio?.wholeTrackGridShadow !== true) {
-    return { run: false, why: 'a show has Hot Mix on, but whole-track beat grids are off (Settings → Beat grids)' };
+    return { run: false, why: 'a show has Hot Mix on, but whole-track beat grids are off (Settings → Hot Mix)' };
   }
   if (s?.audio?.beatGridBackgroundPaused === true) return { run: false, why: 'automatic beat-grid preparation is paused (Library page)' };
   return { run: true };

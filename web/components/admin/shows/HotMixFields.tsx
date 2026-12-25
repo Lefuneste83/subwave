@@ -83,7 +83,7 @@ export function HotMixFields({ control, index, adminFetch }: { control: Control<
       />
       <HotMixNotice adminFetch={adminFetch} enabled={enabled} />
       <ShowFieldHelp title="What it needs, and what airs otherwise">
-        Each transition needs both tracks&apos; whole-track beat grids (Settings → Beat grids), with a tempo
+        Each transition needs both tracks&apos; whole-track beat grids (Settings → Hot Mix), with a tempo
         and a bar line the grid can vouch for. While a saved show has Hot Mix on, library runs measure the tracks added from
         then on; tracks already in the library need the beat grid jobs on the Library page. A transition it cannot beat-match (no trusted grid, a tempo gap past twice
         the step) takes the safe transition: the outgoing bass drops out on a bar line and the incoming track enters on

@@ -1,4 +1,4 @@
-// Settings → Beat grids → Hot Mix transitions (music/transition-readiness-policy.ts
+// Settings → Hot Mix → Hot Mix transitions (music/transition-readiness-policy.ts
 // and music/transition-readiness.ts): which Hot Mix transition each track can
 // take at best, counted with the rules of the planner on air.
 //

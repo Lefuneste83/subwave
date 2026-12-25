@@ -1,6 +1,6 @@
 'use client';
 
-// Settings → Beat grids → "Hot Mix transitions": how many tracks can take each
+// Settings → Hot Mix → "Hot Mix transitions": how many tracks can take each
 // Hot Mix transition (phrase mix, beat mix, safe transition, not in Hot Mix),
 // for the whole library and per Hot Mix show. It was the Library's Transitions
 // tab until the Library gained Albums, Artists and Mixes: it shows counts, not
