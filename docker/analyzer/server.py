@@ -81,6 +81,18 @@ def _bounded_float_env(name: str, default: float, minimum: float, maximum: float
 
 ANALYZE_CONCURRENCY = _bounded_int_env("ANALYZE_CONCURRENCY", 1, 1, 8)
 
+# How many pool workers everyday work may use, 0 = all of them. Set below
+# ANALYZE_CONCURRENCY on a GPU this host shares (a TTS server, an LLM): the
+# other workers (the burst workers) then open only while a library run, whose
+# requests say `bulk`, has more to do than the everyday workers take. They hold
+# no GPU memory before their first request, and are restarted to give it back
+# BURST_QUIET_S after their last.
+DAILY_WORKERS = _bounded_int_env("ANALYZE_DAILY_WORKERS", 0, 0, 8)
+# From the first need for the burst workers (/health analyze_gpu_full turns
+# true) until they open: the time another program gets to leave the GPU.
+BURST_GRACE_S = _bounded_float_env("ANALYZE_BURST_GRACE_S", 20.0, 0.0, 600.0)
+BURST_QUIET_S = 60.0
+
 # Whole-file facet requests (loudness v2, edges) in flight. Each is a one-shot
 # worker process running one ffmpeg decode on ONE CPU thread with no model, so
 # it runs outside the analyze pool (whose workers hold CLAP/Demucs) and can go
@@ -469,7 +481,7 @@ class StdioWorker:
         that has served nothing since it spawned has nothing to reclaim."""
         return self.last_use is not None and time.monotonic() - self.last_use >= idle_s
 
-    async def recycle_loop(self, idle_s: float) -> None:
+    async def recycle_loop(self, idle_s: float, poll_s: float = 60.0) -> None:
         """Terminate the worker after `idle_s` seconds without a request so
         run() respawns it fresh — the full-memory counterpart to the worker's
         own model release. A pool reservation wins over recycling; once recycle
@@ -478,7 +490,7 @@ class StdioWorker:
         in _acquire_worker until the respawn re-readies it. Either way a racing
         request runs against the new worker instead of 500ing."""
         while True:
-            await asyncio.sleep(60)
+            await asyncio.sleep(poll_s)
             if not self.ready or not self._idle_expired(idle_s):
                 continue
             # A pool reservation is made without yielding, as is this recycling
@@ -515,8 +527,18 @@ class StdioWorker:
 class AnalyzerWorkerPool:
     """Facade over independent single-flight stdio workers."""
 
-    def __init__(self, workers: list[StdioWorker]):
+    def __init__(self, workers: list[StdioWorker], daily: int = 0, grace_s: float = BURST_GRACE_S,
+                 quiet_s: float = BURST_QUIET_S):
         self.workers = workers
+        # Everyday workers, 0 = no split: every request may use every worker.
+        self.daily = daily if 0 < daily < len(workers) else 0
+        self._grace_s = grace_s
+        self._quiet_s = quiet_s
+        # When a bulk request first found the everyday workers taken, and last.
+        self._burst_since: float | None = None
+        self._burst_wanted = 0.0
+        self._bulk_waiting = 0
+        self._everyday_waiting = 0
         self._available = asyncio.Condition()
         self._busy: set[StdioWorker] = set()
         self._next = 0
@@ -572,7 +594,7 @@ class AnalyzerWorkerPool:
         ]
         return errors[0] if errors else None
 
-    async def _acquire_worker(self) -> StdioWorker:
+    async def _acquire_worker(self, bulk: bool = False) -> StdioWorker:
         """Reserve one selectable member, waiting while the pool can recover.
 
         Three states, and the difference between the last two is load-bearing.
@@ -586,7 +608,12 @@ class AnalyzerWorkerPool:
         Nothing ready and nothing recycling is the boot/crash case, where
         blocking would help no one: fail fast so the controller falls through
         cleanly (the analysis row stays NULL and is retried next pass).
+
+        With everyday workers set, a bulk request also waits behind any
+        everyday one, so a library run never holds up the station.
         """
+        if self.daily:
+            return await self._acquire_split(bulk)
         async with self._available:
             while True:
                 count = len(self.workers)
@@ -601,17 +628,90 @@ class AnalyzerWorkerPool:
                     raise WorkerUnavailableError("[analyze] no worker ready")
                 await self._available.wait()
 
+    def _split(self) -> tuple[list[StdioWorker], list[StdioWorker]]:
+        """(everyday, burst). A worker that is down counts as neither, so the
+        next one stands in for it instead of everyday work waiting on it."""
+        up = [w for w in self.workers if w.available or w.recycling]
+        return up[:self.daily], up[self.daily:]
+
+    @property
+    def gpu_full(self) -> bool | None:
+        """Whether the burst workers are wanted, working or not yet restarted
+        since they worked. None without the split."""
+        if not self.daily:
+            return None
+        if self._burst_since is None:
+            return False
+        burst = self._split()[1]
+        if self._bulk_waiting or time.monotonic() - self._burst_wanted < self._quiet_s \
+                or any(w in self._busy or w.last_use is not None for w in burst):
+            return True
+        self._burst_since = None
+        return False
+
+    def _want_burst(self) -> None:
+        now = time.monotonic()
+        if not self.gpu_full:
+            self._burst_since = now
+        self._burst_wanted = now
+
+    def _burst_opens_in(self) -> float | None:
+        """Seconds until the burst workers open, 0 = open, None = not wanted."""
+        if not self.gpu_full or self._burst_since is None:
+            return None
+        return max(0.0, self._burst_since + self._grace_s - time.monotonic())
+
+    def _take(self, workers: list[StdioWorker]) -> StdioWorker | None:
+        for worker in workers:
+            if worker not in self._busy and worker.reserve_if_available():
+                self._busy.add(worker)
+                return worker
+        return None
+
+    async def _acquire_split(self, bulk: bool) -> StdioWorker:
+        """Always in the same order, everyday workers first, so work that comes
+        one request at a time stays on them, a library run's included."""
+        async with self._available:
+            if not bulk:
+                self._everyday_waiting += 1
+            try:
+                while True:
+                    everyday, burst = self._split()
+                    if not (bulk and self._everyday_waiting):
+                        worker = self._take(everyday)
+                        if worker is None and bulk and burst:
+                            self._want_burst()
+                        if worker is None and self._burst_opens_in() == 0:
+                            worker = self._take(burst)
+                        if worker is not None:
+                            return worker
+                    if not self.ready and not self.recycling:
+                        raise WorkerUnavailableError("[analyze] no worker ready")
+                    # The burst workers open on a clock, which notifies nobody.
+                    opens_in = self._burst_opens_in()
+                    self._bulk_waiting += bulk
+                    try:
+                        await asyncio.wait_for(self._available.wait(), opens_in + 0.01 if opens_in else None)
+                    except asyncio.TimeoutError:
+                        pass
+                    finally:
+                        self._bulk_waiting -= bulk
+            finally:
+                if not bulk:
+                    self._everyday_waiting -= 1
+                    self._available.notify_all()
+
     async def _release_worker(self, worker: StdioWorker) -> None:
         async with self._available:
             worker.release_reservation()
             self._busy.discard(worker)
             self._available.notify_all()
 
-    async def request(self, payload: dict[str, Any]) -> dict[str, Any]:
+    async def request(self, payload: dict[str, Any], bulk: bool = False) -> dict[str, Any]:
         while True:
             worker: StdioWorker | None = None
             try:
-                worker = await self._acquire_worker()
+                worker = await self._acquire_worker(bulk)
                 return await worker.request(payload)
             except WorkerUnavailableError:
                 # Selection itself failing (worker is still None) is the pool's
@@ -638,7 +738,7 @@ analyzer_workers = [
     )
     for index in range(ANALYZE_CONCURRENCY)
 ]
-analyzer_pool = AnalyzerWorkerPool(analyzer_workers)
+analyzer_pool = AnalyzerWorkerPool(analyzer_workers, daily=DAILY_WORKERS)
 
 
 @asynccontextmanager
@@ -649,7 +749,13 @@ async def lifespan(_app: FastAPI):
     tasks = []
     for index, worker in enumerate(analyzer_workers, start=1):
         tasks.append(asyncio.create_task(worker.run(), name=f"analyze-run-{index}"))
-        if RECYCLE_IDLE_S > 0:
+        if analyzer_pool.daily and index > analyzer_pool.daily:
+            # A burst worker gives its GPU memory back soon after a library
+            # run, also where the hourly recycle is off.
+            tasks.append(
+                asyncio.create_task(worker.recycle_loop(BURST_QUIET_S, 5.0), name=f"analyze-recycle-{index}")
+            )
+        elif RECYCLE_IDLE_S > 0:
             tasks.append(
                 asyncio.create_task(
                     worker.recycle_loop(RECYCLE_IDLE_S), name=f"analyze-recycle-{index}"
@@ -1004,6 +1110,12 @@ async def health():
         # serve it while a pick-time separation holds one (#2253), and uses the
         # smaller of this and its own setting.
         "analyze_concurrency": ANALYZE_CONCURRENCY,
+        # The workers everyday work uses (ANALYZE_DAILY_WORKERS; null = all),
+        # and whether a library run has the others too: true from the moment
+        # it wants them, ANALYZE_BURST_GRACE_S before they open, until they
+        # have given their GPU memory back. For a program sharing the GPU.
+        "analyze_daily_workers": analyzer_pool.daily or None,
+        "analyze_gpu_full": analyzer_pool.gpu_full,
         # Best-effort residency (#1204): whether CLAP/Demucs are believed
         # loaded right now — lets an operator confirm the idle release
         # without grepping logs. None while the worker is down.
@@ -1108,6 +1220,9 @@ class AnalyzeRequest(BaseModel):
     # whether this request may fetch it (`stage_keep`) or only reuse it.
     stage_key: str | None = None
     stage_keep: bool | None = None
+    # Part of a library run, so it may use the burst workers and waits behind
+    # everyday work (ANALYZE_DAILY_WORKERS). Never reaches the worker.
+    bulk: bool | None = None
 
 
 class StageReleaseRequest(BaseModel):
@@ -1225,7 +1340,8 @@ async def _analyze_payload(req: AnalyzeRequest, payload: dict[str, Any]):
     if facets and all(f in WHOLE_FILE_LANE_FACETS for f in facets):
         msg = await run_whole_file_once(payload)
     else:
-        msg = await analyzer_pool.request(payload)
+        bulk = {"bulk": True} if getattr(req, "bulk", None) is True else {}
+        msg = await analyzer_pool.request(payload, **bulk)
     if not msg.get("ok"):
         raise HTTPException(500, msg.get("error") or "analyze failed")
     if facets is not None:

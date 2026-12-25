@@ -4,6 +4,7 @@
 // → isAvailable() is false and every analysis column stays NULL.
 
 import { stemCacheGatePath } from './stem-cache-gate.js';
+import { bulkField } from './analyzer-bulk.js';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, mkdirSync, createWriteStream, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -857,7 +858,7 @@ async function sidecarRequest(body: ({ url: string } | { path: string }) & Analy
   const res = await fetchWithTimeout(`${base}/analyze`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ ...body, ...bulkField() }),
     timeoutMs: analyzeRequestTimeoutMs(body),
     bodyDeadline: true,
     retryStaleSocket: true,
@@ -1715,7 +1716,7 @@ async function rawFacetRequest(
     const res = await fetchWithTimeout(`${_sidecarBase}/analyze`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, ...bulkField() }),
       timeoutMs: requestTimeoutMs,
       bodyDeadline: true,
       retryStaleSocket: true,

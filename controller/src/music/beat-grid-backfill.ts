@@ -16,6 +16,7 @@ import { countedBarLinesOwed, expireHotMixCensus } from './hot-mix-grid.js';
 import { CURRENT_GRID_SQL, GRID_LIBRARY_ROWS_SQL, MISSING_GRID_SQL, beatGridCounts, requestBeatGridCoverageRefresh } from './beat-grid-coverage.js';
 import { config } from '../config.js';
 import { refreshCapabilities, sidecarConcurrency } from './analyzer.js';
+import { asLibraryRun } from './analyzer-bulk.js';
 import { analyzerJobActive, analyzerJobWaiting } from './analyzer-job-slot.js';
 import { backfillLanes, bulkLaneMayStart } from './beat-grid-backfill-policy.js';
 import { DAMAGE_HOLDS_SQL } from './beat-grid-damage-policy.js';
@@ -192,7 +193,7 @@ export function startBeatGridBackfill(
     say(line.kind, line.text);
     if (line.fallback) say('warning', line.fallback);
   };
-  void (async () => {
+  void asLibraryRun(async () => {
     let quiet: QuietState = { quietSince: null };
     let cueAnalyzerUnavailable = false;
     try {
@@ -590,6 +591,6 @@ export function startBeatGridBackfill(
       requestBeatGridCoverageRefresh({ now: true });
       expireHotMixCensus();
     }
-  })();
+  });
   return true;
 }
