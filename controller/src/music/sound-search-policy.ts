@@ -14,7 +14,8 @@
 // - the audio index holds vectors (the stored side of the comparison);
 // - the backend can embed text at all (false on a lean analyzer);
 // - the sidecar does not report its models released (`analyze_models_resident`
-//   false: some worker the next request could reach is cold);
+//   false: some worker the next request could reach is cold), unless its text
+//   worker is up (`analyze_text_ready`), which answers whatever they released;
 // - no sound search missed in the last SOUND_SEARCH_MISS_COOLDOWN_MS. This
 //   covers backends that report no residency (local worker, older sidecar):
 //   a miss there usually leaves the worker loading, so it is warm by the end
@@ -29,6 +30,8 @@ export interface SoundSearchReadiness {
   hasAudioEmbeddings: boolean;
   textCapable: boolean | null;
   modelsResident: boolean | null;
+  /** The sidecar's always-loaded text worker; absent or null = it has none. */
+  textReady?: boolean | null;
   lastMissAt: number | null;
   now: number;
 }
@@ -36,7 +39,7 @@ export interface SoundSearchReadiness {
 export function soundSearchOffered(r: SoundSearchReadiness): boolean {
   if (!r.hasAudioEmbeddings) return false;
   if (r.textCapable === false) return false;
-  if (r.modelsResident === false) return false;
+  if (r.modelsResident === false && r.textReady !== true) return false;
   if (r.lastMissAt !== null && r.now - r.lastMissAt < SOUND_SEARCH_MISS_COOLDOWN_MS) return false;
   return true;
 }
@@ -59,6 +62,7 @@ export function soundSearchAvailable(hasAudioEmbeddings: boolean, now: number = 
     hasAudioEmbeddings,
     textCapable: analyzer.textEmbeddingAvailable(),
     modelsResident: analyzer.modelsResident(now),
+    textReady: analyzer.textEmbedReady(now),
     lastMissAt,
     now,
   });

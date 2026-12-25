@@ -1430,6 +1430,8 @@ SITE_URL=
 #                        # The others open only for a library run, then give
 #                        # their GPU memory back. For a GPU the analyzer shares
 #                        # with another program. Unset = all of them.
+#                        # Also keeps a small text model in memory (1.2 GB,
+#                        # no GPU) so the DJ can search by sound at any time.
 # ANALYZE_BURST_GRACE_S=20  # seconds before those others open (0-600). A
 #                        # library run says it wants them on the analyzer's
 #                        # /health (\`analyze_gpu_full\`), so the other program
