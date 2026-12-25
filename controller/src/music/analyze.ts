@@ -38,6 +38,7 @@ import { hotMixStretchWanted } from '../settings/liquidsoap.js';
 import { beatGridRunDecision, newTracksFirst } from './beat-grid-run-policy.js';
 import { stageKeep, stageKey, type StageStep } from './stage-policy.js';
 import { regularStemWorkingMode, stemsEnabled } from '../broadcast/regular-stem-mode.js';
+import { asLibraryRun } from './analyzer-bulk.js';
 import { servedFilter } from './held-rows.js';
 
 // An opt-in facet (the beat grid, the structure) failed and nothing else was
@@ -511,7 +512,7 @@ export async function runAnalysisPass(opts: AnalyzeOptions = {}): Promise<Analyz
   const release = claimStemCacheGate();
   if (!release) throw new Error('Stem cache cleanup is running. Retry analysis after it finishes.');
   try {
-    return await runAnalysisPassWithGate(opts);
+    return await asLibraryRun(() => runAnalysisPassWithGate(opts));
   } finally {
     release();
   }
