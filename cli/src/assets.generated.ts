@@ -443,6 +443,10 @@ services:
       - DEMUCS_OVERLAP=\${DEMUCS_OVERLAP:-}
       - ANALYZE_SECONDS=\${ANALYZE_SECONDS:-}
       - ANALYZE_CONCURRENCY=\${ANALYZE_CONCURRENCY:-}
+      # Workers everyday work may use, the rest opening only for a library run
+      # (empty = all of them; see .env.example).
+      - ANALYZE_DAILY_WORKERS=\${ANALYZE_DAILY_WORKERS:-}
+      - ANALYZE_BURST_GRACE_S=\${ANALYZE_BURST_GRACE_S:-}
       # Whole-file facets (loudness v2, edges): their own lane width on this host.
       - ANALYZE_WHOLE_FILE_CONCURRENCY=\${ANALYZE_WHOLE_FILE_CONCURRENCY:-}
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
@@ -895,6 +899,10 @@ services:
       - DEMUCS_OVERLAP=\${DEMUCS_OVERLAP:-}
       - ANALYZE_SECONDS=\${ANALYZE_SECONDS:-}
       - ANALYZE_CONCURRENCY=\${ANALYZE_CONCURRENCY:-}
+      # Workers everyday work may use, the rest opening only for a library run
+      # (empty = all of them; see .env.example).
+      - ANALYZE_DAILY_WORKERS=\${ANALYZE_DAILY_WORKERS:-}
+      - ANALYZE_BURST_GRACE_S=\${ANALYZE_BURST_GRACE_S:-}
       # Whole-file facets (loudness v2, edges): their own lane width on this host.
       - ANALYZE_WHOLE_FILE_CONCURRENCY=\${ANALYZE_WHOLE_FILE_CONCURRENCY:-}
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=\${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
@@ -1416,6 +1424,16 @@ SITE_URL=
 #                        # Demucs pass with vocal detection on); the rest go
 #                        # next run, so the first run after an upgrade does
 #                        # not queue the whole backlog at once.
+# ANALYZE_DAILY_WORKERS=1  # on the analyzer only: how many of its
+#                        # ANALYZE_CONCURRENCY workers everyday work uses (stems
+#                        # and beat grids for queued songs, sound searches).
+#                        # The others open only for a library run, then give
+#                        # their GPU memory back. For a GPU the analyzer shares
+#                        # with another program. Unset = all of them.
+# ANALYZE_BURST_GRACE_S=20  # seconds before those others open (0-600). A
+#                        # library run says it wants them on the analyzer's
+#                        # /health (\`analyze_gpu_full\`), so the other program
+#                        # can leave the GPU first.
 # ANALYZE_WHOLE_FILE_CONCURRENCY=4  # whole-file facet jobs in flight (1-32).
 #                        # The analyzer runs them in their own lane (one ffmpeg
 #                        # process each, no model), outside ANALYZE_CONCURRENCY's

@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import types
 from pathlib import Path
 
@@ -63,6 +64,7 @@ class FakeWorker:
         self.capabilities = {}
         self.models_resident = False
         self.last_heavy = None
+        self.last_use = None
         self.recycles = 0
         self.state_listener = None
         self.unavailable_on_request = False
@@ -128,6 +130,96 @@ class LifecycleWorker(server.StdioWorker):
         self.entered.set()
         await self.release.wait()
         return {"ok": True}
+
+
+async def until(ready):
+    for _ in range(200):
+        if ready():
+            return
+        await asyncio.sleep(0.005)
+    raise AssertionError("never happened")
+
+
+async def test_everyday_work_stays_on_one_worker():
+    workers = [FakeWorker(str(n)) for n in range(4)]
+    pool = server.AnalyzerWorkerPool(workers, daily=1, grace_s=0, quiet_s=0)
+    for worker in workers:
+        worker.release.set()
+    for n in range(6):
+        await pool.request({"id": str(n)})
+    assert [len(w.calls) for w in workers] == [6, 0, 0, 0]
+    # Two at once: the second waits, and the burst workers stay shut.
+    workers[0].release.clear()
+    jobs = [asyncio.create_task(pool.request({"id": x})) for x in ("a", "b")]
+    await until(lambda: len(workers[0].calls) == 7)
+    await asyncio.sleep(0.02)
+    assert [len(w.calls) for w in workers] == [7, 0, 0, 0] and pool.gpu_full is False
+    workers[0].release.set()
+    await asyncio.gather(*jobs)
+    # A library run that sends one request at a time needs no more than that.
+    for n in range(3):
+        await pool.request({"id": str(n)}, bulk=True)
+    assert [len(w.calls) for w in workers] == [11, 0, 0, 0] and pool.gpu_full is False
+
+
+async def test_library_run_opens_every_worker_after_the_grace():
+    workers = [FakeWorker(str(n)) for n in range(4)]
+    pool = server.AnalyzerWorkerPool(workers, daily=1, grace_s=0.1, quiet_s=0.05)
+    started = time.monotonic()
+    jobs = [asyncio.create_task(pool.request({"id": str(n)}, bulk=True)) for n in range(5)]
+    await until(lambda: workers[0].calls)
+    await asyncio.sleep(0.02)
+    assert pool.gpu_full is True, "said before the burst workers open"
+    assert [len(w.calls) for w in workers] == [1, 0, 0, 0]
+    await until(lambda: all(w.calls for w in workers))
+    assert time.monotonic() - started >= 0.1
+    # An everyday request goes ahead of the bulk one already waiting.
+    everyday = asyncio.create_task(pool.request({"id": "air"}))
+    await asyncio.sleep(0.02)
+    workers[2].release.set()
+    await until(lambda: len(workers[2].calls) == 3)
+    assert workers[2].calls[1]["id"] == "air", [w.calls for w in workers]
+    for worker in workers:
+        worker.last_use = time.monotonic()
+        worker.release.set()
+    await asyncio.gather(everyday, *jobs)
+    await asyncio.sleep(0.08)
+    assert pool.gpu_full is True, "the burst workers still hold their memory"
+    for worker in workers[1:]:
+        worker.last_use = None  # restarted
+    assert pool.gpu_full is False
+    await pool.request({"id": "after"})
+    assert workers[0].calls[-1]["id"] == "after"
+
+
+async def test_everyday_work_survives_its_worker_being_down():
+    workers = [FakeWorker("down", ready=False), FakeWorker("up")]
+    pool = server.AnalyzerWorkerPool(workers, daily=1, grace_s=0)
+    workers[1].release.set()
+    await asyncio.wait_for(pool.request({"id": "1"}), 1)
+    assert len(workers[1].calls) == 1
+    for daily in (0, 2, 5):
+        assert server.AnalyzerWorkerPool(workers, daily=daily).gpu_full is None
+
+
+async def test_bulk_reaches_the_pool_and_never_the_worker():
+    assert "bulk" in server.AnalyzeRequest.__annotations__
+    seen = []
+
+    async def pool_request(payload, bulk=False):
+        seen.append((payload, bulk))
+        return {"ok": True, "facets": {}}
+
+    saved = server.analyzer_pool.request
+    server.analyzer_pool.request = pool_request
+    values = {name: getattr(server.AnalyzeRequest, name, None) for name in server.AnalyzeRequest.__annotations__}
+    try:
+        for bulk in (None, True):
+            await server.analyze(server.AnalyzeRequest(**{**values, "url": "http://navi/s", "facets": ["clap"], "bulk": bulk}))
+    finally:
+        server.analyzer_pool.request = saved
+    assert [b for _, b in seen] == [False, True]
+    assert seen[0][0] == seen[1][0] and "bulk" not in seen[1][0], seen
 
 
 async def test_pool_concurrency():
@@ -650,6 +742,10 @@ async def main():
     test_concurrency_env_validation()
     test_whole_file_timeout_env_matches_the_worker()
     await test_pool_concurrency()
+    await test_everyday_work_stays_on_one_worker()
+    await test_library_run_opens_every_worker_after_the_grace()
+    await test_everyday_work_survives_its_worker_being_down()
+    await test_bulk_reaches_the_pool_and_never_the_worker()
     await test_waiter_uses_worker_that_becomes_ready()
     await test_unavailable_selection_retries_another_ready_worker()
     await test_unavailable_worker_skipped()

@@ -434,6 +434,10 @@ services:
       - DEMUCS_OVERLAP=${DEMUCS_OVERLAP:-}
       - ANALYZE_SECONDS=${ANALYZE_SECONDS:-}
       - ANALYZE_CONCURRENCY=${ANALYZE_CONCURRENCY:-}
+      # Workers everyday work may use, the rest opening only for a library run
+      # (empty = all of them; see .env.example).
+      - ANALYZE_DAILY_WORKERS=${ANALYZE_DAILY_WORKERS:-}
+      - ANALYZE_BURST_GRACE_S=${ANALYZE_BURST_GRACE_S:-}
       # Whole-file facets (loudness v2, edges): their own lane width on this host.
       - ANALYZE_WHOLE_FILE_CONCURRENCY=${ANALYZE_WHOLE_FILE_CONCURRENCY:-}
       - ANALYZE_WHOLE_FILE_TIMEOUT_S=${ANALYZE_WHOLE_FILE_TIMEOUT_S:-}
