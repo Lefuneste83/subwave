@@ -742,6 +742,9 @@ let _sidecarTextCapable: boolean | null = null;
 // text embed that reaches a released worker pays the cold reload first.
 // null = not advertised (older sidecar) or no reading yet.
 let _sidecarModelsResident: boolean | null = null;
+// The sidecar's text worker is up (`analyze_text_ready`): a text embed answers at
+// once whatever the pool has released. null = it runs none, or doesn't say.
+let _sidecarTextReady: boolean | null = null;
 let _sidecarResidencyAt = 0;
 let _residencyRefresh: Promise<unknown> | null = null;
 // Why a capability is false, when the cause is a failed model load rather than
@@ -782,6 +785,7 @@ async function probeSidecar(url: string): Promise<boolean> {
       analyze_vocal_error?: string | null;
       analyze_grid_error?: string | null;
       analyze_models_resident?: boolean | null;
+      analyze_text_ready?: boolean | null;
     };
     const reachable = !!body.ok && Array.isArray(body.engines) && body.engines.includes('analyze');
     if (reachable) {
@@ -807,6 +811,7 @@ async function probeSidecar(url: string): Promise<boolean> {
       _sidecarVocalError = typeof body.analyze_vocal_error === 'string' ? body.analyze_vocal_error : null;
       _sidecarGridError = typeof body.analyze_grid_error === 'string' ? body.analyze_grid_error : null;
       _sidecarModelsResident = typeof body.analyze_models_resident === 'boolean' ? body.analyze_models_resident : null;
+      _sidecarTextReady = typeof body.analyze_text_ready === 'boolean' ? body.analyze_text_ready : null;
       _sidecarResidencyAt = Date.now();
     }
     return reachable;
@@ -1118,12 +1123,21 @@ export const RESIDENCY_REFRESH_MS = 30_000;
 // missing reading). A reading older than RESIDENCY_REFRESH_MS starts one
 // background /health probe whose answer serves the next caller.
 export function modelsResident(now: number = Date.now()): boolean | null {
-  if (_backend !== 'sidecar' || !_sidecarBase) return null;
+  return residencyReading(now) ? _sidecarModelsResident : null;
+}
+
+/** Whether the sidecar's text worker is up, from the same reading. */
+export function textEmbedReady(now: number = Date.now()): boolean | null {
+  return residencyReading(now) ? _sidecarTextReady : null;
+}
+
+// Whether the last /health reading is recent enough to speak for now.
+function residencyReading(now: number): boolean {
+  if (_backend !== 'sidecar' || !_sidecarBase) return false;
   if (now - _sidecarResidencyAt >= RESIDENCY_REFRESH_MS && !_residencyRefresh) {
     _residencyRefresh = probeSidecar(_sidecarBase).finally(() => { _residencyRefresh = null; });
   }
-  if (_sidecarModelsResident === null || now - _sidecarResidencyAt >= RESIDENCY_FRESH_MS) return null;
-  return _sidecarModelsResident;
+  return now - _sidecarResidencyAt < RESIDENCY_FRESH_MS;
 }
 
 /** Test hook: wait for the background residency probe, if one is running. */

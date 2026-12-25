@@ -92,6 +92,11 @@ DAILY_WORKERS = _bounded_int_env("ANALYZE_DAILY_WORKERS", 0, 0, 8)
 # true) until they open: the time another program gets to leave the GPU.
 BURST_GRACE_S = _bounded_float_env("ANALYZE_BURST_GRACE_S", 20.0, 0.0, 600.0)
 BURST_QUIET_S = 60.0
+# A worker that only embeds text, on the CPU, and never lets go of its model
+# (analyze_worker.py --text-only; about 1.2 GB of system memory). Everyday
+# workers release CLAP to keep the GPU free, and its reload outlasts the DJ's
+# deadline for a "sounds like" search, so the split comes with one.
+TEXT_WORKER_ENABLED = 0 < DAILY_WORKERS < ANALYZE_CONCURRENCY
 
 # Whole-file facet requests (loudness v2, edges) in flight. Each is a one-shot
 # worker process running one ffmpeg decode on ONE CPU thread with no model, so
@@ -182,11 +187,15 @@ class StdioWorker:
     START_BACKOFF_S = 5.0
     RUN_BACKOFF_S = 2.0
 
-    def __init__(self, name: str, python: str, script: str, env_extra: dict[str, str] | None = None):
+    def __init__(
+        self, name: str, python: str, script: str, env_extra: dict[str, str] | None = None,
+        args: tuple[str, ...] = (),
+    ):
         self.name = name
         self.python = python
         self.script = script
         self.env_extra = env_extra or {}
+        self.args = args
         self.proc: asyncio.subprocess.Process | None = None
         self.lock = asyncio.Lock()
         self.ready = False
@@ -311,6 +320,7 @@ class StdioWorker:
         self.proc = await asyncio.create_subprocess_exec(
             self.python,
             self.script,
+            *self.args,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -740,6 +750,20 @@ analyzer_workers = [
 ]
 analyzer_pool = AnalyzerWorkerPool(analyzer_workers, daily=DAILY_WORKERS)
 
+# Outside the pool: it answers /embed-text alone and is never recycled.
+text_worker: StdioWorker | None = None
+if TEXT_WORKER_ENABLED:
+    text_worker = StdioWorker(
+        name="text",
+        python=ANALYZE_PYTHON,
+        script=ANALYZE_WORKER,
+        # No visible card: the process must not hold a CUDA context.
+        env_extra={"HF_HOME": ANALYZER_HF_HOME, "ANALYZE_DEVICE": "cpu", "CUDA_VISIBLE_DEVICES": ""},
+        args=("--text-only",),
+    )
+    # An image that can't load the text model fails every start the same way.
+    text_worker.START_BACKOFF_S = 600.0
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -761,6 +785,8 @@ async def lifespan(_app: FastAPI):
                     worker.recycle_loop(RECYCLE_IDLE_S), name=f"analyze-recycle-{index}"
                 )
             )
+    if text_worker is not None:
+        tasks.append(asyncio.create_task(text_worker.run(), name="text-run"))
     try:
         yield
     finally:
@@ -1116,6 +1142,10 @@ async def health():
         # have given their GPU memory back. For a program sharing the GPU.
         "analyze_daily_workers": analyzer_pool.daily or None,
         "analyze_gpu_full": analyzer_pool.gpu_full,
+        # Whether the text worker is up with its model loaded, so /embed-text
+        # answers at once whatever the pool has released. null = this host runs
+        # none (TEXT_WORKER_ENABLED).
+        "analyze_text_ready": text_worker.ready if text_worker is not None else None,
         # Best-effort residency (#1204): whether CLAP/Demucs are believed
         # loaded right now — lets an operator confirm the idle release
         # without grepping logs. None while the worker is down.
@@ -1383,7 +1413,15 @@ async def embed_text(req: EmbedTextRequest):
     "text embedding unavailable"."""
     if not req.texts:
         raise HTTPException(400, "missing 'texts'")
-    msg = await analyzer_pool.request({"id": "1", "texts": req.texts})
+    payload = {"id": "1", "texts": req.texts}
+    msg = None
+    if text_worker is not None and text_worker.ready:
+        try:
+            msg = await text_worker.request(payload)
+        except Exception as e:  # noqa: BLE001 - the pool can still answer
+            log.warning(f"[text] {e}; asking the analyzer pool")
+    if msg is None or not msg.get("ok"):
+        msg = await analyzer_pool.request(payload)
     if not msg.get("ok"):
         raise HTTPException(500, msg.get("error") or "embed-text failed")
     return {"ok": True, "embeddings": msg.get("text_embeddings") or []}

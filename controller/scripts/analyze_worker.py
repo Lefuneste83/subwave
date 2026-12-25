@@ -6699,7 +6699,43 @@ def stem_cache_lease(req):
         yield
 
 
+def text_only_loop():
+    """The analyzer's text worker (docker/analyzer/server.py, text_worker): the
+    CLAP text tower alone, loaded before `ready` and never released. Same line
+    protocol and same vectors as a pool worker's `texts` request, without the
+    audio tower or librosa."""
+    from transformers import ClapProcessor
+
+    embedder = ClapEmbedder()
+    # "onnx" is the mode whose text tower loads apart from the audio one.
+    embedder.mode = "onnx"
+    hf_id = os.environ.get("CLAP_MODEL", "").strip() or "laion/clap-htsat-unfused"
+    embedder.processor = ClapProcessor.from_pretrained(
+        os.environ.get("CLAP_FEATURE_MODEL", "").strip() or hf_id
+    )
+    embedder.embed_texts(["music"])
+    emit({"ready": True, "text_only": True})
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        rid = None
+        try:
+            req = json.loads(line)
+            rid = req.get("id")
+            emit({"id": rid, "ok": True, "text_embeddings": embedder.embed_texts(req["texts"])})
+        except Exception as e:  # noqa: BLE001 - one bad request must not end the worker
+            emit({"id": rid, "ok": False, "error": f"text embed failed: {e}"})
+
+
 def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "--text-only":
+        try:
+            text_only_loop()
+        except Exception as e:  # noqa: BLE001 - said once, on the protocol
+            emit({"id": None, "ok": False, "fatal": True, "error": f"text model failed to load: {e}"})
+            sys.exit(1)
+        return
+
     if len(sys.argv) >= 2 and sys.argv[1] == "--whole-file":
         sys.stderr = RedactingStream(sys.stderr)
         whole_file_once(sys.stdin, sys.stdout)

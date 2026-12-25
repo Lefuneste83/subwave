@@ -13,6 +13,7 @@ import test, { after, beforeEach } from 'node:test';
 import { createServer, type ServerResponse } from 'node:http';
 
 let resident: boolean | undefined = true;
+let textReady: boolean | null | undefined;
 let embedMode: 'hang' | 'vector' = 'hang';
 let healthCalls = 0;
 const pending = new Set<ServerResponse>();
@@ -25,6 +26,7 @@ const server = createServer((req, res) => {
     res.end(JSON.stringify({
       ok: true, engines: ['analyze'], analyze_text_capable: true,
       ...(resident === undefined ? {} : { analyze_models_resident: resident }),
+      ...(textReady === undefined ? {} : { analyze_text_ready: textReady }),
     }));
     return;
   }
@@ -59,6 +61,7 @@ async function probe(): Promise<void> {
 beforeEach(async () => {
   policy._resetSoundSearchForTests();
   resident = true;
+  textReady = undefined;
   embedMode = 'hang';
   await probe();
 });
@@ -74,6 +77,22 @@ test('a sidecar that reports its models released does not get the tool offered',
   await probe();
   assert.equal(analyzer.textEmbeddingAvailable(), true, 'the text tower is still there');
   assert.equal(offered(), false, 'a cold CLAP reload would outlast the tool deadline');
+});
+
+test('a sidecar whose text worker is up keeps the tool offered with its models released', async () => {
+  resident = false;
+  textReady = true;
+  await probe();
+  assert.equal(offered(), true);
+  for (const none of [false, null]) {
+    textReady = none;
+    await probe();
+    assert.equal(offered(), false, `text worker ${none}: the released models decide`);
+  }
+  textReady = true;
+  await probe();
+  policy.noteSoundSearchMiss();
+  assert.equal(offered(), false, 'a miss still starts the cooldown');
 });
 
 test('resident models, or a sidecar that does not say, keep the tool offered', async () => {

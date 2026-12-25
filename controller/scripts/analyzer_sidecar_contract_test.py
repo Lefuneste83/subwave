@@ -782,6 +782,51 @@ async def test_bar_structure_capability():
         server.analyzer_pool.workers = saved_workers
 
 
+async def test_text_worker_answers_text_and_the_pool_stands_in():
+    class TextWorker:
+        def __init__(self, answer):
+            self.ready = True
+            self.answer = answer
+            self.calls = 0
+
+        async def request(self, _payload):
+            self.calls += 1
+            if isinstance(self.answer, Exception):
+                raise self.answer
+            return self.answer
+
+    class Pool:
+        calls = 0
+
+        async def request(self, _payload):
+            Pool.calls += 1
+            return {"ok": True, "text_embeddings": [["pool"]]}
+
+    assert server.text_worker is None, "no everyday split, no text worker"
+    assert (await server.health())["analyze_text_ready"] is None
+    saved_pool = server.analyzer_pool
+    try:
+        text = TextWorker({"ok": True, "text_embeddings": [["text"]]})
+        server.text_worker = text
+        assert (await server.health())["analyze_text_ready"] is True
+        server.analyzer_pool = Pool()
+        ask = server.EmbedTextRequest(texts=["warm dub techno"])
+        assert (await server.embed_text(ask))["embeddings"] == [["text"]]
+        assert Pool.calls == 0, "the released pool is not touched"
+        for answer in (server.WorkerUnavailableError("gone"), {"ok": False, "error": "no"}):
+            text.answer = answer
+            assert (await server.embed_text(ask))["embeddings"] == [["pool"]]
+        text.ready = False
+        text.calls = 0
+        assert (await server.embed_text(ask))["embeddings"] == [["pool"]]
+        assert text.calls == 0, "a loading text worker is not waited for"
+        server.analyzer_pool = saved_pool
+        assert (await server.health())["analyze_text_ready"] is False
+    finally:
+        server.text_worker = None
+        server.analyzer_pool = saved_pool
+
+
 async def main():
     test_concurrency_env_validation()
     test_whole_file_timeout_env_matches_the_worker()
@@ -805,6 +850,7 @@ async def main():
     await test_structure_contract()
     await test_stored_grid_request_contract()
     await test_bar_structure_capability()
+    await test_text_worker_answers_text_and_the_pool_stands_in()
 
 
 asyncio.run(main())
