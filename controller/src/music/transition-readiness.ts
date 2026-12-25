@@ -1,4 +1,4 @@
-// Settings → Beat grids → Hot Mix transitions: the count behind the card. One
+// Settings → Hot Mix → Hot Mix transitions: the count behind the card. One
 // pass over every track (its tempo, its whole-track grid and the bar structure
 // measured on it), each classified by music/transition-readiness-policy.ts with
 // the rules of the planner on air (hot-mix-side.ts, bar-structure.ts,

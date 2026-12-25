@@ -20,7 +20,7 @@ import * as stemCache from '../music/stem-cache.js';
 import { pendingStemCueInSec, seamOverlapSec, stemOutgoingLeadSec } from '../broadcast/queue/pure.js';
 import { cachedStemBeatsCues, cachedWholeBeatGrid } from '../music/whole-beat-grid.js';
 import { planStemBeatsPair } from '../music/stem-beats-pair.js';
-import { newStyleTempoMatchEnabled, regularStemBlendsEnabled, regularStemWorkingMode, stemBeatsEnabled } from '../broadcast/regular-stem-mode.js';
+import { newStyleTempoMatchEnabled, regularStemBlendsEnabled, regularStemWorkingMode, stemBeatsEnabled, stemMixesAllowedIn } from '../broadcast/regular-stem-mode.js';
 import * as libraryDb from '../music/library-db.js';
 import * as library from '../music/library.js';
 import * as mix from '../music/mix.js';
@@ -504,7 +504,7 @@ router.get('/now-playing/visual-events', requireAdmin, (req, res) => {
     transition,
     stemTransition,
     // The desk stands its record beside the waveform only where a stem mix can air.
-    stemMixes: regularStemBlendsEnabled() || stemBeatsEnabled(),
+    stemMixes: (regularStemBlendsEnabled() || stemBeatsEnabled()) && stemMixesAllowedIn(settings.resolveActiveShow()),
     stemStatus,
     deckAudio,
     ...queue.deskSpeechStatus(),

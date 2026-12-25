@@ -1,4 +1,4 @@
-// Settings → Beat grids (BeatGridsSection): the Playback card (BeatGridCard)
+// Settings → Hot Mix (BeatGridsSection): the Playback card (BeatGridCard)
 // with the five audio.* beat-grid switches, moved off Broadcast & mixer, the
 // Hot Mix readiness card, and the documentation and Scanning cards inside a
 // Documentation disclosure. Rendered to static markup,
@@ -82,7 +82,7 @@ test('the Playback card renders the five switches, each reflecting the saved val
   assert.equal((html.match(/Off by default/g) ?? []).length, 5);
 });
 
-test('the Beat grids page: Playback, Hot Mix readiness, then the Documentation disclosure, each switch from the form', () => {
+test('the Hot Mix page: Playback, Hot Mix readiness, then the Documentation disclosure, each switch from the form', () => {
   const form = settingsForm({ audio: { barsOnMainSegment: false, barsFromKicks: true, unknownTempoTiming: true } });
   const html = renderPage(form, { barsFromKicks: true, unknownTempoTiming: true });
   const order = ['playback', 'hot-mix-transitions', 'how-beat-grids-work', 'scanning'].map(a => html.indexOf(`data-card="${a}"`));
@@ -179,7 +179,7 @@ test('the page sits beside Stems with its own icon, and search finds each switch
   assert.equal(ids.indexOf('beatgrids'), ids.indexOf('stems') + 1);
   const spec = sectionById('beatgrids')!;
   assert.equal(spec.group, 'operations');
-  assert.equal(spec.label, 'Beat grids');
+  assert.equal(spec.label, 'Hot Mix');
   assert.equal(SECTIONS.filter(s => s.icon === spec.icon).length, 1, 'icon used by one section');
   const playback = SETTINGS_INDEX.filter(e => e.card === 'Playback');
   assert.deepEqual(playback.map(e => e.label), BEAT_GRID_FIELDS.map(f => f.label));
@@ -202,7 +202,7 @@ test('the page sits beside Stems with its own icon, and search finds each switch
   }
 });
 
-test('Hot Mix readiness lives on the Beat grids page, no longer as a Library tab', () => {
+test('Hot Mix readiness lives on the Hot Mix page, no longer as a Library tab', () => {
   assert.equal((TABS as readonly string[]).includes('transitions'), false, 'the Library has no Transitions tab');
   const entry = SETTINGS_INDEX.find(e => e.label === 'Hot Mix transitions');
   assert.ok(entry, 'settings search finds it');

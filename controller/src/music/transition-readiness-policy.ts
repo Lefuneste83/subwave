@@ -1,4 +1,4 @@
-// Transition readiness (Settings → Beat grids → Hot Mix transitions): which Hot
+// Transition readiness (Settings → Hot Mix → Hot Mix transitions): which Hot
 // Mix transition each track can take at best, overall and per Hot Mix show.
 // Pure: one track's Hot Mix side and bar structure in, its tier (and why it is
 // not in a better one) out; the pass that reads every track is
