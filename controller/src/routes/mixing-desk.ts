@@ -514,6 +514,8 @@ router.get('/now-playing/visual-events', requireAdmin, (req, res) => {
       : null,
     transition,
     stemTransition,
+    // The desk stands its record beside the waveform only where a stem mix can air.
+    stemMixes: regularStemBlendsEnabled() || stemBeatsEnabled(),
     stemStatus,
     deckAudio,
     ...queue.deskSpeechStatus(),

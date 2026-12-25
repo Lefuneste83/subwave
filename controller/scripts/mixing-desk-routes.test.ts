@@ -10,6 +10,8 @@ const express = (await import('express')).default;
 const library = await import('../src/music/library.js');
 const db = await import('../src/music/library-db.js');
 const { fineLevelsBlob } = await import('../src/music/fine-levels.js');
+const settings = await import('../src/settings.js');
+await settings.load();
 await library.load();
 const { queue } = await import('../src/broadcast/queue.js');
 const { router } = await import('../src/routes/mixing-desk.js');
@@ -61,6 +63,25 @@ test('the desk overlaps two tracks by the seam the queue forecasts', async () =>
   } finally {
     queue.current = current;
     queue.upcoming = upcoming;
+  }
+});
+
+test('the desk hears whether any stem mix can air, not whether the stems switch is on', async () => {
+  const current = queue.current;
+  const mixes = async (transitions: Record<string, unknown>, wholeTrackBeatGrids = true) => {
+    await settings.update({ transitions, audio: { wholeTrackBeatGrids } });
+    return (await (await get('visual-events?id=a')).json() as { stemMixes: boolean }).stemMixes;
+  };
+  const on = { stemsEnabled: true, stemsStyle: 'new-style', pairDrain: true, newStyleStemBlends: false, newStyleStemBeats: false };
+  queue.current = { track: { id: 'a' } } as unknown as typeof queue.current;
+  try {
+    assert.equal(await mixes(on), false, 'stems on, but neither mix chosen');
+    assert.equal(await mixes({ ...on, newStyleStemBlends: true }), true);
+    assert.equal(await mixes({ ...on, newStyleStemBeats: true }), true);
+    assert.equal(await mixes({ ...on, newStyleStemBlends: true }, false), false, 'no whole-track grids to plan from');
+    assert.equal(await mixes({ ...on, newStyleStemBlends: true, stemsEnabled: false }), false);
+  } finally {
+    queue.current = current;
   }
 });
 
