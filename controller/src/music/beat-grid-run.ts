@@ -19,6 +19,7 @@
 
 import { setImmediate as yieldTurn, setTimeout as delay } from 'node:timers/promises';
 import * as analyzer from './analyzer.js';
+import { asLibraryRun } from './analyzer-bulk.js';
 import { failureCountsAgainstTrack } from './analyze-capability.js';
 import { createQuietWait, savedSettings } from './analyze.js';
 import { GRID_LIBRARY_ROWS_SQL, MISSING_GRID_SQL } from './beat-grid-coverage.js';
@@ -127,7 +128,7 @@ export async function measureForHotMix({ limit }: { limit?: number } = {}): Prom
     if (!plan.items.length) return null;
     stats.scope = plan.items.length;
     say('info', runScopeLine(plan));
-    await measureAll(plan.items, structures, stats);
+    await asLibraryRun(() => measureAll(plan.items, structures, stats));
   } catch (err) {
     stats.stopped = err instanceof Error ? err.message : String(err);
   }
