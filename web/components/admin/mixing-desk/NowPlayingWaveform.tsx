@@ -12,6 +12,7 @@ import { PlayheadGrip } from './PlayheadGrip';
 import styles from './NowPlayingWaveform.module.css';
 import { deckElapsedSeconds, finishedTrackSpan, segmentOffsets, queuedTransition, stemTransitionWindow,
   storedWaveformScale, trackLayoutSpan, waveformSnapPosition, displayWaveformPeaks } from './waveform-timeline';
+import { showsRecord } from './desk-dial';
 import { DeskRecord } from './DeskRecord';
 import desk from './DeskRecord.module.css';
 import { LiveStemPreview } from './LiveStemPreview';
@@ -36,6 +37,8 @@ type VisualEvents = {
   jingle?: { airedAt: string; durationMs: number } | null;
   bed?: { airedAt: string; durationMs?: number } | null;
   stemTransition?: StemTransition | null;
+  /** Whether any stem mix can air on this station. */
+  stemMixes?: boolean;
   deckAudio?: Array<{ id: string; startedAt?: string; sourceIn: number; sourceOut?: number; crossSec?: number;
     clip?: { file: string; seconds: number }; lead?: { file: string; seconds: number } }>;
   stemStatus?: {
@@ -667,6 +670,7 @@ export default function NowPlayingWaveform({ children }: {
   // The record's stem change: this song going out, or coming in until its clip ends.
   const recordStem = stemTransition && (stemTransition.outgoingId === currentId
     || (stemTransition.incomingId === currentId && (!stemWindow || clockMs < stemWindow.endAt + 1000))) ? stemTransition : null;
+  const recordShown = showsRecord(events ? events.stemMixes : null, recordStem);
   const stemColors = outgoingRole === 'accent' ? colors : {current:colors.next,next:colors.current};
   const stemBar = stemWindow && stemTransition && currentStartedAt > 0
     && (currentId === stemTransition.outgoingId || currentId === stemTransition.incomingId)
@@ -735,12 +739,12 @@ export default function NowPlayingWaveform({ children }: {
     </div>];
   });
 
-  const onAir = <section className={desk.frame} aria-label="On Air waveform and timeline"><div className={desk.row}>
-    <DeskRecord onAirId={currentId} warm={(recordStem ? outgoingRole : currentRole) === 'accent'}
+  const onAir = <section className={desk.frame} aria-label="On Air waveform and timeline"><div className={recordShown ? desk.row : undefined}>
+    {recordShown && <DeskRecord onAirId={currentId} warm={(recordStem ? outgoingRole : currentRole) === 'accent'}
       crossSec={visibleHistoryTracks.at(-1)?.overlapAfterSec ?? 0}
       stem={recordStem} startAt={currentStartedAt > 0 ? stemWindow?.startAt ?? null : null} sure={stemStartConfirmed}
       incoming={pairTracks.find(track => track?.subsonic_id === recordStem?.incomingId)?.title || 'the next song'}
-      syncOffsetMs={syncOffsetMs} hot={hotStem} onHot={setHotStem} />
+      syncOffsetMs={syncOffsetMs} hot={hotStem} onHot={setHotStem} />}
     <div className="min-w-0 space-y-2">
     <div className="flex min-w-0 items-baseline gap-2">
       <span className="shrink-0 text-[9px] font-bold tracking-[0.2em] text-vermilion uppercase">On Air</span>
