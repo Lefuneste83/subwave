@@ -1,4 +1,5 @@
 import { createSerialFileWriter } from '../util/atomic-file.js';
+import { mayStateClock } from './link-clock-policy.js';
 import { outputStartedAt, outputTrackStartedAt } from './output-timeline.js';
 import { prepareEpisodeContext } from './show-preparation.js';
 // Queue class and public singleton; helper implementations live in queue/.
@@ -1536,7 +1537,8 @@ class Queue {
         : null,
       // Same gate as linkPrev: a bare track makes no claim about the clock, so
       // only a line that exists can carry the air moment it was written for.
-      linkClockAt: (introScript && linkClockAt != null)
+      // And only one that may state a time: a seam that moves costs no other.
+      linkClockAt: (introScript && linkClockAt != null && mayStateClock(introScript, introPersona ?? settings.getEffectivePersona()))
         ? (linkClockAt instanceof Date ? linkClockAt.getTime() : linkClockAt)
         : null,
       introWav: null as string | null,

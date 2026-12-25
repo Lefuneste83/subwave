@@ -299,15 +299,14 @@ export const LINK_CLOCK_DRIFT_TOLERANCE_SEC = 90;
 // a wrong fact, and rendered audio can't be re-cut. Absolute, because a
 // predecessor cueing out early moves the seam the other way.
 //
-// Deliberately NOT narrowed to lines that demonstrably state a time, the way
+// Not narrowed here to lines that demonstrably state a time, the way
 // shouldDropStaleLink narrows to lines naming their predecessor. That guard can
 // afford `mentionsTrack` because it matches exact title/artist strings; a clock
 // has no such handle — "18:38", "twenty to seven", or under a spell-out house
 // rule "eighteen thirty-eight" — and a detector that misses one airs the wrong
-// time, which is the whole failure. So the stamp records the clock being
-// OFFERED, not used: a link that was given one and didn't use it can be dropped
-// for nothing. Behind LINK_CLOCK_MIN_RUNWAY_SEC that costs a link in the 0.3%
-// tail, cheaper than a regex that has to be right about every phrasing.
+// time, which is the whole failure. The stamp is withheld at push() instead,
+// and only from a line that CANNOT hold a time (link-clock-policy.ts: no number
+// and no clock word). A link that has either can still be dropped for nothing.
 export function linkClockDrifted(clockAtMs: number | null | undefined, nowMs: number): boolean {
   if (typeof clockAtMs !== 'number' || !Number.isFinite(clockAtMs)) return false;
   return Math.abs(nowMs - clockAtMs) > LINK_CLOCK_DRIFT_TOLERANCE_SEC * 1000;
