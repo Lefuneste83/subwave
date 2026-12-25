@@ -31,7 +31,6 @@ import {
   tailVocalBackfillAvailable,
 } from './analyze-capability.js';
 import { probeListenerCount } from '../broadcast/listeners.js';
-import { sweepKeepLastFromDisk } from '../broadcast/pick-stems.js';
 import {
   planAcoustics, planStateFacets, placeableTailIds, TAIL_RETAKE_FACETS, type AcousticsPlan, type PlanInput, type WorkRequest,
 } from './acoustics-plan.js';
@@ -1678,16 +1677,9 @@ async function runAnalysisPassOnce(opts: AnalyzeOptions = {}): Promise<AnalyzeSt
     const settled = await stemCacheStore.settlePassWrites(newStemIds, undefined, {
       rewroteExisting: rewroteExistingStems,
     }).catch(() => null);
-    // With pick-time stems on, the dirs of tracks still in the queue go last,
-    // as in the hourly sweep. This process has no live queue, so the set comes
-    // from the queue's snapshot (pick-stems.ts sweepKeepLastFromDisk); off, it
-    // is undefined and the order is the ranking alone.
     const swept = settled?.withinBudget
       ? null
-      : await stemCacheStore.sweep(undefined, {
-        force: true,
-        keepLast: await sweepKeepLastFromDisk().catch(() => undefined),
-      }).catch(() => null);
+      : await stemCacheStore.sweep(undefined, { force: true }).catch(() => null);
     if (swept && swept.removed > 0) {
       st.note(`Stems: ${F.fmtCount(swept.removed)} older stem sets removed to stay within the budget (${Math.round(swept.freedBytes / 1024 ** 2)} MB freed)`);
     }

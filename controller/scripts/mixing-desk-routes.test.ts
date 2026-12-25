@@ -66,20 +66,20 @@ test('the desk overlaps two tracks by the seam the queue forecasts', async () =>
   }
 });
 
-test('the desk hears whether any stem mix can air, not whether the stems switch is on', async () => {
+test('the desk hears whether any stem mix can air, not only whether they are switched on', async () => {
   const current = queue.current;
   const mixes = async (transitions: Record<string, unknown>, wholeTrackBeatGrids = true) => {
-    await settings.update({ transitions, audio: { wholeTrackBeatGrids } });
+    await settings.update({ transitions });
+    await settings.update({ audio: { wholeTrackBeatGrids } });
     return (await (await get('visual-events?id=a')).json() as { stemMixes: boolean }).stemMixes;
   };
-  const on = { stemsEnabled: true, stemsStyle: 'new-style', pairDrain: true, newStyleStemBlends: false, newStyleStemBeats: false };
   queue.current = { track: { id: 'a' } } as unknown as typeof queue.current;
   try {
-    assert.equal(await mixes(on), false, 'stems on, but neither mix chosen');
-    assert.equal(await mixes({ ...on, newStyleStemBlends: true }), true);
-    assert.equal(await mixes({ ...on, newStyleStemBeats: true }), true);
-    assert.equal(await mixes({ ...on, newStyleStemBlends: true }, false), false, 'no whole-track grids to plan from');
-    assert.equal(await mixes({ ...on, newStyleStemBlends: true, stemsEnabled: false }), false);
+    assert.equal(await mixes({ stemMixes: false, pairDrain: true }), false);
+    assert.equal(await mixes({ stemMixes: true }), true);
+    assert.equal(await mixes({ stemMixes: true }, false), false, 'no whole-track grids to plan from');
+    assert.equal(await mixes({ stemMixes: true, pairDrain: false }), false, 'no pair is held for a render');
+    assert.equal(await mixes({ stemMixes: false, pairDrain: true }), false);
   } finally {
     queue.current = current;
   }

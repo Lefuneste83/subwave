@@ -72,15 +72,9 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       minGapMs: String(v.silenceTrim?.minGapMs ?? 1500),
     },
     transitions: {
-      stemsEnabled: v.transitions?.stemsEnabled !== false,
+      stemMixes: v.transitions?.stemMixes === true,
       pairDrain: v.transitions?.pairDrain ?? true,
-      stemsStyle: v.transitions?.stemsStyle === 'new-style' ? 'new-style' : 'legacy',
       cacheNewStyleStems: v.transitions?.cacheNewStyleStems === true,
-      newStyleStemBlends: v.transitions?.newStyleStemBlends === true,
-      newStyleTempoMatch: v.transitions?.newStyleTempoMatch === true,
-      newStyleStemBeats: v.transitions?.newStyleStemBeats === true,
-      stemBlends: v.transitions?.stemBlends ?? false,
-      pickTimeStems: v.transitions?.pickTimeStems === true,
       equalPowerCrossfade: v.transitions?.equalPowerCrossfade !== false,
       fadeAudibleEnd: v.transitions?.fadeAudibleEnd === true,
       fadeAudibleEndDb: String(v.transitions?.fadeAudibleEndDb ?? 20),
@@ -91,7 +85,6 @@ export function settingsForm(v: NonNullable<SettingsData['values']>): FormState 
       effects: Object.fromEntries(
         TRANSITION_EFFECTS.map(k => [k, v.transitions?.effects?.[k] !== false]),
       ) as Record<TransitionEffect, boolean>,
-      stemCache: v.audio?.stemCache ?? false,
       beatGridPickTimeDevice: v.audio?.beatGridPickTimeDevice === 'gpu' ? 'gpu' : 'cpu',
       stemCacheGb: String(v.audio?.stemCacheGb ?? 15),
       // Only a stored true is on, as in the controller's load().
