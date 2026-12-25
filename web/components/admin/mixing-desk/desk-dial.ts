@@ -29,6 +29,14 @@ const LEAN_SEC = 4;
 export const leaning = (transition: StemTransition, at: number): boolean =>
   at > -LEAN_SEC && at < transition.durationSec + 1.5;
 
+/** Whether the record stands beside the waveform: only where a stem mix can air,
+ *  since without one it never does more than turn. A change already planned when
+ *  the mixes were switched off keeps it until its clip ends. `stemMixes` is the
+ *  station's answer: null before the first one, undefined from a controller too
+ *  old to say, which keeps the record. */
+export const showsRecord = (stemMixes: boolean | null | undefined, stem: StemTransition | null): boolean =>
+  !!stem || (stemMixes !== null && stemMixes !== false);
+
 type Parts = Pick<DialState, 'beat' | 'waiting' | 'rings'>;
 /** One song, with nothing coming in. */
 export const WHOLE: Parts = {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deskDial, deskDialLine, deskSwaps, leaning } from './desk-dial';
+import { deskDial, deskDialLine, deskSwaps, leaning, showsRecord } from './desk-dial';
 import { STEM_NAMES, type StemTransition } from './stem-preview';
 
 // Song B enters four seconds into the clip and takes over at twelve.
@@ -62,4 +62,12 @@ test('the words say what the rings show, and a forecast is only “about”', ()
   assert.equal(say(12, true, 'vocals'), 'Vocals: now Late Tram');
   assert.match(say(9, true), /^\d of 4 parts on Late Tram$/);
   assert.equal(say(15, true), 'All on Late Tram');
+});
+
+test('the record stands only where a stem mix can air, or while a planned one plays out', () => {
+  assert.equal(showsRecord(false, null), false);
+  assert.equal(showsRecord(true, null), true);
+  assert.equal(showsRecord(false, blend()), true, 'switched off with a change still to come');
+  assert.equal(showsRecord(null, null), false, 'no answer yet: it never flashes up on a station without stems');
+  assert.equal(showsRecord(undefined, null), true, 'an older controller does not say');
 });
