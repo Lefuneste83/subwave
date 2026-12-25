@@ -10,6 +10,7 @@ import { withTransientRetry } from '../core/retry.js';
 import { stripThinking, truncationError, usageOf, perfOf, warningsOf, failureDiagnostics } from '../core/pure.js';
 import { llmCallOptions, repeatPenaltyApplies, samplingWithLocalKnobs, topPDropped } from '../provider/capabilities.js';
 import { personaLanguages, resolveMaxOutputTokens } from '../../../settings.js';
+import { standInToken } from '../../../broadcast/stand-in-policy.js';
 import { foldLabels, scriptLeakVerdict, type ScriptLeak } from '../../../util/script-leak-policy.js';
 import { rememberWriterSources } from '../../../util/script-leak-sources.js';
 import { logEvent } from '../../../observability/events.js';
@@ -61,9 +62,13 @@ export async function djText(args: any): Promise<string> {
   };
   const languages = personaLanguages(args.speaker);
   const kind = args.kind || 'sdk.djText';
+  // An answer with no words in it (a lone zero-width space, "…") or a form
+  // filler's token gets the same one more try; the gate drops a second one.
+  const standIn = standInToken(out);
+  if (standIn) logEvent('speech.standInRetry', { kind, token: standIn });
   const verdict = scriptLeakVerdict(out, { languages, names: sources, surface: 'speech', retry: true });
   let text = out;
-  let note = '';
+  let note = standIn ? EMPTY_LINE_RETRY_NOTE : '';
   // Look-alike letters, or a space missing before a name, are mended in
   // place: the line is right once they are, so it costs no second call.
   if (verdict.action === 'fold') {
@@ -94,6 +99,8 @@ export async function djText(args: any): Promise<string> {
     return answer(out);
   }
 }
+
+const EMPTY_LINE_RETRY_NOTE = '\n\nEMPTY LINE: a draft of this line had no words to say on air. Write the line itself, in full.';
 
 function wrongHostRetryNote(speaker: { name?: unknown } | null | undefined, named: readonly WrongHost[]): string {
   const self = typeof speaker?.name === 'string' && speaker.name.trim() ? speaker.name.trim() : 'the presenter on the air';

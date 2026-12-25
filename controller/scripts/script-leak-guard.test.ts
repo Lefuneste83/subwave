@@ -427,6 +427,21 @@ test('a line with only look-alike letters comes back mended, with no retry', asy
   assert.equal(requests, 1);
 });
 
+test('an answer with no words in it is asked for once more, and a second one is dropped', async () => {
+  for (const blank of ['\u200b', '…', 'placeholder']) {
+    replies = [blank, 'Καλησπέρα, είμαστε εδώ στο σταθμό.'];
+    requests = 0;
+    assert.equal(await generateStationId({ persona: GREEK, context: {} }), 'Καλησπέρα, είμαστε εδώ στο σταθμό.');
+    assert.equal(requests, 2, JSON.stringify(blank));
+  }
+  replies = ['\u200b', '…'];
+  requests = 0;
+  const line = await generateStationId({ persona: GREEK, context: {} });
+  assert.equal(requests, 2);
+  const out = await queue.announce(line, 'station-id', { persona: GREEK as never });
+  assert.equal(out.accepted, false);
+});
+
 test('a clean English line costs one call and comes back unchanged', async () => {
   replies = ['This is the night shift, stay with us.'];
   requests = 0;
