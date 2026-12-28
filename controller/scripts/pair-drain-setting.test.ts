@@ -17,6 +17,7 @@ const stateRoot = mkdtempSync(join(tmpdir(), 'subwave-pair-drain-setting-'));
 process.env.STATE_DIR = stateRoot;
 
 const settings = await import('../src/settings.js');
+const { setCache } = await import('../src/settings/store.js');
 const library = await import('../src/music/library.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { newStyleStandDown } = await import('../src/broadcast/regular-stem-mode.js');
@@ -44,6 +45,31 @@ test('pairDrain off turns the held drain off under a DJ-mode persona', async () 
   await settings.update({ transitions: { pairDrain: false } });
   assert.equal(queue.pairDrainActive(), false, 'the kill-switch is honoured');
   await settings.update({ transitions: { pairDrain: true } });
+});
+
+test('a Hot Mix show holds its pairs whatever the switch says', async () => {
+  const saved = settings.get();
+  const onAir = (hotMix: boolean, djMode: boolean, pairDrain: boolean) => {
+    const now = Date.now();
+    setCache({
+      ...saved,
+      personas: saved.personas.map(persona => ({ ...persona, djMode })),
+      transitions: { ...saved.transitions, pairDrain, stemMixes: true, stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBlends: true },
+      shows: [{ id: 'hour', name: 'Hour', hotMix: { enabled: hotMix } }],
+      scheduleOverride: { showId: 'hour', startedAt: now - 60_000, expiresAt: now + 3_600_000 },
+    } as never);
+    return queue.pairDrainActive();
+  };
+  try {
+    assert.equal(onAir(true, true, false), true, 'its seams are planned for a known pair');
+    assert.equal(newStyleStandDown(), 'pair-drain-off', 'stem mixes still honour the switch');
+    assert.equal(onAir(true, false, false), true, 'whoever presents it');
+    assert.equal(onAir(false, true, false), false, 'any other show keeps the switch');
+    assert.equal(onAir(false, true, true), true);
+    assert.equal(onAir(false, false, true), false);
+  } finally {
+    setCache(saved);
+  }
 });
 
 test('New Style Stems stand down with pair drain off, and say so once', async () => {

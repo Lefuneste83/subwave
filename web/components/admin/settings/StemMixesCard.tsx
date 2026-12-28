@@ -96,7 +96,7 @@ export default function StemMixesCard({ saved, form, setForm, usage, busy, onTur
           />
           <div className="field-hint">
             Holds each pick until the next one is known, so a DJ-mode crossfade is sized for the real pair. Off hands
-            each pick over at once, and stem mixes stop with it. Applies live.
+            each pick over at once, and stem mixes stop with it. A show with Hot Mix on always holds them. Applies live.
           </div>
         </div>
 

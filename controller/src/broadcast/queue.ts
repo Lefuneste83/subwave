@@ -2628,12 +2628,16 @@ class Queue {
   // djMode, so holding would cost dj_queue visibility (and a wider restart
   // window) for nothing. Non-DJ personas keep the eager drain byte-for-byte.
   // The third consumer is a DJ Hot Mix show on air (planHotMixSeam): its
-  // seams are the show's whole point, whoever presents it.
-  // pairDrain off is the kill-switch back to the eager drain: every stem
-  // transition stands down with it (regular-stem-mode.ts newStyleStandDown).
+  // seams are the show's whole point, whoever presents it, and each one is
+  // planned for a known pair. So it holds whatever the toggle says: that sits
+  // with the stem settings, and off it left every Hot Mix show on plain
+  // crossfades with nothing saying why.
+  // Elsewhere pairDrain off is the kill-switch back to the eager drain. Stem
+  // mixes stand down with it on every show, a Hot Mix one included
+  // (regular-stem-mode.ts newStyleStandDown).
   pairDrainActive(): boolean {
-    return settings.get().transitions?.pairDrain !== false
-      && (!!settings.getEffectivePersona()?.djMode || hotMixOf(settings.resolveActiveShow()) != null);
+    if (hotMixOf(settings.resolveActiveShow()) != null) return true;
+    return settings.get().transitions?.pairDrain !== false && !!settings.getEffectivePersona()?.djMode;
   }
 
   // The Hot Mix seam INTO this item, while it still stands: planned when its
