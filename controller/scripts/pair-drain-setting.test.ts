@@ -54,7 +54,7 @@ test('a Hot Mix show holds its pairs whatever the switch says', async () => {
     setCache({
       ...saved,
       personas: saved.personas.map(persona => ({ ...persona, djMode })),
-      transitions: { ...saved.transitions, pairDrain, stemMixes: true, stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBlends: true },
+      transitions: { ...saved.transitions, pairDrain, stemMixes: true },
       shows: [{ id: 'hour', name: 'Hour', hotMix: { enabled: hotMix } }],
       scheduleOverride: { showId: 'hour', startedAt: now - 60_000, expiresAt: now + 3_600_000 },
     } as never);

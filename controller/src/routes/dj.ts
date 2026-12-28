@@ -5,7 +5,7 @@ import express from 'express';
 import cron from 'node-cron';
 import AdmZip from 'adm-zip';
 import { requireAdmin } from '../middleware/auth.js';
-import { actorName } from '../access/actor.js';
+import { actorName, currentActor } from '../access/actor.js';
 import { recordOperatorPress, withOperatorPress } from '../broadcast/operator-lines.js';
 import { MIX_DROP_REASON_LABELS, seamAskBodySchema, type SeamAskBody, type SeamAskRefusal } from '../schemas/transitions.js';
 import { operatorOnAir } from '../middleware/operator-on-air.js';
@@ -360,8 +360,12 @@ router.get('/dj/skills/:slug/tool/pending', requireAdmin, async (req, res) => {
 
 // Trust the reviewed code: rename tool.mjs.pending → tool.mjs and reload. The
 // first moment any of it runs. Refused when the file is no longer the one the
-// operator was shown.
+// operator was shown. The admin password only, never a token, even one with
+// `admin`: the code runs in this process, which holds the password itself.
 router.post('/dj/skills/:slug/tool/trust', requireAdmin, async (req, res) => {
+  if (currentActor()?.kind === 'token') {
+    return res.status(403).json({ error: "only the admin password can trust a skill's code", code: 'password-only' });
+  }
   const slug = req.params.slug;
   if (!SLUG_RE.test(slug)) return res.status(400).json({ error: `invalid skill name: ${slug}` });
   const digest = typeof req.body?.sha256 === 'string' ? req.body.sha256.trim().toLowerCase() : '';
@@ -1526,7 +1530,7 @@ router.post('/dj/queue-track', requireAdmin, operatorOnAir, async (req, res) => 
     });
     if (queuePosition === -2) {
       // The blocklist is absolute: even manual queueing is refused.
-      return res.status(409).json({ error: 'track is on the never-play blocklist — unblock it first (Library → Blocked)' });
+      return res.status(409).json({ error: 'track is on the never-play blocklist — unblock it first (Library → Tidy up → Blocked)' });
     }
     // Once push() took it: the booth says what the operator queued.
     if (queuePosition >= 0) recordOperatorPress({ action: 'queue', track: { title: track.title, artist: track.artist || null } });
@@ -1665,7 +1669,7 @@ router.post(
       if (!plan.tracks.length) {
         return res.status(409).json({
           error: plan.skipped.length
-            ? `every track on "${label}" is on the never-play blocklist — unblock it first (Library → Blocked)`
+            ? `every track on "${label}" is on the never-play blocklist — unblock it first (Library → Tidy up → Blocked)`
             : `nothing playable in "${label}"`,
           skipped: plan.skipped,
         });

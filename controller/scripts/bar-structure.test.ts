@@ -4,8 +4,8 @@
 //
 // Pinned here:
 //   - a new grid gets its structure in the same preparation, after its drop, on
-//     the line the drop placed; a caller on a deadline (a stem render) does not
-//     wait for it;
+//     the line the drop placed; a pick-time grid, or a caller on a deadline (a
+//     stem render), does not wait for it;
 //   - the bar-line Backfill measures it for grids already stored, without Beat
 //     This; a grid whose bars are held is never asked for; what is settled
 //     (measured, or unmeasurable with its reason) is not asked for again;
@@ -177,6 +177,12 @@ test('a new grid gets its structure in the same preparation, on the line its dro
   db.upsertTrackMeta('hurried', { title: 'Hurried', artist: 'Fixture', fileSize: BYTES });
   assert.equal((await whole.prepareWholeBeatGrid('hurried', 'cpu', false, 'beat-grid', Date.now() + 5000)).outcome, 'measured');
   assert.deepEqual(facets(), ['beat_grid']);
+
+  // So it is at pick time, deadline or not; the bar-line run measures it later.
+  requests.length = 0;
+  db.upsertTrackMeta('picked', { title: 'Picked', artist: 'Fixture', fileSize: BYTES });
+  assert.equal((await whole.prepareWholeBeatGrid('picked', 'cpu', false, 'pick-time-grid')).outcome, 'measured');
+  assert.deepEqual([facets(), whole.gridEvidenceDue('picked', true)], [['beat_grid'], true]);
 });
 
 test('the bar-line run measures stored grids once, places held bar lines first, and never runs Beat This', async () => {

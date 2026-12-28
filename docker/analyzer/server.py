@@ -116,7 +116,7 @@ WHOLE_FILE_FACETS = ("loudness", "edges")
 WHOLE_FILE_LANE_FACETS = WHOLE_FILE_FACETS + ("structure",)
 # Facets that load a model (CLAP, Demucs, Beat This!): the residency tracking
 # counts a request that names one as model use.
-MODEL_FACETS = ("clap", "vocal", "stems", "grid")
+MODEL_FACETS = ("clap", "vocal", "grid")
 
 # Run-scoped staged copies (StageCache below). A tagging run reads a new
 # track's whole file up to three times (loudness + edges before the model
@@ -439,20 +439,19 @@ class StdioWorker:
             # A facet request loads exactly the models its facets name.
             return bool(payload.get("tail_vocals")) or any(f in MODEL_FACETS for f in facets)
         return bool(
-            payload.get("embed") or payload.get("vocal") or payload.get("stems_dir")
+            payload.get("embed") or payload.get("vocal")
             or EMBED_DEFAULT or VOCAL_DEFAULT
         )
 
     @staticmethod
     def _used_models(msg: dict[str, Any]) -> bool:
         """Whether a response proves model use (flat or facet shape)."""
-        if any(k in msg for k in ("audio_embedding", "vocal_ranges", "stems_cached")):
+        if any(k in msg for k in ("audio_embedding", "vocal_ranges")):
             return True
         facets = msg.get("facets")
         if isinstance(facets, dict):
             return any(
-                # Failed model facets reached a loaded model too, including
-                # a stems cache publication error after successful separation.
+                # Failed model facets reached a loaded model too.
                 # Missing/failed model loads answer unavailable instead.
                 isinstance(facets.get(f), dict) and facets[f].get("status") in ("ok", "failed")
                 for f in MODEL_FACETS
@@ -1173,6 +1172,14 @@ class AnalyzeRequest(BaseModel):
     # pre-fetched into (overlaps network I/O with the sidecar's compute).
     url: str | None = None
     path: str | None = None
+    # The Suspect BPM preview: Head, Tail and Track readings of one complete file.
+    compare_librosa_tempos: bool = False
+    include_pulse_evidence: bool = False
+    include_legacy_fallback: bool = False
+    hybrid_sections: dict[str, Any] | None = None
+    score_librosa_pulse: bool = False
+    pulse_evidence: str | None = Field(default=None, max_length=700000)
+    pulse_context: dict[str, Any] | None = None
     # Per-request CLAP opt-in (the admin toggle); None keeps the worker's
     # env-driven default.
     embed: bool | None = None
@@ -1182,20 +1189,14 @@ class AnalyzeRequest(BaseModel):
     # truncated file's "tail" is mid-song audio); None = unknown, the worker's
     # decode-length check guards.
     complete: bool | None = None
-    # Stem-cache target dir (stem-blend transitions). When set, the worker
-    # persists the Demucs stems it already computes as FLAC into this dir —
-    # implies the separation pass even when `vocal` wasn't requested.
-    stems_dir: str | None = None
     stem_cache_gate: str | None = None
-    # Write stems only when the stems root (stems_dir's parent) carries the
-    # .subwave-stems marker, so an unmounted share on this machine is not
-    # written to as if it were the cache.
-    stems_require_marker: bool | None = None
     # CLAP backfill for a track whose baseline analysis is already current.
     # Skips every non-embedding feature in the worker.
     embedding_only: bool = False
+    # The Library obtains its authoritative Track BPM from the tempo comparison.
+    skip_track_bpm: bool = False
     # Per-facet request: compute ONLY these facets (head, loudness, tail,
-    # clap, vocal, stems, edges, grid, structure) and answer {"facets": {...}, "source": {...}}.
+    # clap, vocal, edges, grid, structure) and answer {"facets": {...}, "source": {...}}.
     # Absent = the flat response above, unchanged. embed / vocal /
     # embedding_only are ignored when this is set: the facets say it all.
     facets: list[str] | None = None
@@ -1230,17 +1231,7 @@ class AnalyzeRequest(BaseModel):
     # the stored edges), so the tail window ends there instead of at the end
     # of the file. Passed through as is; the worker validates it.
     tail_window: dict[str, Any] | None = None
-    # Facet requests only: which windows the `stems` facet separates ("head",
-    # "tail"). Absent = both. Pick-time stems asks for the tail alone when the
-    # head is cached (#2253); a worker that predates the field separates both.
-    # Untyped here: the worker's parse_stems_windows judges it, and a malformed
-    # value separates both windows there rather than a 422 refusing the request.
-    stems_windows: Any = None
     stems_device: Literal["cpu"] | None = None
-    # With stems_dir: the library's size for the file, which the worker stamps
-    # on the stem windows it writes (#2238). Untyped like stems_windows: the
-    # worker judges it, and a bad value stamps unknown rather than a 422.
-    source_size: Any = None
     # Facet requests only: the beat grid the `structure` facet measures its
     # bars on ({beats_per_bar, decoded_ms, segments}), from the controller's
     # library (the worker never reads it). Untyped: the worker judges it.
@@ -1313,22 +1304,30 @@ async def analyze(req: AnalyzeRequest):
 
 async def _analyze_payload(req: AnalyzeRequest, payload: dict[str, Any]):
     facets = getattr(req, "facets", None)
+    if req.compare_librosa_tempos:
+        payload["compare_librosa_tempos"] = True
+        if req.include_pulse_evidence:
+            payload["include_pulse_evidence"] = True
+        if req.include_legacy_fallback:
+            payload["include_legacy_fallback"] = True
+        if req.hybrid_sections is not None:
+            payload["hybrid_sections"] = req.hybrid_sections
+    if req.score_librosa_pulse:
+        payload["score_librosa_pulse"] = True
+        payload["pulse_evidence"] = req.pulse_evidence
+        payload["pulse_context"] = req.pulse_context
     if req.embed is not None:
         payload["embed"] = req.embed
     if req.vocal is not None:
         payload["vocal"] = req.vocal
     if req.complete is not None:
         payload["complete"] = req.complete
-    if req.stems_dir is not None:
-        payload["stems_dir"] = req.stems_dir
     if req.stem_cache_gate is not None:
         payload["stem_cache_gate"] = req.stem_cache_gate
-    if req.stems_require_marker is not None:
-        payload["stems_require_marker"] = req.stems_require_marker
-    if req.stems_dir is not None and req.source_size is not None:
-        payload["source_size"] = req.source_size
     if req.embedding_only:
         payload["embedding_only"] = True
+    if req.skip_track_bpm:
+        payload["skip_track_bpm"] = True
     # A placed tail window (flat and facet requests alike) and the stream URL
     # the worker reads it from when the staged copy cannot prove it reaches it.
     if req.tail_window is not None:
@@ -1363,8 +1362,6 @@ async def _analyze_payload(req: AnalyzeRequest, payload: dict[str, Any]):
             payload["stream_url"] = req.stream_url
         if req.stems_device is not None:
             payload["stems_device"] = req.stems_device
-        if req.stems_windows is not None:
-            payload["stems_windows"] = req.stems_windows
         if req.structure_grid is not None:
             payload["structure_grid"] = req.structure_grid
     if facets and all(f in WHOLE_FILE_LANE_FACETS for f in facets):
@@ -1387,10 +1384,9 @@ async def _analyze_payload(req: AnalyzeRequest, payload: dict[str, Any]):
     # the client maps omissions to null.
     for k in (
         "loudness_lufs", "peak_db", "sections", "vocal_ranges",
-        "pace_curve", "beats", "bars", "key_ranges", "outro", "stems_cached",
-        "tail_stems_landed",
+        "pace_curve", "beats", "bars", "key_ranges", "outro",
         "lead_silence_ms", "tail_silence_ms", "tail_start_ms", "tail_window",
-        "tail_curve_unavailable",
+        "tail_curve_unavailable", "track_bpm", "raw_bpm", "refined_bpm", "refinement_rejected", "three_tempos", "librosa_tempos", "pulse_score",
     ):
         if k in msg:
             out[k] = msg[k]

@@ -25,6 +25,10 @@ export interface PickerScope {
   recentIds: Set<string>;
   // lowercased "title|artist" — backfilled entries lack ids
   recentKeys: Set<string>;
+  // The request path only: another copy of a recent or queued song, under an id
+  // `recentIds` can't hold (queue.requestRepeats). collect() adds the ids it
+  // names to `recentIds`, so every reader of that set treats the copy as recent.
+  repeatOf: ((song: any) => unknown) | null;
   // Count-based HARD no-repeat set (last N distinct plays), non-relaxable: a
   // track here survives the starvation cascade, so the agent cannot re-pick a
   // just-played song. From show-recency.hardRecentFor: the last N distinct
@@ -124,6 +128,7 @@ const NO_SCOPE: PickerScope = {
   episodeSource: null,
   recentIds: new Set(),
   recentKeys: new Set(),
+  repeatOf: null,
   hardRecentIds: new Set(),
   hardRecentKeys: new Set(),
   genreLock: null,
@@ -160,6 +165,9 @@ export function pickerScope(partial: Partial<PickerScope> = {}): PickerScope {
 type CollectOptions = {
   maxPerArtist?: number;
   order?: 'source';
+  // What the listener named: offered though it just played, whatever else the
+  // run has shown, so the request path can refuse it by name.
+  keepRecent?: boolean;
   preferredEnergy?: string;
   similarity?: { kind: 'audio' | 'text'; reference: string };
 };
@@ -282,7 +290,7 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
       // source-ordered list is an answer, not a draw. Never on a Hot Mix show: its
       // window above already set the order.
       if (!tempoWindow && opts.order !== 'source') {
-        list = leanTowardsTempo(list, scope.tempoAnchorBpm, leanBpmOf,
+        list = leanTowardsTempo(list, scope.tempoAnchorBpm, song => leanBpmOf(song, 'head'),
           library.lastAiredInfo(), Date.now());
       }
       // A mood's energy request is a preference: matches first, then the same
@@ -291,6 +299,9 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
       if (opts.preferredEnergy) {
         const matches = (s: any) => (s.energy ?? library.get(s.id)?.energy) === opts.preferredEnergy;
         list = [...list.filter(matches), ...list.filter(s => !matches(s))];
+      }
+      if (scope.repeatOf) {
+        for (const s of list) if (s?.id && !recentIds.has(s.id) && scope.repeatOf(s)) recentIds.add(s.id);
       }
       // Hot Mix's phrase-ready preference, last, so it outranks the orders above
       // and keeps each within its tier; before the cap, so the tracks a phrase
@@ -307,7 +318,7 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
         // Relax track recency for the list, not per source (#2320): once `seen`
         // holds a fresh candidate, a source left with only just-played tracks
         // contributes nothing rather than letting them in beside it.
-        allowTrackRelaxation: !holdsFresh(),
+        allowTrackRelaxation: opts.keepRecent || !holdsFresh(),
         maxPerArtist: scope.episodeSource ? Infinity : opts.maxPerArtist ?? (playlistLock ? Infinity : 3),
         cap,
       };

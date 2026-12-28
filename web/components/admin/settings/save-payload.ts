@@ -90,6 +90,7 @@ export function stemsSavePayload(form: FormState) {
   const patch = {
     transitions: {
       stemMixes: form.transitions.stemMixes,
+      stemMixFirst: form.transitions.stemMixFirst,
       pairDrain: form.transitions.pairDrain,
       cacheNewStyleStems: form.transitions.cacheNewStyleStems,
     },

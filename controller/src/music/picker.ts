@@ -154,8 +154,8 @@ function recordOffered(ids: Array<string | undefined>) {
 // Prefers the analyzer's numbers over the candidate's own ID3-derived fields
 // (#862), and carries the boundary keys (keyStart/keyEnd). In a DJ Hot Mix pick
 // (`hotMix`) the tempo is the Hot Mix resolver's (library.mixTempoFor).
-function analysisFor(t: Candidate, hotMix = false): { bpm: number | null; key: string | null; keyStart?: string | null; keyEnd?: string | null } {
-  return library.pickAnalysisFor(t, hotMix);
+function analysisFor(t: Candidate, hotMix: boolean, side: 'head' | 'tail' | 'track'): { bpm: number | null; key: string | null; keyStart?: string | null; keyEnd?: string | null } {
+  return library.pickAnalysisFor(t, hotMix, side);
 }
 
 // Soft re-rank, never a filter: random base nudged up for tempo/harmonic
@@ -578,7 +578,7 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
   // and the predecessor's key, every tempo through the Hot Mix resolver.
   const tempoWindow = showFilter?.tempoWindow ?? null;
   const hotMix = !!tempoWindow;
-  const predecessorAnalysis = currentTrack?.id ? analysisFor(currentTrack, hotMix) : null;
+  const predecessorAnalysis = currentTrack?.id ? analysisFor(currentTrack, hotMix, 'tail') : null;
   const curAnalysis = rankTarget
     || hotMixRankTarget(tempoWindow, predecessorAnalysis)
     || { bpm: null, key: null };
@@ -590,7 +590,8 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
   // window, so it keeps the music going rather than leaving the slot empty.
   const phraseReadyBars = showFilter?.phraseReadyBars ?? null;
   const choose = (facts: HotMixFacts | null) => {
-    const analysisOf = (t: Candidate) => (hotMix ? { ...analysisFor(t), bpm: facts!.tempoOf(t) } : analysisFor(t));
+    const side = rankTarget ? 'track' : 'head';
+    const analysisOf = (t: Candidate) => (hotMix ? { ...analysisFor(t, false, side), bpm: facts!.tempoOf(t) } : analysisFor(t, false, side));
     let mixable = longEnough;
     let tempoRelaxed = false;
     if (tempoWindow) {
@@ -921,7 +922,7 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
         : null,
       candidates: candidates.map(c => {
         // A Hot Mix pick shows the Hot Mix resolver's tempo, or none.
-        const a = analysisFor(c, mixPick);
+        const a = analysisFor(c, mixPick, rankTarget ? 'track' : 'head');
         // Omitted, not false, when unaired can't be proven.
         const neverAired = unairedFlag(c, airedNow);
         // Join tags/analysis from the library store: Subsonic-sourced candidates
@@ -961,7 +962,7 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
       context: ctx,
       // The expected predecessor: the criteria judge the transition from it.
       current: currentTrack ? (() => {
-        const ca = analysisFor(currentTrack, mixPick);
+        const ca = analysisFor(currentTrack, mixPick, rankTarget ? 'track' : 'tail');
         const crec = currentTrack.id ? library.get(currentTrack.id) : null;
         return {
           title: currentTrack.title,

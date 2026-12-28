@@ -9,7 +9,8 @@
 // whole-track reading: tempo segments, the bar line, and the quality figures a
 // grid policy trusts or refuses on. Computing it here from stored timestamps
 // reads every grid already measured, with no analyzer change and no schema
-// version. Nothing on air reads it yet (fitted-grid.ts computes it on read).
+// version. fitted-grid.ts computes it on read for
+// DJ Hot Mix; the Hybrid BPM check (#2867) reads its tempo (fitGridTempo).
 //
 // The fit is pinned to the microsecond on the segments against a frozen set of
 // beat lists and the answers a Python reference fit gave for them
@@ -188,7 +189,7 @@ function foldSparseGrid(a: number, p: number, ks: number[], ts: number[], tol: n
   return { a: f2.a, p: f2.p, ks: good.map(([k]) => k), ts: good.map(([, t]) => t) };
 }
 
-function mergeResumedGrids(segs: FitSegment[], tol: number): FitSegment[] {
+function mergeResumedGrids(segs: FitSegment[], tol: number, joinAcrossMusic = false): FitSegment[] {
   let out: FitSegment[] = [];
   for (const s of segs) {
     let joined = false;
@@ -198,7 +199,7 @@ function mergeResumedGrids(segs: FitSegment[], tol: number): FitSegment[] {
     for (let gi = out.length - 1; gi >= 0; gi--) {
       const g = out[gi];
       if (gi < out.length - 1) between += out[gi + 1].hits;
-      if (between >= g.hits + s.hits) continue;
+      if (!joinAcrossMusic && between >= g.hits + s.hits) continue;
       if (Math.abs(s.period / g.period - 1) > GRID_SAME_TEMPO) continue;
       const k = (s.anchor - g.anchor) / g.period;
       const kr = roundHalfEven(k);
@@ -257,6 +258,7 @@ export function fitGrid(
   beats: readonly number[],
   downbeats: readonly number[] | null,
   tolS = GRID_TOLERANCE_MS / 1000,
+  joinAcrossMusic = false,
 ): GridFit | null {
   const b = [...beats].sort((x, y) => x - y);
   const n = b.length;
@@ -309,7 +311,7 @@ export function fitGrid(
     }
     i = lastHit > start ? lastHit + 1 : start + 1;
   }
-  segs = mergeResumedGrids(segs, tolS);
+  segs = mergeResumedGrids(segs, tolS, joinAcrossMusic);
   const residuals: number[] = [];
   for (const s of segs) {
     for (const t of s.ts) residuals.push(Math.abs(t - (s.anchor + roundHalfEven((t - s.anchor) / s.period) * s.period)));
@@ -409,6 +411,28 @@ export function fitWholeTrackGrid(g: {
   const m = fit.segments[fit.mainSegment];
   if (g.kickBeats && m && sameKickLine(g.kickBeats, lineOf(m))) ans = { ...ans, kickBeats: { segment: fit.mainSegment, hits: g.kickBeats.hits } };
   return ans;
+}
+
+// The tempo reading the Hybrid BPM check compares a Basic Track BPM with
+// (hybrid-track-observation.ts): the same fit, its longest segment's tempo and
+// how much of the track runs at it. Catalogue BPM never moves a beat or bar.
+// It keeps the join its limits were chosen on, which may drop more beats than
+// the two parts hold (`joinAcrossMusic`): without it, about 4 % more grids pass
+// those limits, mostly of played music whose tempo drifts.
+export function fitGridTempo(beatsMs: readonly number[], durationMs: number) {
+  const fit = durationMs > 0 ? fitGrid(beatsMs.map((ms) => ms / 1000), null, undefined, true) : null;
+  if (!fit) return null;
+  const segments = fit.segments.map((s) => {
+    const periodUs = roundHalfEven(s.periodS * 1_000_000);
+    return { bpm: 60_000_000 / periodUs, spanMs: s.lastK * periodUs / 1000 };
+  });
+  const main = segments.reduce((a, s) => s.spanMs > a.spanMs ? s : a);
+  const bpm = roundTo(main.bpm, 2);
+  const steadyMs = segments.reduce((sum, s) => sum + (Math.abs(s.bpm / bpm - 1) <= 0.04 ? s.spanMs : 0), 0);
+  return {
+    bpm, coverage: roundTo(fit.coverage, 3), steadyShare: Math.min(1, steadyMs / durationMs),
+    segmentCount: segments.length, mainShare: main.spanMs / durationMs,
+  };
 }
 
 // The drop for a grid in the half-bar case, measured on the audio: the beat

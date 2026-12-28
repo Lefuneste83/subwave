@@ -90,15 +90,19 @@ function say(kind: TaggerEventKind, text: string): void {
 
 // A pure read: the counts are the stored figure (beat-grid-coverage.ts),
 // never counted here.
+export function beatGridBackfillBusy() {
+  return job?.status === 'running' || job?.status === 'cancelling';
+}
+
 export function beatGridStatus() {
-  const transitions = settings.get().transitions;
-  const newStyle = transitions.stemsEnabled !== false && transitions.stemsStyle === 'new-style';
+  const stemMixes = settings.get().transitions.stemMixes;
   return {
     enabled: wholeBeatGridEnabled(), shadow: wholeBeatGridShadow(), paused: settings.get().audio.beatGridBackgroundPaused,
     retaggedCount: transitionRefreshDueCount(),
+    pickTimeHybrid: settings.get().audio.pickTimeHybrid,
     pickTimeDevice: settings.get().audio.beatGridPickTimeDevice,
-    prepareCues: newStyle && transitions.newStyleStemBeats === true,
-    prepareBlend: newStyle && transitions.newStyleStemBlends === true,
+    prepareCues: stemMixes,
+    prepareBlend: stemMixes,
     counts: beatGridCounts(), barLinesOwed: countedBarLinesOwed(), job: job && { ...job, elapsedMs: (job.endedAt ?? Date.now()) - job.startedAt },
   };
 }
@@ -133,14 +137,9 @@ export function startBeatGridBackfill(
   const selected = selectedTrackIds ? [...new Set(selectedTrackIds)] : null;
   const selectedScan = selected !== null;
   // No cue table yet (a busy first open, schema.ts ensureStemBeatsCues): no
-  // cue work, as with Stem Beats off; the grids are still prepared.
-  const prepareCues = settings.get().transitions.stemsEnabled !== false
-    && settings.get().transitions.stemsStyle === 'new-style'
-    && settings.get().transitions.newStyleStemBeats === true
-    && stemBeatsCuesReady(db);
-  const prepareBlend = settings.get().transitions.stemsEnabled !== false
-    && settings.get().transitions.stemsStyle === 'new-style'
-    && settings.get().transitions.newStyleStemBlends === true;
+  // cue work, as with stem mixes off; the grids are still prepared.
+  const prepareBlend = settings.get().transitions.stemMixes;
+  const prepareCues = prepareBlend && stemBeatsCuesReady(db);
   if (((selectedScan && !retaggedOnly) || cuesOnly) && !prepareCues && !halfBarDropsOnly) return false;
   const cueMissing = `(${currentGrid}) AND g.status = 'ready'
     AND NOT ${currentCuesSql()}`;
@@ -405,10 +404,8 @@ export function startBeatGridBackfill(
             break;
           }
           if (cuesOnly) {
-            if (settings.get().transitions.stemsEnabled === false
-                || settings.get().transitions.stemsStyle !== 'new-style'
-                || settings.get().transitions.newStyleStemBeats !== true) {
-              throw new Error('Stem Beats was turned off.');
+            if (!settings.get().transitions.stemMixes) {
+              throw new Error('Stem mixes were turned off.');
             }
             const info = getTrackLite(id);
             if (info?.bpm == null || info.bpm < 90 || info.bpm > 180 || !stemBeatsDanceGenres(info.genres)) {
@@ -490,9 +487,7 @@ export function startBeatGridBackfill(
             const info = getTrackLite(id);
             if (info?.bpm == null || info.bpm < 90 || info.bpm > 180 || !stemBeatsDanceGenres(info.genres)) {
               run.cueSkipped++;
-            } else if (settings.get().transitions.stemsEnabled === false
-              || settings.get().transitions.stemsStyle !== 'new-style'
-              || settings.get().transitions.newStyleStemBeats !== true) {
+            } else if (!settings.get().transitions.stemMixes) {
               run.cueSkipped++;
             } else if (cueAnalyzerUnavailable) {
               run.cueSkipped++;

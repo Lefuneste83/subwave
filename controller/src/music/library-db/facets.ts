@@ -16,7 +16,6 @@
 //             outro_json carries the loudness curve from v3)
 //   clap      the CLAP audio vector (track_audio_vectors)
 //   vocal     vocal_ranges_json (+ the outro's tail vocal ranges)
-//   stems     stems_at (the stem-cache attempt stamp)
 //   edges     edge_lead_ms, edge_tail_ms, decoded_duration_ms
 //   structure per-bar kick/bass/mid/high/melody on the beat grid (opt-in,
 //             its own table: library-db/structure.ts)
@@ -53,7 +52,7 @@ import {
   STRUCTURE_FACET_VERSION, STRUCTURE_SOURCE_SELECT, deriveStructureRow, ensureStructureTable, type StructureSourceRow,
 } from './structure.js';
 
-export const FACETS = ['head', 'loudness', 'tail', 'clap', 'vocal', 'stems', 'edges', 'grid', 'structure', 'year'] as const;
+export const FACETS = ['head', 'loudness', 'tail', 'clap', 'vocal', 'edges', 'grid', 'structure', 'year'] as const;
 export type Facet = (typeof FACETS)[number];
 // The facets the audio analyzer produces. An analysis failure (analyze_fail_count,
 // analyze_error) counts against these only: it says nothing about a MusicBrainz
@@ -113,7 +112,6 @@ export const FACET_VERSIONS: Readonly<Record<Facet, number>> = {
   tail: 3,
   clap: 1,
   vocal: 2,
-  stems: 1,
   edges: 1,
   grid: GRID_FACET_VERSION,
   structure: STRUCTURE_FACET_VERSION,
@@ -261,7 +259,6 @@ export interface FacetSourceRow extends StructureSourceRow {
   has_outro: number;         // outro_json IS NOT NULL
   outro_has_vocals: number;  // outro_json carries a "vocalRanges" key
   has_vocal: number;         // vocal_ranges_json IS NOT NULL ('[]' is measured, counts)
-  has_stems: number;         // stems_at IS NOT NULL
   loudness_version: number;  // COALESCE(loudness_version, 1): which measurement loudness_lufs is
   has_loudness_curve?: number; // loudness_curve_json IS NOT NULL (the whole-file pass's curve, or its unavailable marker)
   has_fine_levels?: number;  // fine_levels is set (the same pass's 25 ms levels, or their unavailable marker)
@@ -289,7 +286,6 @@ export const FACET_SOURCE_SELECT =
    outro_json IS NOT NULL                             AS has_outro,
    COALESCE(instr(outro_json, '"vocalRanges"'), 0) > 0 AS outro_has_vocals,
    vocal_ranges_json IS NOT NULL                      AS has_vocal,
-   stems_at IS NOT NULL                               AS has_stems,
    COALESCE(loudness_version, 1)                      AS loudness_version,
    loudness_curve_json IS NOT NULL                    AS has_loudness_curve,
    typeof(fine_levels) <> 'null'                      AS has_fine_levels,
@@ -398,8 +394,6 @@ export function deriveFacetRows(
     if (headOnly) ok('vocal', 'head-only', FACET_VERSIONS.vocal - 1);
     else ok('vocal');
   }
-
-  if (row.has_stems) ok('stems');
 
   if (row.has_edges) ok('edges');
 
@@ -653,7 +647,8 @@ export function facetDerivationStamp(): string {
   // Adding a facet (year, grid, structure) changes FACET_VERSIONS, which
   // re-derives on its own; with no grid stored yet that re-derive leaves every
   // row as it was (a stored grid without trusted bars gains a settled
-  // `structure / no-bars` row).
+  // `structure / no-bars` row). Removing one does too: the stems facet's rows
+  // (#2661) went in that re-derive.
   return JSON.stringify({ revision: 7, analysis: ANALYSIS_VERSION, facets: FACET_VERSIONS });
 }
 
@@ -796,10 +791,9 @@ export function restampFacetRows(id: string, at: string): void {
 // An unmeasured tail's row goes: only the analysis it explained is cleared.
 // Without keepVocal a placed tail (v2) survives too, its columns kept by
 // clearAnalysis; an end-of-file one goes with its columns.
-export function clearFacetRows(opts: { keepVocal?: boolean; clearStems?: boolean } = {}): void {
+export function clearFacetRows(opts: { keepVocal?: boolean } = {}): void {
   const facets: Facet[] = ['head', 'clap'];
   if (!opts.keepVocal) facets.push('vocal');
-  if (opts.clearStems) facets.push('stems');
   const d = requireDb();
   d.prepare(
     `DELETE FROM track_facet_status

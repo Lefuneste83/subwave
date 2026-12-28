@@ -3,7 +3,9 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type WaveSurfer from 'wavesurfer.js';
 import { AudioLines, AudioWaveform } from 'lucide-react';
-import { useStationFeed } from '../../../hooks/useStationFeed';
+import { useLiteMode } from '../../../hooks/useLiteMode';
+import { restSlot } from '../../../lib/restFrames';
+import { useAdminStationFeed } from '../AdminStationFeed';
 import { adminResponse } from '../../../lib/admin-query';
 import { useAdminAuth } from '../../../lib/adminAuth';
 import { createColorProbe, mix, resolveCssColor, watchTheme, type Rgb } from '../../../lib/theme-rgb';
@@ -17,7 +19,7 @@ import desk from './DeskRecord.module.css';
 import { LiveStemPreview } from './LiveStemPreview';
 import { EventMarkers, type PlacedMarker, type TimedMarker } from './EventMarkers';
 import { deskSwaps, showsRecord } from './desk-dial';
-import { SETTLE_WAIT_MS, incomingTint, lanesCloseAt, lanesOpenAt, plainChangeWords, settleTimes, spanZoom, stemChangeWords } from './desk-view';
+import { SETTLE_WAIT_MS, incomingTint, lanesCloseAt, lanesOpenAt, lanesShown, plainChangeWords, settleTimes, spanZoom, stemChangeWords, type ViewPick } from './desk-view';
 import { Placed } from './Placed';
 import { useDeskNow } from './useDeskNow';
 import { stemSourceSeconds, stemDetailVisible, stemPairKey, stemStyle, type StemName, type StemTransition } from './stem-preview';
@@ -247,8 +249,9 @@ const DeckSegment = memo(function DeckSegment({ id, adminFetch, color, pxPerSec,
 export default function NowPlayingWaveform({ children }: {
   children: (onAir: ReactNode) => ReactNode;
 }) {
-  const { nowPlaying, trackStartedAt, leadMs, session, state } = useStationFeed();
+  const { nowPlaying, trackStartedAt, leadMs, session, state } = useAdminStationFeed();
   const { adminFetch, hydrated, needsAuth } = useAdminAuth();
+  const { lite } = useLiteMode();
   const [viewportElement, setViewportElement] = useState<HTMLDivElement | null>(null);
   const waveformTimeline = useRef<HTMLDivElement>(null);
   const eventTimeline = useRef<HTMLDivElement>(null);
@@ -272,7 +275,7 @@ export default function NowPlayingWaveform({ children }: {
   const [hotStem, setHotStem] = useState<StemName | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
   /** The view the operator picked for one pair, over the desk's own timing. */
-  const [viewPick, setViewPick] = useState<{ pair: string; lanes: boolean } | null>(null);
+  const [viewPick, setViewPick] = useState<ViewPick | null>(null);
   const currentId = nowPlaying?.subsonic_id;
   const events = useVisualEvents().data;
   const deckAudioRef = useRef(events?.deckAudio);
@@ -517,10 +520,15 @@ export default function NowPlayingWaveform({ children }: {
     const maxScroll = Math.max(0, timelineWidth - viewportWidth);
     const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
     let lastTransform = '';
-    const tick = () => {
+    let slot = -1;
+    const tick = (now: number) => {
+      frame = requestAnimationFrame(tick);
+      // The playhead creeps along at some 15 px a second; only a hand on it is quicker.
+      if (!syncing && restSlot(now) === slot) return;
+      slot = restSlot(now);
       // The offset goes on after the reduced-motion step, or a drag would move a second at a time.
       const liveElapsed = currentStartedAt
-        ? deckElapsedSeconds((Date.now() - currentStartedAt) / 1000, motionPreference.matches) + syncOffsetMs / 1000 : 0;
+        ? deckElapsedSeconds((Date.now() - currentStartedAt) / 1000, lite || motionPreference.matches) + syncOffsetMs / 1000 : 0;
       const { snappedSeconds, playheadPercent } = waveformSnapPosition(liveElapsed, syncing ? viewSeconds.current : undefined, historySeconds);
       viewSeconds.current = snappedSeconds;
       const scrollLeft = Math.min(sidePadding + (trimmedHistorySeconds + historySeconds + snappedSeconds) * pxPerSec, maxScroll);
@@ -532,11 +540,10 @@ export default function NowPlayingWaveform({ children }: {
         lastTransform = transform;
       }
       playhead.current?.style.setProperty('left', `${playheadPercent}%`);
-      frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [currentStartedAt, viewportElement, viewportWidth, timelineWidth, pxPerSec, sidePadding, trimmedHistorySeconds, historySeconds, syncOffsetMs, syncing]);
+  }, [currentStartedAt, viewportElement, viewportWidth, timelineWidth, pxPerSec, sidePadding, trimmedHistorySeconds, historySeconds, syncOffsetMs, syncing, lite]);
 
   const markers = useMemo(() => {
     if (!currentStartedAt || !currentDuration) return [];
@@ -587,7 +594,7 @@ export default function NowPlayingWaveform({ children }: {
   const settleFrom = changeEnd.current.at + SETTLE_WAIT_MS;
   const openAt = stemWindow ? lanesOpenAt(stemWindow.startAt) : 0;
   const closeAt = stemWindow ? lanesCloseAt(stemWindow.endAt) : 0;
-  const now = useDeskNow([openAt, closeAt, ...settleTimes(settleFrom)], syncOffsetMs);
+  const now = useDeskNow([openAt, stemWindow?.startAt ?? 0, stemWindow?.endAt ?? 0, closeAt, ...settleTimes(settleFrom)], syncOffsetMs, stemWindow?.startAt);
 
   const tint = currentStartedAt > 0 ? incomingTint(now, settleFrom) : 0;
   const songColors = useMemo(() => ({ out: cssRgb(colors.out), in: cssRgb(colors.in), onAir: cssRgb(mix(colors.out, colors.in, tint)) }), [colors, tint]);
@@ -602,7 +609,7 @@ export default function NowPlayingWaveform({ children }: {
   const pairKey = stemTransition ? stemPairKey(stemTransition) : null;
   const lanesReady = detailVisible && !!recordStem && !!pairKey && !!stemWindow && now < closeAt;
   // By itself, but never out from under an operator who is syncing by ear.
-  const lanesOpen = lanesReady && (viewPick?.pair === pairKey ? viewPick.lanes : now >= openAt && !syncing && !syncOpen);
+  const lanesOpen = lanesReady && lanesShown(viewPick, pairKey, now, openAt, syncing || syncOpen);
   const blending = !!stemWindow && stemStartConfirmed && now >= stemWindow.startAt && now < stemWindow.endAt;
 
   // Just before the views change places, aim the zoom at the blend, so the
@@ -621,9 +628,11 @@ export default function NowPlayingWaveform({ children }: {
     void element.offsetWidth;
     element.toggleAttribute('data-aiming', false);
     element.toggleAttribute('data-lanes', lanesOpen);
-    // Only as the view changes: a zoom under way keeps the aim it started with.
+    // Only as the view changes: a zoom under way keeps the aim it started with. And
+    // on a new element: the queue card moves the desk once its seam read lands
+    // (SeamCard), and the new stage has to be told which view is showing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lanesOpen]);
+  }, [lanesOpen, viewportElement]);
 
   const pairTracks = [state.current, ...state.history, ...state.upcoming, nowPlaying];
   const songOf = (id: string | undefined) => pairTracks.find(track => track?.subsonic_id === id);
@@ -635,9 +644,9 @@ export default function NowPlayingWaveform({ children }: {
   if (transition) seam.current = { id: comingId, label: transition.armed ? transition.label : null, at: transition.airedAt };
   const known = seam.current.id === comingId ? seam.current : null;
   const incomingSong = songOf(recordStem?.incomingId);
-  const change = recordStem && swaps && now < (stemWindow?.endAt ?? Infinity)
-    ? stemChangeWords(recordStem, swaps, stemWindow && currentStartedAt > 0 ? (now - stemWindow.startAt) / 1000 : null, stemStartConfirmed,
-      songOf(recordStem.outgoingId)?.title || 'The last song', { title: incomingSong?.title || 'the next song', song: nameOf(incomingSong) || 'the next song' }, hotStem)
+  const change = recordStem && now < (stemWindow?.endAt ?? Infinity)
+    ? stemChangeWords(recordStem, stemWindow && currentStartedAt > 0 ? (now - stemWindow.startAt) / 1000 : null, stemStartConfirmed,
+      songOf(recordStem.outgoingId)?.title || 'The last song', nameOf(incomingSong) || 'the next song')
     : plainChangeWords(comingId ? nameOf(songOf(comingId)) || 'the next song' : null, known?.label ?? null, known?.at ? (known.at - now) / 1000 : null);
 
   const onError = useMemo(() => () => setMessage('Could not load one of the current queue recordings.'), [setMessage]);
@@ -691,7 +700,7 @@ export default function NowPlayingWaveform({ children }: {
     <div className={recordShown ? desk.row : undefined}>
       {recordShown && <DeskRecord onAirId={currentId} onAirAt={currentStartedAt} crossSec={crossSec} settleFrom={settleFrom}
         stem={recordStem} swaps={swaps} startAt={currentStartedAt > 0 ? stemWindow?.startAt ?? null : null} sure={stemStartConfirmed}
-        syncOffsetMs={syncOffsetMs} hot={hotStem} onHot={setHotStem} />}
+        incoming={incomingSong?.title || 'the next song'} syncOffsetMs={syncOffsetMs} hot={hotStem} onHot={setHotStem} />}
       <div className="min-w-0 space-y-2">
         <div className="flex h-5 min-w-0 items-baseline justify-between gap-3 whitespace-nowrap">
           <span className="min-w-0 truncate text-[13px] text-ink">
@@ -778,7 +787,7 @@ export default function NowPlayingWaveform({ children }: {
         <p className={styles.changeDetail}>{message || change.detail}</p>
       </div>
       {lanesReady && pairKey && <button type="button" className={styles.viewToggle} aria-label={lanesOpen ? 'Show waveform' : 'Show parts'}
-        onClick={() => setViewPick({ pair: pairKey, lanes: !lanesOpen })}>
+        onClick={() => setViewPick({ pair: pairKey, lanes: !lanesOpen, early: now < openAt })}>
         {lanesOpen ? <AudioLines size={15} aria-hidden="true" /> : <AudioWaveform size={15} aria-hidden="true" />}
         <span className="max-sm:hidden">{lanesOpen ? 'Show waveform' : 'Show parts'}</span>
       </button>}

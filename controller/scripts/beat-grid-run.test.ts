@@ -67,7 +67,8 @@ const server = await listen(async (req, res) => {
   const id = idIn(String(payload.url ?? payload.path ?? ''));
   const facet = payload.facets?.[0] as string | undefined;
   if (!facet) {
-    asked.push({ facet: 'analysis', id });
+    // A new track is also asked for its Librosa Track, Head and Tail tempos (#2643).
+    asked.push({ facet: payload.compare_librosa_tempos ? 'librosa' : 'analysis', id });
     return send({ ok: true, bpm: 120, key: '8A', intro_ms: 1000, confidence: 0.9, loudness_lufs: -10, peak_db: -1 });
   }
   asked.push({ facet, id });

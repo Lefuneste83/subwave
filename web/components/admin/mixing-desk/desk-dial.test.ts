@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deskDial, deskSwaps, leaning, partLine, showsRecord } from './desk-dial';
+import { deskDial, deskDialLine, deskSwaps, leaning, partLine, showsRecord } from './desk-dial';
 import { STEM_NAMES, type StemTransition } from './stem-preview';
 
 // Song B enters four seconds into the clip and takes over at twelve.
@@ -65,4 +65,16 @@ test('the record stands only where a stem mix can air, or while a planned one pl
   assert.equal(showsRecord(false, blend()), true, 'switched off with a change still to come');
   assert.equal(showsRecord(null, null), false, 'no answer yet: it never flashes up on a station without stems');
   assert.equal(showsRecord(undefined, null), true, 'an older controller does not say');
+});
+
+test('the caption says what the rings show, or what the picked one does', () => {
+  const change = blend(11);
+  const say = (at: number | null, sure: boolean, hot: 'vocals' | null = null) =>
+    deskDialLine(change, deskSwaps(change), at, sure, 'Late Tram', hot);
+  assert.equal(say(null, false), 'Stem Blend ready');
+  assert.equal(say(-84, false), 'Stem Blend in about 1:24');
+  assert.equal(say(1, true), 'Late Tram coming in');
+  assert.equal(say(1, true, 'vocals'), 'Vocals change in 10 s');
+  assert.match(say(9, true), /^\d of 4 parts on Late Tram$/);
+  assert.equal(say(15, true), 'All on Late Tram');
 });

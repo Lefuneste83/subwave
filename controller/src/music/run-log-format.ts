@@ -249,7 +249,7 @@ export interface ReplacedCheck {
   changeTimes: { complete: boolean; futureDated: number } | null;
   replaced: number;
   stems?: { removed: number; failed: number; offline?: string };
-  accepted?: { count: number; resent: number };
+  accepted?: { count: number };
   held?: number;
 }
 
@@ -265,8 +265,7 @@ export function replacedFilesLine(c: ReplacedCheck): string {
         (c.stems?.removed ? `, ${fmtCount(c.stems.removed)} stem set${c.stems.removed === 1 ? '' : 's'} dropped` : '') +
         (c.stems?.failed ? `, ${fmtCount(c.stems.failed)} stem folder${c.stems.failed === 1 ? '' : 's'} could not be removed` : '') +
         (c.stems?.offline ? ` (the stems share is offline: ${shorten(c.stems.offline, 80)})` : '') : '',
-      c.accepted?.count ? `${fmtCount(c.accepted.count)} accepted as they are — their analysis is kept` +
-        (c.accepted.resent ? `, ${fmtCount(c.accepted.resent)} with a new size ${c.accepted.resent === 1 ? 'gets its' : 'get their'} stems separated again` : '') : '',
+      c.accepted?.count ? `${fmtCount(c.accepted.count)} accepted as they are — their analysis is kept` : '',
     ].filter(Boolean).join('; ');
   } else what = c.changeTimes ? 'none since the last run' : 'none found';
   const notes = [
@@ -337,24 +336,9 @@ export function enrichSummary(s: EnrichSwitches & {
 }
 
 // An analysis step's result: the counts, then what it wrote.
-// Stem sets: how many the step asked for, how many came back saved, and how
-// many the analyzer could not write for want of the stems share.
-export interface StemsOutcome { asked: number; saved: number; shareMissing: number }
-
-export function analysisSummary(s: Counts & { products: Array<[string, number]>; stems?: StemsOutcome }): string {
+export function analysisSummary(s: Counts & { products: Array<[string, number]> }): string {
   const products = s.products.filter(([, n]) => n > 0).map(([what, n]) => `${fmtCount(n)} ${what}`);
-  const st = s.stems;
-  let shareNote = '';
-  if (st && st.asked > 0) {
-    const other = Math.max(0, st.asked - st.saved - st.shareMissing);
-    if (st.saved > 0 || other > 0) {
-      products.push(st.saved === st.asked ? `${fmtCount(st.saved)} stem set${st.saved === 1 ? '' : 's'} saved`
-        : `${fmtCount(st.saved)} of ${fmtCount(st.asked)} stem sets saved` +
-          (other ? ` (${fmtCount(other)} got no stems back from the analyzer)` : ''));
-    }
-    if (st.shareMissing > 0) shareNote = `; stems not saved for ${fmtCount(st.shareMissing)} (they wait for the stems share)`;
-  }
-  return countsSummary(s) + (products.length ? ` · ${products.join(', ')}` : '') + shareNote;
+  return countsSummary(s) + (products.length ? ` · ${products.join(', ')}` : '');
 }
 
 export function problemLine(kind: ProblemKind, text: string): string {
@@ -393,19 +377,16 @@ export const PRODUCT: Record<string, string> = {
   edges: 'silence at both ends',
   clap: 'sounds-like',
   vocal: 'vocals',
-  stems: 'stems',
   grid: 'beat grid',
   structure: 'phrase structure',
   year: 'original year',
 };
 
 // The model lane's step title, naming every product the one request covers.
-export function modelLaneTitle(w: { clap: boolean; vocal: boolean; stems: boolean }): string {
+export function modelLaneTitle(w: { clap: boolean; vocal: boolean }): string {
   const parts = ['Find the intro, outro, tempo and key'];
   if (w.clap) parts.push('sounds-like fingerprint (CLAP)');
-  if (w.vocal && w.stems) parts.push('vocals and stems for blends (Demucs)');
-  else if (w.vocal) parts.push('vocals (Demucs)');
-  else if (w.stems) parts.push('stems for blends (Demucs)');
+  if (w.vocal) parts.push('vocals (Demucs)');
   return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
@@ -556,27 +537,6 @@ export function modelProblem(p: { product: string; model: string; error: string 
   }
   return `${p.product} skipped: this analyzer is built without ${p.model}. ` +
     'Set ANALYZER_HEAVY=1 and recreate the analyzer, or run the -heavy AIO image.';
-}
-
-export const STEMS_MARKER_NAME = '.subwave-stems';
-
-// The worker answers a stems request whose cache root has no marker with
-// `unavailable` and a reason naming the marker (analyze_worker.py
-// analyze_facets); that is the analyzer's own view of the share, which can
-// differ from the controller's.
-export function isStemsShareMissing(reason: string | null | undefined): boolean {
-  return typeof reason === 'string' && reason.includes(STEMS_MARKER_NAME) && /marker/.test(reason);
-}
-
-export function stemsShareMissingProblem(root: string): string {
-  return `Stems not saved: the analyzer cannot see the stems share (${root} has no ${STEMS_MARKER_NAME} marker). ` +
-    'Mount the share on the analyzer host, then run Start tagging again.';
-}
-
-export function sharedStateProblem(trackCount: number, stateRoot: string): string {
-  return `Stems skipped for ${tracks(trackCount)}: the analyzer cannot read the station's state folder (${stateRoot}), ` +
-    'so its shared mount on the analyzer host is down or points elsewhere. ' +
-    'Mount it there and restart the analyzer; the tracks are asked again next run.';
 }
 
 export function analyzerUnreachableProblem(host: string | null): string {

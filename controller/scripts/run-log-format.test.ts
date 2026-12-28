@@ -101,17 +101,6 @@ test('problem lines are one mark and one sentence', () => {
   assert.equal(f.problemLine('error', 'first\nsecond'), '✖ first second');
 });
 
-test('stems share missing on the analyzer: cause, path and fix', () => {
-  assert.equal(
-    f.stemsShareMissingProblem('/var/sub-wave/stems'),
-    'Stems not saved: the analyzer cannot see the stems share (/var/sub-wave/stems has no .subwave-stems marker). ' +
-      'Mount the share on the analyzer host, then run Start tagging again.',
-  );
-  assert.equal(f.isStemsShareMissing('stems root has no .subwave-stems marker (share not mounted here?)'), true);
-  assert.equal(f.isStemsShareMissing('separation failed (see analyzer log)'), false);
-  assert.equal(f.isStemsShareMissing(undefined), false);
-});
-
 test('a model the analyzer failed to load names the model, its message shortened, and the fix', () => {
   const text = f.modelProblem({
     product: 'Sounds-like fingerprint', model: 'CLAP', backend: 'sidecar',
@@ -164,12 +153,12 @@ test('replaced files: one plain line, the counts behind it only in debug', () =>
     'Replaced files: 9 (same path, new audio) — their analysis is due again, 9 stem sets dropped',
   );
   assert.equal(
-    f.replacedFilesLine({ changeTimes: { complete: true, futureDated: 0 }, replaced: 0, accepted: { count: 3, resent: 1 } }),
-    'Replaced files: 3 accepted as they are — their analysis is kept, 1 with a new size gets its stems separated again',
+    f.replacedFilesLine({ changeTimes: { complete: true, futureDated: 0 }, replaced: 0, accepted: { count: 3 } }),
+    'Replaced files: 3 accepted as they are — their analysis is kept',
   );
   // Each signal is answered on its own, so one walk can clear and accept.
   assert.equal(
-    f.replacedFilesLine({ changeTimes: { complete: true, futureDated: 0 }, replaced: 2, stems: { removed: 1, failed: 0 }, accepted: { count: 5, resent: 0 } }),
+    f.replacedFilesLine({ changeTimes: { complete: true, futureDated: 0 }, replaced: 2, stems: { removed: 1, failed: 0 }, accepted: { count: 5 } }),
     'Replaced files: 2 (same path, new audio) — their analysis is due again, 1 stem set dropped; 5 accepted as they are — their analysis is kept',
   );
   assert.equal(
@@ -283,19 +272,12 @@ test('an analysis scope says where its tracks come from', () => {
   assert.equal(f.scopeProducts({ tracks: 29, pool: 149, needs: [] }), '29 of 149 tracks in the library');
 });
 
-test('the model lane result counts the stem sets saved', () => {
+test('the model lane result names what it wrote', () => {
   assert.equal(
-    f.analysisSummary({ done: 240, failed: 0, products: [['sounds-like', 240], ['vocals', 240]], stems: { asked: 240, saved: 240, shareMissing: 0 } }),
-    '240 done, 0 failed · 240 sounds-like, 240 vocals, 240 stem sets saved',
+    f.analysisSummary({ done: 240, failed: 0, products: [['sounds-like', 240], ['vocals', 239], ['none', 0]] }),
+    '240 done, 0 failed · 240 sounds-like, 239 vocals',
   );
-  assert.equal(
-    f.analysisSummary({ done: 240, failed: 0, products: [], stems: { asked: 240, saved: 230, shareMissing: 0 } }),
-    '240 done, 0 failed · 230 of 240 stem sets saved (10 got no stems back from the analyzer)',
-  );
-  assert.equal(
-    f.analysisSummary({ done: 149, failed: 0, products: [['vocals', 149]], stems: { asked: 149, saved: 0, shareMissing: 149 } }),
-    '149 done, 0 failed · 149 vocals; stems not saved for 149 (they wait for the stems share)',
-  );
+  assert.equal(f.analysisSummary({ done: 1, failed: 0, products: [] }), '1 done, 0 failed');
 });
 
 test('a step that ran alongside another reports its own work time and says so', () => {
