@@ -2,7 +2,8 @@
 // what the seams and the picks read, for the new tracks that lack it. When it
 // runs and what it takes is beat-grid-run-policy.ts; the measuring is
 // the Backfill's own (whole-beat-grid.ts prepareWholeBeatGrid for a track
-// without a grid, prepareHalfBarDrop for a stored one), a track at a time.
+// without a grid, prepareHalfBarDrop for a stored one), one lane per analyzer
+// worker (beat-grid-backfill-policy.ts backfillLanes, the Backfill's rule).
 //
 // It runs in the run's own process, so the run's pidfile lock covers it (the
 // controller's background grids, pick-time stems and Backfill stand aside), and
@@ -18,10 +19,12 @@
 // ends it at once. The step never fails the run.
 
 import { setImmediate as yieldTurn, setTimeout as delay } from 'node:timers/promises';
+import { config } from '../config.js';
 import * as analyzer from './analyzer.js';
 import { asLibraryRun } from './analyzer-bulk.js';
 import { failureCountsAgainstTrack } from './analyze-capability.js';
 import { createQuietWait, savedSettings } from './analyze.js';
+import { backfillLanes } from './beat-grid-backfill-policy.js';
 import { GRID_LIBRARY_ROWS_SQL, MISSING_GRID_SQL } from './beat-grid-coverage.js';
 import { gridJobButton, gridRunDecision, olderLine, planGridRun, runScopeLine, waitingLine, type GridRunItem } from './beat-grid-run-policy.js';
 import { isHeld, servedFilter } from './held-rows.js';
@@ -84,9 +87,10 @@ function olderWithoutGrid(): number {
 
 type Outcome = { kind: 'measured' | 'skipped' } | { kind: 'failed' | 'unavailable'; reason: string };
 
-async function measureOne(item: GridRunItem, structures: boolean): Promise<Outcome> {
+async function measureOne(item: GridRunItem, structures: boolean, bulk: boolean): Promise<Outcome> {
   for (let tries = 1; ; tries++) {
-    const r = await (item.kind === 'grid' ? prepareWholeBeatGrid(item.id, 'gpu') : prepareHalfBarDrop(item.id, 'beat-grid', structures))
+    const r = await (item.kind === 'grid' ? prepareWholeBeatGrid(item.id, 'gpu', false, 'beat-grid', undefined, { bulk })
+      : prepareHalfBarDrop(item.id, 'beat-grid', structures, { bulk }))
       .catch(() => ({ outcome: 'failed' as const, reason: 'Analysis request failed.' }));
     if (r.outcome === 'conflict') {
       if ((r.code === 'grid-busy' || r.code === 'stems-busy') && tries < BUSY_TRIES) {
@@ -127,8 +131,10 @@ export async function measureForHotMix({ limit }: { limit?: number } = {}): Prom
     }
     if (!plan.items.length) return null;
     stats.scope = plan.items.length;
-    say('info', runScopeLine(plan));
-    await asLibraryRun(() => measureAll(plan.items, structures, stats));
+    await analyzer.refreshCapabilities().catch(() => {});
+    const lanes = Math.min(backfillLanes(config.analyzer.concurrency, analyzer.sidecarConcurrency()), plan.items.length);
+    say('info', runScopeLine(plan, lanes));
+    await asLibraryRun(() => measureAll(plan.items, structures, stats, lanes));
   } catch (err) {
     stats.stopped = err instanceof Error ? err.message : String(err);
   }
@@ -139,9 +145,12 @@ export async function measureForHotMix({ limit }: { limit?: number } = {}): Prom
   return stats;
 }
 
-async function measureAll(items: readonly GridRunItem[], structures: boolean, stats: GridRunStats): Promise<void> {
+async function measureAll(items: readonly GridRunItem[], structures: boolean, stats: GridRunStats, lanes: number): Promise<void> {
   const quiet = createQuietWait(LABEL);
   const nonce = db.getDbNonce();
+  let next = 0;
+  let done = 0;
+  // Failures in a row, in the order the answers came, over every lane.
   let inARow = 0;
   let evidenceOff = false;
   // Failures not yet counted: an answer proves they were about their files.
@@ -150,37 +159,23 @@ async function measureAll(items: readonly GridRunItem[], structures: boolean, st
     for (const f of pending) db.recordGridRunFailure(f.item.id, f.item.subject, f.reason);
     pending = [];
   };
-  for (const [i, item] of items.entries()) {
-    reportProgress({ phase: 'analyze', label: LABEL, done: i, total: items.length, errors: stats.failed || undefined });
-    await quiet({ done: i, total: items.length });
-    const now = gridRunDecision(await savedSettings());
-    if (!now.run) stats.stopped = now.why ?? 'no show has Hot Mix on any more';
-    else if (nonce !== db.getDbNonce()) stats.stopped = 'the library changed';
-    if (stats.stopped) break;
-    if (isHeld(item.id) || (evidenceOff && item.kind === 'evidence')) {
-      stats.skipped++;
-      continue;
-    }
-    const r = await measureOne(item, structures);
+  const settle = (item: GridRunItem, r: Outcome) => {
     if (r.kind === 'unavailable') {
       if (item.kind === 'grid') {
-        stats.stopped = r.reason;
-        break;
+        stats.stopped ??= r.reason;
+        return;
       }
       // An analyzer without the drop or the kicks can still measure grids.
-      evidenceOff = true;
       stats.skipped++;
-      say('warning', `Stored beat grids are skipped this run: ${r.reason}`);
+      if (!evidenceOff) say('warning', `Stored beat grids are skipped this run: ${r.reason}`);
+      evidenceOff = true;
     } else if (r.kind === 'failed') {
       stats.failed++;
       inARow++;
       console.log(`[analyze] ${item.id} not measured for Hot Mix: ${r.reason}`);
       if (failureCountsAgainstTrack(inARow)) pending.push({ item, reason: r.reason });
       else pending = [];
-      if (inARow >= MAX_FAILURE_RUN) {
-        stats.stopped = `${MAX_FAILURE_RUN} tracks in a row failed; the last: ${r.reason}`;
-        break;
-      }
+      if (inARow >= MAX_FAILURE_RUN) stats.stopped ??= `${MAX_FAILURE_RUN} tracks in a row failed; the last: ${r.reason}`;
     } else {
       inARow = 0;
       countPending();
@@ -195,6 +190,31 @@ async function measureAll(items: readonly GridRunItem[], structures: boolean, st
         if (!due && structures) db.clearNewTrack(item.id);
       } else stats.skipped++;
     }
-  }
+  };
+  // A lane that throws stops the others, and the step ends with its error once
+  // each has finished the track in hand.
+  let failure: unknown = null;
+  const going = () => !stats.stopped && failure === null && next < items.length;
+  const lane = async () => {
+    try {
+      while (going()) {
+        reportProgress({ phase: 'analyze', label: LABEL, done, total: items.length, errors: stats.failed || undefined });
+        await quiet({ done, total: items.length });
+        const now = gridRunDecision(await savedSettings());
+        if (!now.run) stats.stopped ??= now.why ?? 'no show has Hot Mix on any more';
+        else if (nonce !== db.getDbNonce()) stats.stopped ??= 'the library changed';
+        // Another lane may have ended the step, or taken the last track, meanwhile.
+        if (!going()) return;
+        const item = items[next++];
+        if (isHeld(item.id) || (evidenceOff && item.kind === 'evidence')) stats.skipped++;
+        else settle(item, await measureOne(item, structures, lanes > 1));
+        done++;
+      }
+    } catch (err) {
+      failure ??= err;
+    }
+  };
+  await Promise.all(Array.from({ length: lanes }, lane));
+  if (failure !== null) throw failure;
   countPending();
 }

@@ -254,11 +254,13 @@ export function startBeatGridBackfill(
       run.total = ids.length;
       log?.('analyze', halfBarDropsOnly ? `Bar-line measurement: ${run.total} grid(s) wanting a drop, their kicks${structures ? ' or their bar structure' : ' (this analyzer does not measure the bar structure; update the analyzer image)'}` : `${cuesOnly ? 'Stem Beats cue preparation' : selectedScan ? 'Selected transition prep' : 'Transition-data backfill'}: ${run.total} track(s)${prepareCues && !cuesOnly ? ' with Stem Beats cue preparation' : ''}${prepareBlend && !cuesOnly ? ' with Stem Blend grid support' : ''}`);
       // Fork: one lane per configured analyzer worker (beat-grid-backfill-policy.ts),
-      // for the plain grid backfill only. A run with cue work (Stem Beats), a
-      // selection or a retagged refresh keeps upstream's one-track-at-a-time loop.
+      // for the plain grid backfill and the bar-line run, a list of tracks
+      // included. A run with cue work (Stem Beats), any other selection or a
+      // retagged refresh keeps upstream's one-track-at-a-time loop.
       const plainGrids = !prepareCues && !cuesOnly && !selectedScan && !retaggedOnly && !halfBarDropsOnly;
-      if (plainGrids) await refreshCapabilities().catch(() => {});
-      const lanes = plainGrids ? backfillLanes(config.analyzer.concurrency, sidecarConcurrency()) : 1;
+      const wide = plainGrids || halfBarDropsOnly;
+      if (wide) await refreshCapabilities().catch(() => {});
+      const lanes = wide ? backfillLanes(config.analyzer.concurrency, sidecarConcurrency()) : 1;
       logEvent('beatGrid.backfillStarted', { total: ids.length, lanes, refresh, ...(damaged ? { damagedHeld: damaged } : {}) });
       say('info', `${ids.length.toLocaleString('en')} track${ids.length === 1 ? '' : 's'} to ${halfBarDropsOnly ? 'measure bar lines for' : cuesOnly ? 'prepare cues for' : refresh ? 're-measure' : 'measure'}, ${lanes} at a time.`);
       if (damaged) {
@@ -315,7 +317,59 @@ export function startBeatGridBackfill(
         report(id, result, performance.now() - started);
         return 'done';
       };
-      if (lanes > 1) {
+      // One track of the bar-line run, the same answers as `measure`.
+      const measureBars = async (id: string): Promise<'again' | 'done'> => {
+        if (isHeld(id)) { run.skipped++; say('info', `Skipped · ${nameOf(id)} · held back by a library walk`); return 'done'; }
+        const track = trackNames.get(id) as { title: string | null; artist: string | null } | undefined;
+        const label = [track?.title, track?.artist].filter(Boolean).join(' — ') || id;
+        const started = performance.now();
+        const result = await prepareHalfBarDrop(id, 'beat-grid', structures, { bulk: lanes > 1 })
+          .catch(() => ({ outcome: 'failed' as const, reason: 'Half-bar drop request failed.' }));
+        if (result.outcome === 'conflict' && (result.code === 'grid-busy' || result.code === 'stems-busy')) {
+          run.waiting = true;
+          await delay(waitMs);
+          return 'again';
+        }
+        if (result.outcome === 'unavailable') throw new Error(result.reason);
+        if (result.outcome === 'measured') {
+          run.ready++;
+          const clear = result.drop != null && halfBarDropClear(result.drop);
+          if (clear) run.clearDrops++;
+          if (result.kicks) run.kicksMeasured++;
+          if (result.structure?.status === 'ok') run.structuresMeasured++;
+          const dropText = result.drop == null ? null
+            : `${result.drop.jumpDb == null ? 'none found' : `${result.drop.jumpDb} dB`}${clear ? ', bar line placed' : ', bars stay held'}`;
+          const kickText = result.kicks ? `kicks on ${result.kicks.hits.length} beats` : null;
+          const structureText = result.structure == null ? null
+            : result.structure.status === 'ok' ? `structure of ${result.structure.bars.kick.length} bars` : `no bar structure (${result.structure.reason})`;
+          const phaseText = result.phase == null ? null : result.phase.ok ? 'percussion phase' : `no percussion phase (${result.phase.reason})`;
+          const said = [dropText, kickText, structureText, phaseText].filter(Boolean).join('; ');
+          log?.('analyze', `Bar line for ${label}: ${said}`);
+          say('success', `Bar line · ${nameOf(id)} · ${said}`);
+        } else if (result.outcome === 'failed') {
+          run.failed++;
+          log?.('warn', `Bar line failed for ${label}: ${result.reason}`);
+          say('warning', `Bar line failed · ${nameOf(id)} · ${result.reason}`);
+        } else {
+          run.skipped++;
+          log?.('analyze', `Bar line skipped for ${label}${'reason' in result ? `: ${result.reason}` : ''}`);
+          say('info', `Bar line skipped · ${nameOf(id)}${'reason' in result ? ` · ${result.reason}` : ''}`);
+        }
+        logEvent('beatGrid.halfBarDrop', {
+          trackId: id, elapsedMs: Math.round(performance.now() - started), outcome: result.outcome,
+          beatMs: 'drop' in result ? result.drop?.beatMs ?? null : null,
+          jumpDb: 'drop' in result ? result.drop?.jumpDb ?? null : null,
+          kickBeats: 'kicks' in result ? result.kicks?.hits.length ?? null : null,
+          structure: 'structure' in result ? result.structure?.status ?? null : null,
+          percussionPhase: 'phase' in result ? result.phase?.ok ?? null : null,
+          reason: 'reason' in result ? result.reason : null,
+        });
+        // Alone, it leaves the analyzer a gap; lanes stand aside at the gate.
+        if (lanes === 1 && run.status === 'running') await delay(yieldMs);
+        return 'done';
+      };
+      if (lanes > 1 || halfBarDropsOnly) {
+        const one = halfBarDropsOnly ? measureBars : measure;
         let next = 0;
         // The first lane to fail stops them all, and the run fails with its error.
         let failure: unknown = null;
@@ -326,7 +380,7 @@ export function startBeatGridBackfill(
               if (!(await gate())) { await delay(waitMs); continue; }
               if (!going() || next >= ids.length) return;
               const id = ids[next++];
-              while (going() && (await measure(id)) === 'again') {
+              while (going() && (await one(id)) === 'again') {
                 while (going() && !(await gate())) await delay(waitMs);
               }
             }
@@ -355,54 +409,6 @@ export function startBeatGridBackfill(
           const track = trackNames.get(id) as { title: string | null; artist: string | null } | undefined;
           const label = [track?.title, track?.artist].filter(Boolean).join(' — ') || id;
           const started = performance.now();
-          if (halfBarDropsOnly) {
-            let result: Awaited<ReturnType<typeof prepareHalfBarDrop>>;
-            do {
-              result = await prepareHalfBarDrop(id, 'beat-grid', structures)
-                .catch(() => ({ outcome: 'failed' as const, reason: 'Half-bar drop request failed.' }));
-              if (result.outcome !== 'conflict' || (result.code !== 'grid-busy' && result.code !== 'stems-busy')) break;
-              run.waiting = true;
-              await delay(waitMs);
-            } while (run.status === 'running');
-            run.waiting = false;
-            if (run.status !== 'running' && result.outcome === 'conflict') break;
-            if (result.outcome === 'unavailable') throw new Error(result.reason);
-            if (result.outcome === 'measured') {
-              run.ready++;
-              const clear = result.drop != null && halfBarDropClear(result.drop);
-              if (clear) run.clearDrops++;
-              if (result.kicks) run.kicksMeasured++;
-              if (result.structure?.status === 'ok') run.structuresMeasured++;
-              const dropText = result.drop == null ? null
-                : `${result.drop.jumpDb == null ? 'none found' : `${result.drop.jumpDb} dB`}${clear ? ', bar line placed' : ', bars stay held'}`;
-              const kickText = result.kicks ? `kicks on ${result.kicks.hits.length} beats` : null;
-              const structureText = result.structure == null ? null
-                : result.structure.status === 'ok' ? `structure of ${result.structure.bars.kick.length} bars` : `no bar structure (${result.structure.reason})`;
-              const phaseText = result.phase == null ? null : result.phase.ok ? 'percussion phase' : `no percussion phase (${result.phase.reason})`;
-              const said = [dropText, kickText, structureText, phaseText].filter(Boolean).join('; ');
-              log?.('analyze', `Bar line for ${label}: ${said}`);
-              say('success', `Bar line · ${nameOf(id)} · ${said}`);
-            } else if (result.outcome === 'failed') {
-              run.failed++;
-              log?.('warn', `Bar line failed for ${label}: ${result.reason}`);
-              say('warning', `Bar line failed · ${nameOf(id)} · ${result.reason}`);
-            } else {
-              run.skipped++;
-              log?.('analyze', `Bar line skipped for ${label}${'reason' in result ? `: ${result.reason}` : ''}`);
-              say('info', `Bar line skipped · ${nameOf(id)}${'reason' in result ? ` · ${result.reason}` : ''}`);
-            }
-            logEvent('beatGrid.halfBarDrop', {
-              trackId: id, elapsedMs: Math.round(performance.now() - started), outcome: result.outcome,
-              beatMs: 'drop' in result ? result.drop?.beatMs ?? null : null,
-              jumpDb: 'drop' in result ? result.drop?.jumpDb ?? null : null,
-              kickBeats: 'kicks' in result ? result.kicks?.hits.length ?? null : null,
-              structure: 'structure' in result ? result.structure?.status ?? null : null,
-              percussionPhase: 'phase' in result ? result.phase?.ok ?? null : null,
-              reason: 'reason' in result ? result.reason : null,
-            });
-            if (run.status === 'running') await delay(yieldMs);
-            break;
-          }
           if (cuesOnly) {
             if (!settings.get().transitions.stemMixes) {
               throw new Error('Stem mixes were turned off.');

@@ -13,6 +13,8 @@
 //     track measured so far;
 //   - three failures leave a track out, a long run of them ends the step without
 //     blaming the tracks;
+//   - one lane per analyzer worker, each track once, for the step and for the
+//     bar-line run; an analyzer that names no pool gets one track at a time;
 //   - the shipped CLIs, `analyze-library.ts` and its --re-analyze.
 // Run: npm test -- beat-grid-run
 import assert from 'node:assert/strict';
@@ -21,6 +23,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
 import { hats, wavOf } from './test-utils/hats.js';
@@ -46,6 +49,10 @@ let served: string[] = [];
 let allBroken = false;
 // Runs before a grid is answered; `false` leaves the request unanswered.
 let onGrid: ((id: string) => void | false) | null = null;
+// The workers /health names (null: an older analyzer), and the requests in hand.
+let pool: number | null = null;
+let inHand = 0;
+let mostInHand = 0;
 const idIn = (s: string) => /(?:new|old|bad|live|walk)-\d+/.exec(decodeURIComponent(s))?.[0] ?? '?';
 const server = await listen(async (req, res) => {
   const url = req.url ?? '/';
@@ -62,7 +69,7 @@ const server = await listen(async (req, res) => {
     return send({ 'subsonic-response': { status: 'ok', album: { id: 'album', name: 'Album', artist: 'Fixture', song } } });
   }
   if (url.includes('/rest/')) return send({ 'subsonic-response': { status: 'failed', error: { code: 0, message: 'fixture' } } });
-  if (url === '/health') return send({ ok: true, engines: ['analyze'], analyze_bar_structure_capable: true });
+  if (url === '/health') return send({ ok: true, engines: ['analyze'], analyze_bar_structure_capable: true, ...(pool && { analyze_concurrency: pool }) });
   const payload = JSON.parse(Buffer.concat(chunks).toString() || '{}');
   const id = idIn(String(payload.url ?? payload.path ?? ''));
   const facet = payload.facets?.[0] as string | undefined;
@@ -72,6 +79,9 @@ const server = await listen(async (req, res) => {
     return send({ ok: true, bpm: 120, key: '8A', intro_ms: 1000, confidence: 0.9, loudness_lufs: -10, peak_db: -1 });
   }
   asked.push({ facet, id });
+  mostInHand = Math.max(mostInHand, ++inHand);
+  if (pool) await delay(40);
+  inHand--;
   const answer = (data: object) => send({ ok: true, facets: { [facet]: { status: 'ok', data } } });
   if (facet === 'bar_structure') return answer({ bar_structure: structureOf(payload.bar_structure_grid.segments[0].downbeatMs) });
   if (facet === 'half_bar_drop') return answer({ half_bar_drop: { beatMs: 129 * 500, jumpDb: 20 } });
@@ -84,7 +94,7 @@ const server = await listen(async (req, res) => {
 });
 Object.assign(process.env, {
   STATE_DIR: state, ANALYZE_URL: server.url, NAVIDROME_URL: server.url, NAVIDROME_USER: 'fixture', NAVIDROME_PASS: 'fixture',
-  LIQUIDSOAP_HOST: '127.0.0.1', LIQUIDSOAP_PORT: '1',
+  LIQUIDSOAP_HOST: '127.0.0.1', LIQUIDSOAP_PORT: '1', ANALYZE_CONCURRENCY: '4',
 });
 for (const k of ['ANALYZE_DOWNBEATS', 'ANALYZE_AUDIO_EMBEDDING', 'ANALYZE_VOCAL_ACTIVITY', 'ANALYZE_QUIET_ONLY']) delete process.env[k];
 process.env.ANALYZE_WHOLE_FILE = '0';
@@ -126,6 +136,8 @@ test.beforeEach(async () => {
   served = [];
   allBroken = false;
   onGrid = null;
+  pool = null;
+  mostInHand = 0;
   await audio({ wholeTrackBeatGrids: true, beatGridBackgroundPaused: false });
 });
 test.after(async () => {
@@ -268,6 +280,76 @@ test('a long run of failures ends the step and counts against no track', async (
   assert.equal(r?.failed, MAX_FAILURE_RUN);
   assert.match(r!.stopped!, /in a row failed/);
   assert.equal(db.gridRunFailures().size, 0);
+});
+
+const newIds = (n: number, name = 'new') => Array.from({ length: n }, (_, i) => `${name}-${100 + i}`);
+
+test('one lane per analyzer worker, each track once; without a pool, one at a time', async () => {
+  await walkIn(...newIds(4));
+  const alone = await logged(() => measureForHotMix());
+  assert.deepEqual([alone.result?.measured, mostInHand], [4, 1]);
+  assert.match(alone.log, /One track at a time/);
+
+  wipe();
+  asked.length = 0;
+  pool = 3;
+  await walkIn(...newIds(8));
+  const { result: r, log } = await logged(() => measureForHotMix());
+  assert.deepEqual([r?.scope, r?.measured, r?.failed, r?.stopped], [8, 8, 0, null]);
+  assert.equal(mostInHand, 3);
+  assert.match(log, /3 tracks at a time/);
+  assert.deepEqual(measuredFor('beat_grid').sort(), newIds(8), 'no track twice');
+  for (const id of newIds(8)) assert.ok(db.barStructureRow(id)?.phase, id);
+  assert.deepEqual(db.newTrackIds(), []);
+});
+
+test('in lanes, Hot Mix turned off or a long run of failures still ends the step', async () => {
+  pool = 3;
+  await walkIn(...newIds(9));
+  onGrid = () => hotMix(false);
+  const off = await measureForHotMix();
+  assert.match(off!.stopped!, /no show has Hot Mix on/);
+  assert.equal(gridIds().length, off!.measured, 'the tracks in hand are kept');
+  assert.ok(off!.measured >= 1 && off!.measured <= 3, `${off!.measured}`);
+
+  wipe();
+  onGrid = null;
+  hotMix(true);
+  await walkIn(...newIds(MAX_FAILURE_RUN + 10, 'bad'));
+  allBroken = true;
+  const r = await measureForHotMix();
+  assert.ok(r!.failed >= MAX_FAILURE_RUN && r!.failed < MAX_FAILURE_RUN + 3, `${r!.failed}`);
+  assert.match(r!.stopped!, /in a row failed/);
+  assert.equal(db.gridRunFailures().size, 0);
+});
+
+test('the bar-line run takes the same lanes, and a lane stands aside for pick-time stems', async () => {
+  const { beatGridStatus, startBeatGridBackfill } = await import('../src/music/beat-grid-backfill.js');
+  const { prepareHalfBarDrop } = await import('../src/music/whole-beat-grid.js');
+  const slot = await import('../src/music/analyzer-job-slot.js');
+  pool = 3;
+  await walkIn(...newIds(7));
+  await measureForHotMix();
+  db.requireDb().prepare('DELETE FROM track_bar_structures').run();
+  asked.length = 0;
+  mostInHand = 0;
+
+  assert.equal(slot.claimAnalyzerJob('pick-time-stems'), true);
+  try {
+    assert.equal((await prepareHalfBarDrop('new-100', 'beat-grid', true, { bulk: true })).outcome, 'conflict');
+    assert.deepEqual(asked, []);
+  } finally {
+    slot.releaseAnalyzerJob('pick-time-stems');
+  }
+
+  assert.equal(startBeatGridBackfill(0, false, () => false, newIds(7), false, undefined, false, false, true), true);
+  for (let i = 0; i < 250 && beatGridStatus().job?.status === 'running'; i++) await delay(20);
+  const job = beatGridStatus().job!;
+  assert.deepEqual([job.status, job.ready, job.structuresMeasured, job.failed], ['complete', 7, 7, 0]);
+  assert.equal(mostInHand, 3);
+  assert.deepEqual(measuredFor('bar_structure').sort(), newIds(7));
+  assert.deepEqual(measuredFor('beat_grid'), [], 'no beat is measured again');
+  assert.equal(slot.anyAnalyzerJobActive(), false);
 });
 
 // The shipped entry point, in its own process, as the controller spawns it.

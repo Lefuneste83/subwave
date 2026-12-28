@@ -64,10 +64,10 @@ const n = (v: number) => v.toLocaleString('en-GB');
 
 // Said before the first track, since an import into an empty library makes
 // every track new.
-export function runScopeLine(p: GridRunPlan): string {
+export function runScopeLine(p: GridRunPlan, lanes = 1): string {
   return `Measuring for Hot Mix (beat grid, bar lines, bar structure): ${n(p.items.length)} new track${p.items.length === 1 ? '' : 's'}` +
     (p.later ? `, ${n(p.later)} more on later runs` : '') +
-    '. One track at a time; Stop keeps what is done, and the next run goes on from there';
+    `. ${lanes > 1 ? `${lanes} tracks` : 'One track'} at a time; Stop keeps what is done, and the next run goes on from there`;
 }
 
 // Nothing measured, and why. The new tracks keep their marks.

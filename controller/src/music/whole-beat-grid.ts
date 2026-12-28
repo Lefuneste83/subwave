@@ -885,10 +885,15 @@ export async function prepareHalfBarDrop(
   trackId: string,
   job: 'beat-grid' | 'pick-time-grid' = 'beat-grid',
   structures = false,
+  // Fork: as in prepareWholeBeatGrid, one lane of a library run.
+  opts: { bulk?: boolean } = {},
 ): Promise<HalfBarDropPreparation> {
   if (!hotMixGridsEnabled()) return { outcome: 'unavailable', reason: 'Beat This is off.' };
+  const bulk = opts.bulk === true;
+  if (inFlightTracks.has(trackId)) return { outcome: 'conflict', code: 'grid-busy', reason: 'This track\'s beat grid is already being prepared.' };
+  if (bulk && (analyzerJobActive('pick-time-stems') || analyzerJobWaiting('pick-time-grid'))) return analyzerConflict();
   if (preparing) {
-    prioritizeAnalyzerJob(job);
+    if (!bulk) prioritizeAnalyzerJob(job);
     return { outcome: 'conflict', code: 'grid-busy', reason: 'An analysis job is already preparing a grid or cues.' };
   }
   const before = snapshot(trackId);
@@ -908,11 +913,15 @@ export async function prepareHalfBarDrop(
       && now?.encodingVersion === before.encodingVersion && now.gridJson === before.gridJson
       && (now.gridBlob === before.gridBlob || (!!now.gridBlob && !!before.gridBlob && now.gridBlob.equals(before.gridBlob)));
   };
-  preparing = true;
-  if (!claimAnalyzerJob(job)) {
-    preparing = false;
-    return analyzerConflict();
+  if (bulk) bulkInFlight++;
+  else {
+    preparing = true;
+    if (!claimAnalyzerJob(job)) {
+      preparing = false;
+      return analyzerConflict();
+    }
   }
+  inFlightTracks.add(trackId);
   try {
     const path = localAudioPath(before, trackId);
     let added: ReturnType<typeof evidenceOf> = {};
@@ -954,8 +963,12 @@ export async function prepareHalfBarDrop(
     if (!due && !structure && phase && !phase.ok) return { outcome: 'failed', reason: `No percussion phase: ${phase.reason}` };
     return { outcome: 'measured', drop: added.halfBarDrop ?? null, kicks: added.kickBeats ?? null, structure, phase };
   } finally {
-    preparing = false;
-    releaseAnalyzerJob(job);
+    inFlightTracks.delete(trackId);
+    if (bulk) bulkInFlight--;
+    else {
+      preparing = false;
+      releaseAnalyzerJob(job);
+    }
   }
 }
 

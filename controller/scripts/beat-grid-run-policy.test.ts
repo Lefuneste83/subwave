@@ -39,6 +39,7 @@ test('a track that failed three times on the same file is left out; a replaced f
 test('the run says how many new tracks it takes, and how many older ones it leaves to which button', () => {
   const p = planGridRun(Array.from({ length: 1202 }, (_, i) => item(`t${i}`)), new Map(), 1002);
   assert.match(runScopeLine(p), /: 1,002 new tracks, 200 more on later runs\. One track at a time; Stop keeps what is done/);
+  assert.match(runScopeLine(p, 4), /later runs\. 4 tracks at a time; Stop keeps what is done/);
   assert.match(runScopeLine(planGridRun([item('a')], new Map())), /: 1 new track\. /);
   const button = gridJobButton({});
   assert.equal(olderLine(12_000, button), '12,000 older tracks have no beat grid, so Hot Mix cannot pick them. ' +
