@@ -269,7 +269,7 @@ test('the Stems, Beat grids and Broadcast saves post disjoint fields, so none co
   const stems = stemsSavePayload(form).patch;
   const danger = dangerSavePayload(form).patch;
   const grids = beatGridsSavePayload(form).patch;
-  assert.deepEqual(Object.keys(stems.transitions).sort(), ['cacheNewStyleStems', 'pairDrain', 'stemMixes']);
+  assert.deepEqual(Object.keys(stems.transitions).sort(), ['cacheNewStyleStems', 'pairDrain', 'stemMixFirst', 'stemMixes']);
   assert.deepEqual(Object.keys(stems.audio).sort(), ['beatGridPickTimeDevice', 'stemCacheGb']);
   assert.deepEqual(Object.keys(danger.transitions).sort(), ['effects', 'equalPowerCrossfade', 'fadeAudibleEnd', 'fadeAudibleEndDb', 'tailFromCurve']);
   // Broadcast posts nothing under audio: the stem cache saves from Stems, the
@@ -310,12 +310,20 @@ test('pair-aware transitions hydrate on unless saved false, and save from the St
   assert.deepEqual(dirtyPaths(on, off, stems), ['transitions.pairDrain']);
 });
 
+test('Stem Blend is tried first unless Stem Beats is saved, and it saves from the Stems page', () => {
+  assert.equal(settingsForm({}).transitions.stemMixFirst, 'blend');
+  assert.equal(settingsForm({ transitions: { stemMixFirst: 'both' as 'beats' } }).transitions.stemMixFirst, 'blend');
+  const beats = settingsForm({ transitions: { stemMixFirst: 'beats' } });
+  assert.equal(stemsSavePayload(beats).patch.transitions.stemMixFirst, 'beats');
+  assert.deepEqual(dirtyPaths(beats, settingsForm({}), sectionById('stems')!.formKeys), ['transitions.stemMixFirst']);
+});
+
 test('stem mixes hydrate off unless saved true, and save from the Stems page alone', async () => {
   assert.equal(settingsForm({}).transitions.stemMixes, false);
   assert.equal(settingsForm({ transitions: { stemMixes: 'yes' as unknown as boolean } }).transitions.stemMixes, false);
   const on = settingsForm({ transitions: { stemMixes: true } });
   assert.equal(on.transitions.stemMixes, true);
-  assert.deepEqual(stemsSavePayload(on).patch.transitions, { stemMixes: true, pairDrain: true, cacheNewStyleStems: false },
+  assert.deepEqual(stemsSavePayload(on).patch.transitions, { stemMixes: true, stemMixFirst: 'blend', pairDrain: true, cacheNewStyleStems: false },
     'and none of the switches it replaced');
   assert.equal('stemMixes' in dangerSavePayload(on).patch.transitions, false);
   // Its dirty state and its errors belong to the Stems page.

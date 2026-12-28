@@ -5,7 +5,7 @@
 
 import { modelProblem } from './run-log-format.js';
 
-type AnalysisDimension = 'audio' | 'vocal' | 'stem';
+type AnalysisDimension = 'audio' | 'vocal';
 
 // Which backend is answering, so the retry advice names something that exists.
 // 'sidecar' has an analyzer container; 'local' (librosa venv, every AIO image)
@@ -56,18 +56,15 @@ export interface CapabilityDecision {
 }
 
 // What the dimension gives the station, and the model it needs, in the
-// operator's terms. Vocal ranges and the stem cache are the same Demucs
-// separation, so they fail together.
+// operator's terms.
 const PRODUCT: Record<AnalysisDimension, string> = {
   audio: 'Sounds-like fingerprint',
   vocal: 'Vocals',
-  stem: 'Stems for blends',
 };
 
 const MODEL: Record<AnalysisDimension, string> = {
   audio: 'CLAP',
   vocal: 'Demucs',
-  stem: 'Demucs',
 };
 
 // The notice is the run log's model problem (run-log-format.ts modelProblem):
@@ -87,7 +84,7 @@ export function backfillDecision(x: CapabilityInputs): CapabilityDecision {
 }
 
 // Tracks pulled in only because their CLAP vector is missing skip the baseline
-// acoustic pass. Any baseline/vocal/stem scope membership keeps the full path;
+// acoustic pass. Any baseline or vocal scope membership keeps the full path;
 // audioBackfill is explicit so ordinary analysis never becomes embedding-only.
 export function analysisModeForTrack(
   id: string,

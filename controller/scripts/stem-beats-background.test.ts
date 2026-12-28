@@ -34,16 +34,15 @@ process.env.LIQUIDSOAP_HOST = '127.0.0.1';
 process.env.LIQUIDSOAP_PORT = '1';
 
 const settings = await import('../src/settings.js');
-const { updateReplacedStems } = await import('./test-utils/legacy-stems.js');
 const { claimAnalyzerJob, releaseAnalyzerJob } = await import('../src/music/analyzer-job-slot.js');
 const { queue } = await import('../src/broadcast/queue.js');
 const { config } = await import('../src/config.js');
 
 await settings.load();
-await updateReplacedStems({
+await settings.update({
   personas: settings.get().personas.map(p => ({ ...p, djMode: true })),
   audio: { wholeTrackBeatGrids: true },
-  transitions: { pairDrain: true, stemsEnabled: true, stemsStyle: 'new-style', newStyleStemBeats: true, newStyleStemBlends: false },
+  transitions: { pairDrain: true, stemMixes: true },
 });
 
 // Liquidsoap's poll: consume next.txt as it lands.
@@ -78,7 +77,8 @@ let renders: { out: string; in: string; settle: (value: Render | null) => void }
 let plan: Record<string, unknown> | null = readyPlan();
 let booth: string[] = [];
 
-beforeEach(() => {
+beforeEach(async () => {
+  await settings.update({ transitions: { stemMixFirst: 'blend' } });
   renders = [];
   plan = readyPlan();
   booth = [];
@@ -144,6 +144,42 @@ test('a pair Stem Blend can mix renders no Stem Beats in the background', async 
   assert.equal(x.stemBlend?.kind, 'stem-blend');
 });
 
+test('Stem Beats first: a pair both suit renders it in the background, and never a Blend', async () => {
+  await settings.update({ transitions: { stemMixFirst: 'beats' } });
+  q._stemBlendSuits = () => true;
+  let blends = 0;
+  q._renderBlend = async () => { blends++; return null; };
+  const x = await queuePair();
+  renders[0].settle(fakeRender());
+  await until(() => x.sent, 'X to be sent');
+  assert.equal(x.stemBlend?.kind, 'stem-beats');
+  assert.deepEqual([renders.length, blends], [1, 0]);
+});
+
+test('Stem Beats first: a render that fails leaves the pair its Stem Blend', async () => {
+  await settings.update({ transitions: { stemMixFirst: 'beats' } });
+  q._stemBlendSuits = () => true;
+  q._renderBlend = async () => ({ clipPath: path.join(stateRoot, 'blend.wav'), outCueSec: 200, inCueSec: 20, clipSec: 30 });
+  const x = await queuePair();
+  renders[0].settle(null);
+  await until(() => x.sent, 'X to be sent');
+  assert.equal(x.stemBlend?.kind, 'stem-blend');
+  assert.equal(renders.length, 1);
+});
+
+test('Stem Beats first, without time for a whole render: the pair gets its Stem Blend', async () => {
+  await settings.update({ transitions: { stemMixFirst: 'beats' } });
+  q._stemBlendSuits = () => true;
+  q._renderBlend = async () => ({ clipPath: path.join(stateRoot, 'blend.wav'), outCueSec: 200, inCueSec: 20, clipSec: 30 });
+  q.current.startedAt = new Date(Date.now() - 250_000).toISOString(); // 150 s left
+  await queue.push({ track: track('X') });
+  await queue.push({ track: track('Y') });
+  const [x] = q.upcoming;
+  await until(() => x.sent, 'X to be sent');
+  assert.equal(x.stemBlend?.kind, 'stem-blend');
+  assert.equal(renders.length, 0);
+});
+
 test('Stem Beats is still tried when a pair left to Stem Blend fails to render', async () => {
   q._stemBlendSuits = () => true;
   await queue.push({ track: track('X') });
@@ -201,6 +237,17 @@ test('a skip that leaves too little time stops the wait: the pair is sent and th
   assert.equal(renders.length, 1);
 });
 
+test('a skip pressed early in a long track stops the wait too, though that track\'s own clock has minutes left', async () => {
+  const x = await queuePair();
+  const skip = queue.commitBeforeSkip();
+  await until(() => x.sent, 'X to be sent without the render');
+  assert.equal(x.stemBlend, undefined);
+  const render = fakeRender();
+  renders[0].settle(render);
+  await until(() => !filesOf(render).some(existsSync), 'the late render\'s files to go');
+  await skip; // no mixer here, so it waits out its grace
+});
+
 test('the next pair\'s render waits for an abandoned one to free the analyzer, instead of being refused', async () => {
   // Like maybeRenderStemBeats: each render holds the analyzer slot until it settles.
   const claims: boolean[] = [];
@@ -253,7 +300,7 @@ test('a show-boundary cut is said once, by the drain, not again by the backgroun
   const boundaryMs = Date.now() + 600_000;
   const week: Record<number, (string | null)[]> = {};
   for (let d = 0; d < 7; d++) week[d] = Array(24).fill('long');
-  await updateReplacedStems({
+  await settings.update({
     timezone: 'UTC', fadeAtShowEnd: true, maxTrackSeconds: 0,
     shows: [{ id: 'long', name: 'Long Player', topic: 'ambient', personaId: previous.personas[0].id, fadeAtShowEnd: null }],
     schedule: week,
@@ -268,7 +315,7 @@ test('a show-boundary cut is said once, by the drain, not again by the backgroun
     const lines = booth.filter(line => line.includes('show boundary fade: "X"'));
     assert.equal(lines.length, 1, booth.join('\n'));
   } finally {
-    await updateReplacedStems({
+    await settings.update({
       fadeAtShowEnd: previous.fadeAtShowEnd, maxTrackSeconds: previous.maxTrackSeconds,
       shows: previous.shows, schedule: previous.schedule, scheduleOverride: previous.scheduleOverride ?? null,
     });

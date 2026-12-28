@@ -257,10 +257,10 @@ export async function walkNavidrome(
       .then(m => m.forgetStems(replaced))
       .catch((err: unknown) => ({ removed: 0, failed: replaced.length, offline: String((err as Error)?.message ?? err) }));
   }
-  let accepted: { count: number; resent: number } | undefined;
+  let accepted: { count: number } | undefined;
   if (toAccept.size > 0) {
-    const resent = db.acceptReplacedFiles(toAccept, new Map(fileChanges?.changes.map(c => [c.id, c.updatedAt])));
-    accepted = { count: toAccept.size, resent };
+    db.acceptReplacedFiles(toAccept, new Map(fileChanges?.changes.map(c => [c.id, c.updatedAt])));
+    accepted = { count: toAccept.size };
   }
   // One line per walk, whatever it found.
   step.note(F.replacedFilesLine({

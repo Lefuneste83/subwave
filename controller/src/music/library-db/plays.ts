@@ -1,6 +1,7 @@
 // Play history: what actually went to air, appended by the queue.
 
 import { requireDb, wideTrackColumns } from './handle.js';
+import { offMapWrite } from './map-token.js';
 import { rowToTrack } from './rows.js';
 import type { TrackRecord, TrackRow } from './types.js';
 import type { MixDropReason } from '../../schemas/transitions.js';
@@ -48,7 +49,7 @@ export type PlayWrite = Omit<PlayRecord, 'id' | 'transition' | 'transitionAsk' |
   & Partial<Pick<PlayRecord, 'transition' | 'transitionAsk' | 'transitionDrops' | 'transitionWhy'>>;
 
 export function recordPlay(p: PlayWrite): void {
-  requireDb().prepare(`
+  offMapWrite(() => requireDb().prepare(`
     INSERT INTO plays (track_id, title, artist, album, played_at, source, requested_by, show_id, show_name,
                        transition, transition_ask, transition_drops, transition_why)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -58,7 +59,7 @@ export function recordPlay(p: PlayWrite): void {
     p.transition ?? null, p.transitionAsk ?? null,
     p.transitionDrops?.length ? JSON.stringify(p.transitionDrops) : null,
     p.transitionWhy ?? null,
-  );
+  ));
 }
 
 // A stored drops column back to its array. A malformed value (a hand edit, a

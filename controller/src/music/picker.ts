@@ -153,20 +153,20 @@ function recordOffered(ids: Array<string | undefined>) {
 // Prefers the analyzer's numbers over the candidate's own ID3-derived fields
 // (#862), and carries the boundary keys (keyStart/keyEnd). In a DJ Hot Mix pick
 // (`hotMix`) the tempo is the Hot Mix resolver's (library.mixTempoFor).
-function analysisFor(t: Candidate, hotMix = false): { bpm: number | null; key: string | null; keyStart?: string | null; keyEnd?: string | null } {
-  return library.pickAnalysisFor(t, hotMix);
+function analysisFor(t: Candidate, hotMix: boolean, side: 'head' | 'tail' | 'track'): { bpm: number | null; key: string | null; keyStart?: string | null; keyEnd?: string | null } {
+  return library.pickAnalysisFor(t, hotMix, side);
 }
 
 // Soft re-rank, never a filter: random base nudged up for tempo/harmonic
 // compatibility and freshness. Key compares the pair the transition meets.
-function softRankByCompat(pool: Candidate[], current: { bpm: number | null; key: string | null; keyEnd?: string | null }, aired: AiredIndex, hotMix = false): Candidate[] {
+function softRankByCompat(pool: Candidate[], current: { bpm: number | null; key: string | null; keyEnd?: string | null }, aired: AiredIndex, programmeTarget: boolean, hotMix = false): Candidate[] {
   const now = Date.now();
   const hasAnchor = current.bpm != null || current.key != null;
   return pool
     .map((t) => {
       const compat = hasAnchor
         ? (() => {
-            const a = analysisFor(t, hotMix);
+            const a = analysisFor(t, hotMix, programmeTarget ? 'track' : 'head');
             return 0.4 * bpmCompat(current.bpm, a.bpm) + 0.3 * keyCompat(current.keyEnd ?? current.key, a.keyStart ?? a.key);
           })()
         : 0;
@@ -578,7 +578,7 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
   // and the predecessor's key, every tempo through the Hot Mix resolver.
   const tempoWindow = showFilter?.tempoWindow ?? null;
   const hotMix = !!tempoWindow;
-  const predecessorAnalysis = currentTrack?.id ? analysisFor(currentTrack, hotMix) : null;
+  const predecessorAnalysis = currentTrack?.id ? analysisFor(currentTrack, hotMix, 'tail') : null;
   const curAnalysis = rankTarget
     || hotMixRankTarget(tempoWindow, predecessorAnalysis)
     || { bpm: null, key: null };
@@ -593,7 +593,7 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
   if (tempoWindow) {
     const anchorKey = predecessorAnalysis ? (predecessorAnalysis.keyEnd ?? predecessorAnalysis.key) : null;
     const fit = nearestTempoFallback(longEnough, tempoWindow, (t) => {
-      const a = analysisFor(t, true);
+      const a = analysisFor(t, true, 'head');
       return { bpm: a.bpm, key: a.keyStart ?? a.key };
     }, anchorKey);
     mixable = fit.tracks;
@@ -601,7 +601,7 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
   }
   // Hot Mix's phrase-ready preference (music/phrase-ready-policy.ts): after the
   // soft re-rank, which it keeps within each tier, and before the cap.
-  const ranked = softRankByCompat(mixable, curAnalysis, library.lastAiredInfo(), hotMix);
+  const ranked = softRankByCompat(mixable, curAnalysis, library.lastAiredInfo(), !!rankTarget, hotMix);
   const phraseReadyBars = showFilter?.phraseReadyBars ?? null;
   const final = filterPickerCandidates(phraseReadyBars == null ? ranked : orderPhraseReady(ranked, phraseReadyBars).tracks, {
     recentIds,
@@ -907,7 +907,7 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
         : null,
       candidates: candidates.map(c => {
         // A Hot Mix pick shows the Hot Mix resolver's tempo, or none.
-        const a = analysisFor(c, mixPick);
+        const a = analysisFor(c, mixPick, rankTarget ? 'track' : 'head');
         // Omitted, not false, when unaired can't be proven.
         const neverAired = unairedFlag(c, airedNow);
         // Join tags/analysis from the library store: Subsonic-sourced candidates
@@ -947,7 +947,7 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
       context: ctx,
       // The expected predecessor: the criteria judge the transition from it.
       current: currentTrack ? (() => {
-        const ca = analysisFor(currentTrack, mixPick);
+        const ca = analysisFor(currentTrack, mixPick, rankTarget ? 'track' : 'tail');
         const crec = currentTrack.id ? library.get(currentTrack.id) : null;
         return {
           title: currentTrack.title,
