@@ -15,6 +15,7 @@
     "damaged-files": "tsx src/music/damaged-files-cli.ts",
     "structure-report": "tsx src/music/structure-report-cli.ts",
     "grid-apply": "tsx src/music/grid-apply-cli.ts",
+    "copy-structures": "tsx src/music/structure-copy-cli.ts",
     "beat-grid-encoding": "tsx src/music/beat-grid-encoding-cli.ts",
     "favourites": "tsx src/music/favourites-export.ts",
     "fitted-grid-report": "tsx scripts/fitted-grid-report.ts",

@@ -167,7 +167,8 @@ export const barStructureSchema = z.object({
   runs: z.array(z.tuple([z.number().int().nonnegative(), z.number().int().positive(), z.number().int().positive()])).min(1),
   kick: barLevelsSchema,
   kicks: z.array(z.number().int().min(0).max(4)),
-  beatKicks: z.array(z.number().int().min(0).max(15)),
+  // Absent on a structure copied from an older measurement (music/structure-copy.ts).
+  beatKicks: z.array(z.number().int().min(0).max(15)).optional(),
   bass: barLevelsSchema,
   mid: barLevelsSchema,
   high: barLevelsSchema,
@@ -175,7 +176,7 @@ export const barStructureSchema = z.object({
   melody: barLevelsSchema,
 }).refine(({ structure_version: _, runs, ...arrays }) => {
   const bars = runs.reduce((n, [, , count]) => n + count, 0);
-  return Object.values(arrays).every(a => a.length === bars);
+  return Object.values(arrays).every(a => a === undefined || a.length === bars);
 });
 export type BarStructure = z.infer<typeof barStructureSchema>;
 
