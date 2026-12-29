@@ -591,7 +591,6 @@ def _with_run(outcome, lenient_bytes=None):
 
 
 def t_whole_grid_decode_keeps_a_last_frame_error():
-    import subprocess
     sr = aw.BT_SR
     real = aw.subprocess.run
     try:
@@ -608,7 +607,7 @@ def t_whole_grid_decode_keeps_a_last_frame_error():
             try:
                 aw.whole_grid_pcm("x", header)
                 raise AssertionError("a mid-file decode error was kept")
-            except subprocess.CalledProcessError:
+            except RuntimeError:
                 pass
         # A header past where the audio ends (strict = lenient, header 1.2 s
         # later): the lenient decode decides, and the error is the last frame.
@@ -627,7 +626,7 @@ def t_whole_grid_decode_keeps_a_last_frame_error():
         note = {}
         try:
             aw.whole_grid_pcm("x", None, note)
-        except subprocess.CalledProcessError:
+        except RuntimeError:
             pass
         # (B47 follow-up: "x" is no MP3 the repair can read, and says so.)
         assert note == {"kind": "mid", "atMs": 4000, "endMs": 10_000, "reason": "unsupported"}, note
@@ -640,7 +639,7 @@ def t_whole_grid_decode_keeps_a_last_frame_error():
         try:
             aw.whole_grid_pcm("x", 500)
             raise AssertionError("an empty decode was kept")
-        except subprocess.CalledProcessError:
+        except RuntimeError:
             pass
     finally:
         aw.subprocess.run = real

@@ -164,6 +164,9 @@ export function pickerScope(partial: Partial<PickerScope> = {}): PickerScope {
 // builder, and the index-coverage flags the conditional tools gate on.
 type CollectOptions = {
   maxPerArtist?: number;
+  // Shared by the calls of one read that comes in parts, so the per-artist cap
+  // holds over all of them. Counts accepted tracks only.
+  artistCounts?: Map<string, number>;
   order?: 'source';
   // What the listener named: offered though it just played, whatever else the
   // run has shown, so the request path can refuse it by name.
@@ -278,6 +281,9 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
     // the anchor. No never-starve: a show that excludes its whole pool leaves
     // `seen` empty and the LLM pick is skipped, with the auto.m3u coast behind it.
     if (excludedIds) pool = pool.filter((s: any) => s?.id && !excludedIds.has(s.id));
+    // The caller's running artist count, as the last choice left it. A Hot Mix
+    // choice may run more than once, so it counts on a copy until it stands.
+    let artistCounts = opts.artistCounts;
     const choose = (facts: HotMixFacts | null) => {
       let list = pool;
       // Hot Mix: hard, after every other lock so the window judges only what could
@@ -322,12 +328,17 @@ export function buildPickerContext(scope: PickerScope): PickerContext {
         maxPerArtist: scope.episodeSource ? Infinity : opts.maxPerArtist ?? (playlistLock ? Infinity : 3),
         cap,
       };
-      const pick = (from: any[]) => filterPickerCandidates(from, rules);
+      const pick = (from: any[], relax = rules.allowTrackRelaxation) => {
+        if (facts && opts.artistCounts) artistCounts = new Map(opts.artistCounts);
+        return filterPickerCandidates(from, { ...rules, allowTrackRelaxation: relax, ...(artistCounts ? { artistCounts } : {}) });
+      };
       if (!tempoWindow) return pick(list);
-      return chooseSyncedFirst(list, facts!.syncedOf,
-        from => filterPickerCandidates(from, { ...rules, allowTrackRelaxation: false }), pick, syncedSeen.size > 0);
+      return chooseSyncedFirst(list, facts!.syncedOf, from => pick(from, false), from => pick(from), syncedSeen.size > 0);
     };
     const record = (accepted: any[], facts: HotMixFacts | null) => {
+      if (opts.artistCounts && artistCounts && artistCounts !== opts.artistCounts) {
+        for (const [artist, count] of artistCounts) opts.artistCounts.set(artist, count);
+      }
       const out: any[] = [];
       for (const s of accepted) {
         const score = s._similarity;
