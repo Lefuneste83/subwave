@@ -1,6 +1,7 @@
 // Try the fallback on unreachable hosts, quota/auth errors (#438), persistent
 // upstream overload (#671), rate limits that survived same-leg retries (#738),
-// missing/retired models, or a 5xx that survived same-leg retries (a leg that
+// missing/retired models, a gateway whose every route refused the request
+// (isRouteRefusal), or a 5xx that survived same-leg retries (a leg that
 // answered but cannot serve the call — e.g. a server with no model loaded),
 // and on a call that ran out of time (see "Timeouts" below).
 // A down primary is remembered for a sticky window so the next call does not
@@ -36,7 +37,7 @@ import { withAttemptScope } from './retry-policy.js';
 import { backupWorthSending } from './failover-policy.js';
 import { checkHold, holdTarget, isHeld, noteSuccess, noteTargetFailure, resetHoldsForTest, type HoldTarget } from './hold.js';
 import { record } from '../telemetry/log.js';
-import { isUnreachable, isQuotaOrAuthError, isUpstreamOverloaded, isRateLimited, isModelUnavailable, isServerExhausted, isGenerationControlError, isCallTimeout, isFirstAnswerCut } from './pure.js';
+import { isUnreachable, isQuotaOrAuthError, isUpstreamOverloaded, isRateLimited, isModelUnavailable, isRouteRefusal, isServerExhausted, isGenerationControlError, isCallTimeout, isFirstAnswerCut } from './pure.js';
 
 // The server a leg talks to, credentials and query stripped. Shared by the
 // generation guard's target id and the sticky window's key.
@@ -550,11 +551,12 @@ export async function withFailover<T>(
     const upstreamOverloaded = isUpstreamOverloaded(err);
     const rateLimited = isRateLimited(err);
     const modelGone = isModelUnavailable(err);
+    const routesRefused = isRouteRefusal(err);
     const serverExhausted = isServerExhausted(err);
     const timedOut = isCallTimeout(err);
     const backup = ((!isGenerationControlError(err) || timedOut)
       && !signal?.aborted
-      && (timedOut || isUnreachable(err) || quotaOrAuth || upstreamOverloaded || rateLimited || modelGone || serverExhausted))
+      && (timedOut || isUnreachable(err) || quotaOrAuth || upstreamOverloaded || rateLimited || modelGone || routesRefused || serverExhausted))
       ? fallbackLeg(kind)
       : null;
     // A caller's ceiling (`timeLeftMs`) can leave too little for a useful
@@ -575,6 +577,7 @@ export async function withFailover<T>(
       : quotaOrAuth ? 'refused (quota/auth)'
       : upstreamOverloaded ? 'upstream overloaded'
       : rateLimited ? 'rate limited'
+      : routesRefused ? 'refused by every route'
       : serverExhausted ? 'cannot serve (5xx after retries)'
       : 'unreachable';
     const detail = err?.statusCode || err?.cause?.statusCode || err?.code || err?.cause?.code || err?.name || 'unknown';

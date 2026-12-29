@@ -7,7 +7,12 @@
 // So a kind the producer invented, or a skill the operator disabled mid-show,
 // used to reach runCapability at the next feature beat. The plan is now narrowed
 // to the offered kinds when it is made, and runFeature re-checks the same menu
-// at air time, falling to straight talk.
+// at air time.
+//
+// A beat whose skill can't run falls to straight talk only when its topic needs
+// no data. One planned for a data skill stays silent: a host handed "bring back
+// a record of the artist on air" with no lookup behind it aired a record nobody
+// had played.
 //
 // Run: npm test -- programme-feature-kind
 
@@ -49,7 +54,7 @@ function fixtureFetch(): Response {
 const weekFor = (id: string) => Object.fromEntries(Array.from({ length: 7 }, (_, day) => [day, Array(24).fill(id)]));
 
 for (const enabled of [false, true]) {
-  test(`a planned kind that is ${enabled ? 'still on the menu runs' : 'disabled mid-show airs straight talk'}`, async (t) => {
+  test(`a planned kind that is ${enabled ? 'still on the menu runs' : 'disabled mid-show never runs'}`, async (t) => {
     t.mock.method(globalThis, 'fetch', async () => fixtureFetch());
     const logs: string[] = [];
     t.mock.method(queue, 'log', (_kind: string, msg: string) => { logs.push(String(msg)); });
@@ -85,3 +90,52 @@ for (const enabled of [false, true]) {
     }
   });
 }
+
+interface FailedBeat { data?: boolean; planned?: boolean; enabled?: boolean }
+
+// One feature beat whose skill cannot deliver: the model answers in prose and
+// never drives the tool, so the run fails or stands down.
+async function failedBeat(t: import('node:test').TestContext, name: string, { data = true, planned = true, enabled = true }: FailedBeat) {
+  const bodies: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init?: { body?: unknown }) => { bodies.push(String(init?.body ?? '')); return fixtureFetch(); });
+  const logs: string[] = [];
+  t.mock.method(queue, 'log', (_kind: string, msg: string) => { logs.push(String(msg)); });
+  const spoken: string[] = [];
+  t.mock.method(queue, 'announce', async (text: string) => { spoken.push(text); return { accepted: true, deferred: false, completed: Promise.resolve(true) }; });
+  const id = `s_${name.replaceAll('-', '_')}`;
+  const host = settings.get().personas[0];
+  await settings.update({
+    timezone: 'UTC', scheduleOverride: null, schedule: weekFor(id),
+    shows: [{ id, name: 'Feature show', topic: 'the margins of post-punk', personaId: host.id, programme: true, ...(planned ? {} : { segmentSkill: name }) }],
+    skills: { enabled: { [name]: enabled } }, tts: { enabled: false },
+    llm: { provider: 'openai-compatible', model: 'fixture-model', baseUrl: 'http://127.0.0.1:9/v1', pauseWhenEmpty: false, fallback: { enabled: false } },
+  } as never);
+  registry.replaceLoadedCapabilities([{ skill: name, kind: name, seeded: false, desc: 'A feature.', ...(data ? { toolFn: async () => ({ available: true }) } : {}) }] as never);
+  const ctx = await getFullContext(new Date()) as SessionContext;
+  session.start(ctx);
+  session.attachProgramme({ status: 'ok', plan: { angle: 'Angle', introNote: 'i', outroNote: 'o', features: planned ? [{ topic: 'Bring back a cold record', kind: name }] : [] }, beats: {}, introAiredAt: ctx.at } as never);
+  const out = await programme.runFeature(queue, ctx, { hourIndex: 0, now: new Date() });
+  return { out, spoken, logs, straightTalk: bodies.some((b) => b.includes('Talk it through in character')) };
+}
+
+for (const enabled of [true, false]) {
+  test(`a topic planned for a data skill stays silent when the skill ${enabled ? 'fails' : 'was disabled mid-show'}`, async (t) => {
+    const r = await failedBeat(t, `data-skill-${enabled}`, { enabled });
+    assert.equal(r.out, null);
+    assert.deepEqual(r.spoken, []);
+    assert.equal(r.straightTalk, false, 'the ungrounded writer is never asked');
+    assert.ok(r.logs.some((l) => l.includes('staying silent')), 'the booth log says why');
+  });
+}
+
+test('a skill with no data behind it still falls to straight talk', async (t) => {
+  const r = await failedBeat(t, 'prompt-only-skill', { data: false });
+  assert.equal(r.straightTalk || r.spoken.length > 0, true, 'the beat airs');
+  assert.equal(r.logs.some((l) => l.includes('staying silent')), false);
+});
+
+test('a pinned data skill with no planned topic talks about the show instead', async (t) => {
+  const r = await failedBeat(t, 'pinned-data-skill', { planned: false });
+  assert.equal(r.straightTalk, true);
+  assert.equal(r.spoken.length, 1);
+});

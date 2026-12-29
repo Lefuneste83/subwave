@@ -11,6 +11,8 @@ import type { SessionContext } from './session.js';
 import type { QueueApi } from './queue.js';
 import * as dj from '../llm/dj.js';
 import { runCapability, skillCatalog } from '../skills/_agent.js';
+import { requiresGrounding } from '../skills/abstain-policy.js';
+import { loadedCapabilities } from '../skills/registry.js';
 import { djCallsAllowed } from './listeners.js';
 import { autoVoiceAllowed } from './voice-policy.js';
 import { optionalSegmentsAllowed } from './dj-budget.js';
@@ -433,10 +435,21 @@ export async function featureTick(queue: QueueApi, ctx: SessionContext, now = ne
   }
 }
 
+// Whether this beat may still air as straight talk when its skill can't run.
+// Not when the producer planned the topic for a skill that writes from data
+// (requiresGrounding): "bring back a record of the artist on air", handed to a
+// host with no record, airs an invented one. With no planned topic the host has
+// only the show's own subject, which needs no data.
+function straightTalkCovers(kind: string | null, plannedTopic: string | undefined): boolean {
+  if (!kind || !plannedTopic) return true;
+  const cap = loadedCapabilities().find((c) => c.kind === kind || c.skill === kind);
+  return !requiresGrounding(cap as Parameters<typeof requiresGrounding>[0]);
+}
+
 // Gate-free feature core. Resolution order: the show's pinned segmentSkill,
 // else the plan's kind for this hour, both through the forced segment director
-// with the feature topic as the brief. Any miss falls to the straight-talk
-// floor so the beat still airs.
+// with the feature topic as the brief. A miss falls to the straight-talk floor,
+// except for a topic planned for a skill that writes from data: then the beat stays silent (null).
 export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourIndex = null, now = new Date(), automaticHostSpeech = false }: { hourIndex?: number | null; now?: Date; automaticHostSpeech?: boolean } = {}): Promise<string | null> {
   ctx = await prepareEpisodeContext(ctx);
   const show = settings.resolveActiveShow(now);
@@ -448,6 +461,8 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
   const topic = feature?.topic || show.topic || `the heart of "${show.name}"`;
   const pinned = String(show.segmentSkill || '').trim() || null;
   let kind = pinned || feature?.kind || null;
+  const straightTalk = straightTalkCovers(kind, feature?.topic);
+  const instead = straightTalk ? 'airing straight talk instead' : 'staying silent, since its topic needs that data';
   // A producer-chosen kind is re-checked against the menu the producer is
   // offered (featureKindMenu: enabled, ready, host-owned, cohost-eligible), at
   // air time: the plan lives in session.json for the whole episode, so a skill
@@ -458,7 +473,8 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
     const roster = settings.getOnAirRoster(now);
     const menu = featureKindMenu(roster.host, roster.guests.length > 0, preparationSkillAt(ctx));
     if (!menu.some((k) => k.kind === kind)) {
-      queue.log('scheduler', `Programme feature capability "${kind}" is not on this show's capability menu (disabled, not ready, or not the host's) — airing straight talk instead`);
+      queue.log('scheduler', `Programme feature capability "${kind}" is not on this show's capability menu (disabled, not ready, or not the host's) — ${instead}`);
+      if (!straightTalk) return null;
       kind = null;
     }
   }
@@ -477,12 +493,11 @@ export async function runFeature(queue: QueueApi, ctx: SessionContext, { hourInd
           automaticHostSpeech,
         });
         if (run.queued && run.text) return run.text;
-        // Skill stood down for want of usable data (#1412). The beat is still
-        // mandatory, so fall through to the straight-talk floor.
-        queue.log('scheduler', `Programme feature capability "${kind}" stood down (${run.reason || 'no usable data'}) — airing straight talk instead`);
+        queue.log('scheduler', `Programme feature capability "${kind}" stood down (${run.reason || 'no usable data'}) — ${instead}`);
       } catch (err) {
-        queue.log('error', `Programme feature capability "${kind}" failed (${(err as Error).message}) — airing straight talk instead`);
+        queue.log('error', `Programme feature capability "${kind}" failed (${(err as Error).message}) — ${instead}`);
       }
+      if (!straightTalk) return null;
     }
     // A press placed before a queued track that its row refused as the
     // capability placed it (placed-line.ts): the straight-talk floor would only
