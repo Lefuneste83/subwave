@@ -425,6 +425,9 @@ export function budgetMode(
 //                          same-leg retry gets first crack and only a persistent
 //                          overload reaches failover.
 //   isModelUnavailable   → fail over; permanent even with a transient status.
+//   isRouteRefusal       → fail over; a gateway tried its vendors and each one
+//                          refused the request, which says nothing about how
+//                          the backup will take it.
 //   isServerExhausted    → fail over; a 5xx that survived same-leg retries means
 //                          this leg cannot serve the call (bare-500 servers have
 //                          no wording for the message classifiers to match).
@@ -637,6 +640,23 @@ export function isModelUnavailable(err: ErrorLike | null | undefined): boolean {
   if (MODEL_GONE_RE.test(msg) || MODEL_ID_RETIRED_RE.test(msg) || ANTHROPIC_MODEL_NOT_FOUND_RE.test(msg)) return true;
   const status = err.statusCode ?? err.status ?? err.cause?.statusCode ?? err.cause?.status;
   return status === 404 && BARE_MODEL_ID_RE.test(msg);
+}
+
+// A gateway that sends one model id to several vendors, answering that none of
+// them took this request (Cheaper Inference: "No route for <id> accepted
+// 'reasoning_effort' in this request", "Every route for <id> rejected this
+// request as invalid"). It comes as a 400 and is intermittent: the same body
+// passes on the next call, whenever another vendor is up. So it is about the
+// routes of the moment, not proof of a bad request, and the backup can answer.
+// By wording, never by status or the `unsupported_parameter` code: a plain 400
+// is the request's own fault and would only fail twice.
+const ROUTE_REFUSAL_RE = /\b(?:no route for \S{1,120} accepted|every route for \S{1,120} (?:rejected|refused))\b/i;
+
+export function isRouteRefusal(err: ErrorLike | null | undefined): boolean {
+  if (!err) return false;
+  err = unwrapSdkError(err);
+  if (isGenerationControlError(err)) return false;
+  return ROUTE_REFUSAL_RE.test(providerMessage(err));
 }
 
 const AUTH_RE = /invalid[ _]?api[ _]?key|incorrect[ _]?api[ _]?key|unauthorized|authentication (failed|error)|forbidden|api key (not|is|was) /i;
