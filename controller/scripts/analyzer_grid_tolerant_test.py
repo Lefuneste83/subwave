@@ -203,7 +203,7 @@ def _case(encode, name, frames, tolerated):
         try:
             aw.whole_grid_pcm(bad, header_ms, note)
             raise AssertionError("damage beyond the bound was kept")
-        except subprocess.CalledProcessError:
+        except RuntimeError:
             pass
         assert note["kind"] == "mid" and note["tolerated"] is False, note
         assert note["lostFrames"] == len(frames), note
