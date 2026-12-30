@@ -13,8 +13,8 @@
 // and measures nothing, and never turns it on. The Beat grids panel's Pause
 // stops automatic preparation, and this is that.
 //
-// It takes only new tracks: those added while a saved show had Hot Mix on, each
-// until it is measured, so one that a stopped, limited or paused run did not
+// It takes only new tracks: those added, or whose file was replaced, while a
+// saved show had Hot Mix on, each until it is measured, so one that a stopped, limited or paused run did not
 // reach is taken by a later one (library-db/new-tracks.ts). The rest of the
 // library is the operator's to start, with the Beat grids jobs: the run counts
 // what is missing there, names the button and leaves it (olderLine).
@@ -65,7 +65,7 @@ const n = (v: number) => v.toLocaleString('en-GB');
 // Said before the first track, since an import into an empty library makes
 // every track new.
 export function runScopeLine(p: GridRunPlan, lanes = 1): string {
-  return `Measuring for Hot Mix (beat grid, bar lines, bar structure): ${n(p.items.length)} new track${p.items.length === 1 ? '' : 's'}` +
+  return `Measuring for Hot Mix (beat grid, bar lines, bar structure): ${n(p.items.length)} new or replaced track${p.items.length === 1 ? '' : 's'}` +
     (p.later ? `, ${n(p.later)} more on later runs` : '') +
     `. ${lanes > 1 ? `${lanes} tracks` : 'One track'} at a time; Stop keeps what is done, and the next run goes on from there`;
 }
@@ -73,7 +73,7 @@ export function runScopeLine(p: GridRunPlan, lanes = 1): string {
 // Nothing measured, and why. The new tracks keep their marks.
 export function waitingLine(why: string, waiting: number): string {
   return `Nothing measured for Hot Mix: ${why}` +
-    (waiting ? `. ${n(waiting)} new track${waiting === 1 ? ' waits' : 's wait'} for a later run` : '');
+    (waiting ? `. ${n(waiting)} new or replaced track${waiting === 1 ? ' waits' : 's wait'} for a later run` : '');
 }
 
 // The button that fills missing grids: with New Style Stem Beats or Blends on,
@@ -87,5 +87,5 @@ export function gridJobButton(s: SavedSettings): string {
 export function olderLine(older: number, button: string): string {
   const one = older === 1;
   return `${n(older)} older track${one ? ' has' : 's have'} no beat grid, so Hot Mix cannot pick ${one ? 'it' : 'them'}. ` +
-    `Library runs measure only new tracks: use ${button} to measure ${one ? 'it' : 'them'}`;
+    `Library runs measure only new and replaced tracks: use ${button} to measure ${one ? 'it' : 'them'}`;
 }

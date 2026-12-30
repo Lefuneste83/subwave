@@ -1,5 +1,5 @@
-// The tracks a library run owes its automatic Hot Mix measuring: those added
-// while a saved show had Hot Mix on, each until it is measured
+// The tracks a library run owes its automatic Hot Mix measuring: those added, or
+// whose file was replaced, while a saved show had Hot Mix on, each until it is measured
 // (music/beat-grid-run.ts). `tracks` keeps no date a row was added: tagged_at,
 // enriched_at and the facet rows' `at` move when a track is tagged, enriched or
 // analysed again, and an unset analysis_version also means an older analysis.
@@ -7,8 +7,9 @@
 // The mark is made by a trigger on the insert itself, so a run killed, stopped
 // or limited at any later point still leaves it, whichever writer added the row
 // (a tagging run, a Reconcile, an analysis walk). It goes with the track, or
-// once the track wants no measurement. An update is no insert: a replaced file
-// is not a new track, and an adopted id takes its old row's mark, or none
+// once the track wants no measurement. An update is no insert, so a
+// replaced file is marked where its measurements are cleared
+// (tracks.clearTrackAudio): that drops its grid. An adopted id takes its old row's mark, or none
 // (id-adoption.ts).
 //
 // `beat_grid_new_track_switch` says whether inserts are marked. Every walk sets
@@ -48,6 +49,16 @@ export function ensureNewTracks(d: Database.Database): void {
   } catch (err) {
     console.warn(`[library-db] new-track marks not ensured (${(err as Error).message}); the next open tries again`);
   }
+}
+
+// A track whose file was replaced lost its grid with the old audio, so it is due
+// again like a new one. Inside the clear's own transaction; nothing without the
+// tables, or while no saved show has Hot Mix on.
+export function markReplacedTrack(d: Database.Database, trackId: string): void {
+  if (!ready(d)) return;
+  d.prepare(`INSERT OR IGNORE INTO beat_grid_new_tracks (track_id, added_at)
+    SELECT id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM tracks
+    WHERE id = ? AND (SELECT marking FROM beat_grid_new_track_switch WHERE pk = 1) = 1`).run(trackId);
 }
 
 // Whether tracks inserted from now on are marked. Writes only a change.

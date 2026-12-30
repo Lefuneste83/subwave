@@ -38,15 +38,15 @@ test('a track that failed three times on the same file is left out; a replaced f
 
 test('the run says how many new tracks it takes, and how many older ones it leaves to which button', () => {
   const p = planGridRun(Array.from({ length: 1202 }, (_, i) => item(`t${i}`)), new Map(), 1002);
-  assert.match(runScopeLine(p), /: 1,002 new tracks, 200 more on later runs\. One track at a time; Stop keeps what is done/);
+  assert.match(runScopeLine(p), /: 1,002 new or replaced tracks, 200 more on later runs\. One track at a time; Stop keeps what is done/);
   assert.match(runScopeLine(p, 4), /later runs\. 4 tracks at a time; Stop keeps what is done/);
-  assert.match(runScopeLine(planGridRun([item('a')], new Map())), /: 1 new track\. /);
+  assert.match(runScopeLine(planGridRun([item('a')], new Map())), /: 1 new or replaced track\. /);
   const button = gridJobButton({});
   assert.equal(olderLine(12_000, button), '12,000 older tracks have no beat grid, so Hot Mix cannot pick them. ' +
-    'Library runs measure only new tracks: use “Prepare beat grids” on the Library page to measure them');
+    'Library runs measure only new and replaced tracks: use “Prepare beat grids” on the Library page to measure them');
   assert.match(olderLine(1, button), /^1 older track has no beat grid, so Hot Mix cannot pick it\./);
   assert.equal(waitingLine('paused', 0), 'Nothing measured for Hot Mix: paused');
-  assert.match(waitingLine('paused', 3), /paused\. 3 new tracks wait for a later run$/);
+  assert.match(waitingLine('paused', 3), /paused\. 3 new or replaced tracks wait for a later run$/);
 });
 
 test('with stem mixes on, the button is the one on the Stems page', () => {

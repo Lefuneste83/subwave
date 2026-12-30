@@ -49,7 +49,7 @@ export function hotMixNoticeLines(s: HotMixGridStatus | undefined): HotMixNotice
     const { total, missing } = s.counts;
     lines.push({
       key: 'no-grid', link: jobs,
-      text: `${number.format(missing)} of ${number.format(total)} library tracks ${missing === 1 ? 'has' : 'have'} no beat grid, so the DJ cannot pick ${missing === 1 ? 'it' : 'them'} for this show. Library runs measure only tracks added while a saved show has Hot Mix on. For the rest, run “${stems ? 'Prepare transition data' : 'Prepare beat grids'}”.`,
+      text: `${number.format(missing)} of ${number.format(total)} library tracks ${missing === 1 ? 'has' : 'have'} no beat grid, so the DJ cannot pick ${missing === 1 ? 'it' : 'them'} for this show. Library runs measure only tracks added or replaced while a saved show has Hot Mix on. For the rest, run “${stems ? 'Prepare transition data' : 'Prepare beat grids'}”.`,
     });
   }
   if (s.barLinesOwed) {

@@ -46,7 +46,7 @@ test('tracks without any grid are counted, and the line names the job that measu
   const [line, ...rest] = hotMixNoticeLines({ ...ready, counts: { ...ready.counts!, missing: 7500 } });
   assert.deepEqual([line!.key, line!.link, rest], ['no-grid', 'library', []]);
   assert.match(line!.text, /^7,500 of 9,000 library tracks have no beat grid/);
-  assert.match(line!.text, /Library runs measure only tracks added while a saved show has Hot Mix on/);
+  assert.match(line!.text, /Library runs measure only tracks added or replaced while a saved show has Hot Mix on/);
   assert.match(line!.text, /run “Prepare beat grids”\.$/);
   const [stems] = hotMixNoticeLines({ ...ready, prepareBlend: true, counts: { ...ready.counts!, missing: 1 } });
   assert.equal(stems!.link, 'stems');

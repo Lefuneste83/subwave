@@ -6,6 +6,7 @@ import { reviewedEdgeSql, trackTempoSql } from './playback-tempos.js';
 import { edgeCorrection } from '../bpm-trust.js';
 import { restoreReviewedEdges, reviewedBpm } from './bpm-review.js';
 import { hasGridTable } from './grid-tempo.js';
+import { markReplacedTrack } from './new-tracks.js';
 import { parseBeatGridProvenance, type BeatGridProvenance } from '../../schemas/beat-grid.js';
 import { ANALYSIS_VERSION, AUDIO_EMBEDDING_DIM, SQL_HAS_MOODS, SQL_TAIL_VOCAL_RANGES, TAGGER_VERSION, cachedStatement, getDb, getEmbeddingDim, requireDb, wideTrackColumns } from './handle.js';
 import {
@@ -520,6 +521,7 @@ export function clearTrackAudio(id: string, fileSize?: number | null): void {
     ).run(id);
     d.prepare('DELETE FROM track_audio_vectors WHERE id = ?').run(id);
     d.prepare('DELETE FROM whole_track_beat_grids WHERE track_id = ?').run(id);
+    markReplacedTrack(d, id);
     // Fork (B47): so is the grid's damage record (beat-grid-damage.ts), when
     // the station has the table.
     if (d.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'whole_track_grid_damage'`).get()) {

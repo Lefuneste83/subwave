@@ -431,7 +431,7 @@ test('with a Hot Mix show the run ends by measuring the track it added, never th
   songs.push('zz-newer');
   const out = await tagRun();
   assert.match(out, /\d+ older tracks have no beat grid.*“Prepare beat grids” on the Library page/, out);
-  assert.match(out, /bar structure\): 1 new track\./, out);
+  assert.match(out, /bar structure\): 1 new or replaced track\./, out);
   assert.deepEqual([...new Set(facetsAsked)], ['zz-newer'], out);
   assert.ok(out.indexOf('Hot Mix measuring') > out.indexOf('Audio analysed'), out);
 });

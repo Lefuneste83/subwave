@@ -5,8 +5,8 @@
 //   - only new tracks: grid, drop, bars and phase in one pass, and what is
 //     settled is not asked for again; the older ones are counted in the log;
 //   - what is new (library-db/new-tracks.ts): added while a saved show has Hot
-//     Mix on, until measured, however the run that added it ended; never a
-//     library that was there before, a replaced file or an adopted id;
+//     Mix on, or its file replaced then, until measured, however the run that
+//     added it ended; never a library that was there before or an adopted id;
 //   - nothing is asked of the analyzer without a Hot Mix show, with whole-track
 //     grids off (never switched on here) or with preparation paused;
 //   - turning Hot Mix off during the step ends it, and a stopped run keeps every
@@ -154,7 +154,7 @@ test('only new tracks are measured, each with its grid, bars and phase; the olde
   assert.deepEqual([r?.scope, r?.measured, r?.failed, r?.stopped], [1, 1, 0, null]);
   assert.deepEqual([gridIds(), db.newTrackIds()], [['new-9'], []]);
   assert.match(log, /2 older tracks have no beat grid.*use “Prepare beat grids” on the Library page/);
-  assert.match(log, /Measuring for Hot Mix \(beat grid, bar lines, bar structure\): 1 new track\./);
+  assert.match(log, /Measuring for Hot Mix \(beat grid, bar lines, bar structure\): 1 new or replaced track\./);
   const bars = db.barStructureRow('new-9');
   assert.equal(bars?.status, 'ok');
   assert.ok(bars?.phase, 'percussion phase');
@@ -191,23 +191,36 @@ test('a new track a run did not reach is measured by a later one: limit, pause',
   await walkIn('new-1', 'new-2', 'new-3');
   // Tempo and key landed: only the mark still says it is new.
   for (const id of ['new-1', 'new-2', 'new-3']) db.upsertTrackAnalysis(id, { bpm: 120, musicalKey: '8A', source: 'full' });
-  assert.match((await logged(() => measureForHotMix({ limit: 1 }))).log, /1 new track, 2 more on later runs/);
+  assert.match((await logged(() => measureForHotMix({ limit: 1 }))).log, /1 new or replaced track, 2 more on later runs/);
   assert.deepEqual(gridIds(), ['new-1']);
   await audio({ beatGridBackgroundPaused: true });
-  assert.match((await logged(() => measureForHotMix())).log, /preparation is paused.*2 new tracks wait for a later run/);
+  assert.match((await logged(() => measureForHotMix())).log, /preparation is paused.*2 new or replaced tracks wait for a later run/);
   await audio({ beatGridBackgroundPaused: false });
   await walkIn();
   assert.equal((await measureForHotMix())?.scope, 2);
   assert.deepEqual([gridIds(), db.newTrackIds()], [['new-1', 'new-2', 'new-3'], []]);
 });
 
-test('a replaced file or an adopted id is no new track, and a new track keeps its mark across an adoption', async () => {
+test('a replaced file is measured again by the run that cleared it, its old library neighbours are not', async () => {
+  add('old-1', 'old-2');
+  await markTracksThisWalkAdds();
+  db.clearTrackAudio('old-1', BYTES);
+  assert.deepEqual(db.newTrackIds(), ['old-1']);
+  const stats = await measureForHotMix();
+  assert.deepEqual([stats?.measured, gridIds(), db.newTrackIds()], [1, ['old-1'], []]);
+});
+
+test('without a Hot Mix show a replaced file is not marked', async () => {
+  add('old-1');
+  hotMix(false);
+  await markTracksThisWalkAdds();
+  db.clearTrackAudio('old-1', BYTES);
+  assert.deepEqual(db.newTrackIds(), []);
+});
+
+test('an adopted id is no new track, and a new track keeps its mark across an adoption', async () => {
   await walkIn('new-1');
   await measureForHotMix();
-  db.clearTrackAudio('new-1', 456);
-  await walkIn('new-1');
-  assert.deepEqual([gridIds(), db.newTrackIds()], [[], []]);
-
   const [oldId, unreached] = ['0123456789abcdef0123456789abcdef', 'fedcba9876543210fedcba9876543210'];
   add(oldId);
   db.setNewTrackMarking(false);
@@ -228,7 +241,7 @@ test('nothing is new to measure while a change of music source is open', async (
   assert.equal(marker, SOURCE_SWITCH_PATH);
   writeFileSync(marker, JSON.stringify({ at: new Date().toISOString(), from: 'a', to: 'b' }));
   try {
-    assert.match((await logged(() => measureForHotMix())).log, /change of music source is not finished. 1 new track waits/);
+    assert.match((await logged(() => measureForHotMix())).log, /change of music source is not finished. 1 new or replaced track waits/);
   } finally {
     rmSync(marker);
   }
@@ -376,7 +389,7 @@ test('analyze-library measures only the new tracks, shows progress, and is uncha
   await walkIn('new-9');
   const out = await cli().done;
   assert.match(out, /2 older tracks have no beat grid/, out);
-  assert.match(out, /bar structure\): 1 new track\./, out);
+  assert.match(out, /bar structure\): 1 new or replaced track\./, out);
   assert.deepEqual(gridIds(), ['new-9'], out);
   assert.match(out, /"label":"Measuring for Hot Mix","done":1,"total":1/, out);
   assert.match(out, /1 of 1 measured/, out);
@@ -390,13 +403,13 @@ test('analyze-library measures only the new tracks, shows progress, and is uncha
 test('a first import makes every track new: counted before it starts, held to the limit, and the rest kept through a run without the analyzer', async () => {
   served = ['walk-1', 'walk-2', 'walk-3'];
   const first = await spawnCli(['--limit', '1']).done;
-  assert.match(first, /bar structure\): 1 new track, 2 more on later runs\. /, first);
+  assert.match(first, /bar structure\): 1 new or replaced track, 2 more on later runs\. /, first);
   assert.ok(first.indexOf('2 more on later runs') < first.indexOf('"label":"Measuring for Hot Mix"'), first);
   assert.doesNotMatch(first, /older track/);
   assert.deepEqual(gridIds(), ['walk-1']);
 
   const down = await spawnCli(['--walk'], { ANALYZE_URL: 'http://127.0.0.1:1', ANALYZE_PYTHON: '' }).done;
-  assert.match(down, /the analyzer does not answer\. 2 new tracks wait for a later run/, down);
+  assert.match(down, /the analyzer does not answer\. 2 new or replaced tracks wait for a later run/, down);
   await spawnCli(['--walk']).done;
   assert.deepEqual(gridIds(), ['walk-1', 'walk-2', 'walk-3']);
 });
