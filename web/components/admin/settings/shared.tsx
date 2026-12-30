@@ -325,6 +325,7 @@ export interface StreamForm {
   opusEnabled: boolean;
   opusBitrate: string;
   flacEnabled: boolean;
+  flacTitles: boolean;
   aacEnabled: boolean;
   aacBitrate: string;
   bitrate: string;
@@ -540,6 +541,7 @@ export interface SettingsData {
       opusEnabled?: boolean;
       opusBitrate?: number;
       flacEnabled?: boolean;
+      flacTitles?: boolean;
       aacEnabled?: boolean;
       aacBitrate?: number;
       bitrate?: number;

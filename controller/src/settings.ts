@@ -579,6 +579,10 @@ export async function load() {
         typeof stored.stream?.flacEnabled === 'boolean'
           ? stored.stream.flacEnabled
           : DEFAULTS.stream.flacEnabled,
+      flacTitles:
+        typeof stored.stream?.flacTitles === 'boolean'
+          ? stored.stream.flacTitles
+          : DEFAULTS.stream.flacTitles,
       aacEnabled:
         typeof stored.stream?.aacEnabled === 'boolean'
           ? stored.stream.aacEnabled
@@ -1719,6 +1723,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       'opusEnabled',
       'opusBitrate',
       'flacEnabled',
+      'flacTitles',
       'aacEnabled',
       'aacBitrate',
       'bitrate',
