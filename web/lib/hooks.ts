@@ -21,12 +21,26 @@ export function useClock(): Date | null {
   return t;
 }
 
+/** The last samples played, and when the newest of them is heard. */
+export interface HeardSignal {
+  samples: Float32Array<ArrayBuffer>;
+  sampleRate: number;
+  /** The end of `samples` on the audio clock, seconds. */
+  endSec: number;
+  /** The same moment as the listener hears it, epoch ms: a wireless speaker is
+   *  a good part of a second behind the graph, where the browser says so. */
+  heardAt: number;
+}
+
 export interface Analyser {
   ready: boolean;
   read: () => Uint8Array<ArrayBuffer> | null;
   /** The raw signal (getByteTimeDomainData, 128 = silence), for a scope
    *  trace. Null whenever `read` would be. */
   readWave: () => Uint8Array<ArrayBuffer> | null;
+  /** The same signal in full precision, which a low volume doesn't coarsen, with
+   *  its place in time. Null whenever `read` would be. */
+  readSignal: () => HeardSignal | null;
   /** Null until the graph exists. Callers mapping bins to frequencies need it:
    *  44.1k vs 48k shifts every bin. */
   sampleRate: number | null;
@@ -90,6 +104,7 @@ export function useAnalyser(
   const analyserRef = useRef<AnalyserNode | null>(null);
   const binsRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const waveRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const signalRef = useRef<Float32Array<ArrayBuffer> | null>(null);
   const probedRef = useRef(false);
   const [ready, setReadyState] = useState(false);
   const [sampleRate, setSampleRate] = useState<number | null>(null);
@@ -179,5 +194,17 @@ export function useAnalyser(
     return waveRef.current;
   }, []);
 
-  return { ready, read, readWave, sampleRate };
+  const readSignal = useCallback((): HeardSignal | null => {
+    const an = analyserRef.current;
+    if (!readyRef.current || !an) return null;
+    if (signalRef.current?.length !== an.fftSize) signalRef.current = new Float32Array(an.fftSize);
+    const samples = signalRef.current;
+    const ctx = an.context as AudioContext;
+    const endSec = ctx.currentTime;
+    an.getFloatTimeDomainData(samples);
+    const latency = Math.min(1, Math.max(0, ctx.outputLatency || 0));
+    return { samples, sampleRate: ctx.sampleRate, endSec, heardAt: Date.now() + latency * 1000 };
+  }, []);
+
+  return { ready, read, readWave, readSignal, sampleRate };
 }

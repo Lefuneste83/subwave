@@ -131,8 +131,9 @@ export function waveBars(wave: SongWave, count: number): WaveBars {
 
 /* ── The playhead ──────────────────────────────────────────────────── */
 
-/** How much of the aired span has been heard, 0 to 1. `startedAt` is already the
- *  listener's time, and file time less the cue-in, so it needs no offset here. */
+/** How much of the aired span has been heard, 0 to 1. `startedAt` is the
+ *  listener's time by the station's clock, and file time less the cue-in. How far
+ *  that clock is off the sound (waveSync.ts) comes off `now`. */
 export function heardShare(wave: Pick<SongWave, 'fromMs' | 'toMs'>, startedAt: number | null, now: number): number {
   return startedAt == null ? 0 : clamp((now - startedAt) / (wave.toMs - wave.fromMs), 0, 1);
 }
