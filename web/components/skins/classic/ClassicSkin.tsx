@@ -301,6 +301,7 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
         tunedIn={tunedIn}
         trackStartedAt={trackStartedAt}
         duration={nowPlaying?.duration ?? 0}
+        songId={coverSubsonicId}
         underglowRef={underglowRef}
         hidden={focus}
       />

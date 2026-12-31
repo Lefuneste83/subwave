@@ -34,7 +34,8 @@
 // points in it. A request without a range always gets the curve, whatever its
 // `n`, as it did before they existed: clients that draw a whole track (the
 // Library preview, the Observatory, installed desktop apps) read no `scale`.
-// A whole-track view that wants the levels says from=0. Their rule:
+// A whole-track view that wants the levels says from=0, or on the listener's
+// read, which takes no range, detail=fine (fineTrackPeaks). Their rule:
 //   - a frame belongs to the bar its middle falls in, and a bar is the LOUDEST
 //     of its frames. A mean would sink a kick into the gap after it as the view
 //     zooms out: over 12 loud masters, at 240 ms a bar, a kick stands 2.3 dB
@@ -235,6 +236,21 @@ export function trackPeaks(
   const curve = parseWholeLoudnessCurve(src.curveJson);
   if (!curve) return { peaks: null, reason: 'no-curve' };
   return peaksFromSeries(curve.whole, bars, src.decodedDurationMs, range) ?? { peaks: null, reason: 'too-short' };
+}
+
+/** The listener read's `detail=fine`: the 25 ms levels over the whole file
+ *  whatever `bars` is, else trackPeaks; `scale` says which. Not
+ *  detailedTrackPeaks with a from=0 range, which stays on the curve while the
+ *  curve has points enough: a client that asked for the levels crops the play's
+ *  span out of them, and a long set has more points than MAX_BARS. */
+export function fineTrackPeaks(
+  src: { curveJson: string | null; decodedDurationMs: number | null },
+  bars: number,
+  readFine: () => Uint8Array | null,
+): TrackPeaksAnswer {
+  // No whole-file figure, so no levels either: they are written together.
+  const fine = src.curveJson ? readFineLevels(readFine()) : null;
+  return (fine && peaksFromFine(fine, bars, src.decodedDurationMs)) ?? trackPeaks(src, bars);
 }
 
 /** The admin read's answer: the 25 ms levels when the request names a range

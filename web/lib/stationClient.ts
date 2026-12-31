@@ -103,8 +103,9 @@ export interface StationClient {
   /** How loud the track this listener is hearing is along its length. `gone`:
    *  the station won't answer for it (off the recent plays, no such track, or a
    *  password it wants), so don't ask again. null: no answer, worth another
-   *  try. Never throws. */
-  currentPeaks(songId: string, bars: number): Promise<NowPlayingPeaks | 'gone' | null>;
+   *  try. `fine` asks for the station's 25 ms levels rather than its loudness
+   *  curve; the answer's `scale` says which came. Never throws. */
+  currentPeaks(songId: string, bars: number, detail?: 'fine'): Promise<NowPlayingPeaks | 'gone' | null>;
   /** One-shot audience beacon. Best-effort: never throws, never blocks. */
   beacon(payload: BeaconPayload): void;
   /** null on any failure; callers treat that as "configured" and stay put. */
@@ -192,10 +193,10 @@ export function createStationClient(origin: StationOrigin): StationClient {
         return { kind: 'unavailable', retryAfterSec: null };
       }
     },
-    currentPeaks: async (songId, bars) => {
+    currentPeaks: async (songId, bars, detail) => {
       try {
         const token = getStationAuthToken();
-        const r = await fetch(`${api}/now-playing/peaks?n=${bars}&songId=${encodeURIComponent(songId)}`, {
+        const r = await fetch(`${api}/now-playing/peaks?n=${bars}&songId=${encodeURIComponent(songId)}${detail ? `&detail=${detail}` : ''}`, {
           headers: token ? { 'x-station-auth': token } : undefined,
         });
         if (r.status >= 400 && r.status < 500 && r.status !== 429) return 'gone';

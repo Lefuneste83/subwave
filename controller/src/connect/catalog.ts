@@ -184,7 +184,9 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'Bars from 0 to 1 across the whole file, read off the loudness curve the ' +
           'whole-file analysis pass stored (`scale: \'loudness\'`: short-term loudness ' +
           'as amplitude against the track\'s own loudest point; draw only scales you ' +
-          'know). Pass the `songId` the player is showing: the station answers for the ' +
+          'know). `detail=fine` answers from the 25 ms levels instead (`scale: ' +
+          '\'rms\'`), or the curve when the track has none. ' +
+          'Pass the `songId` the player is showing: the station answers for the ' +
           'on-air track, one of the three before it, or the first row up next ' +
           '(`play` says which; `next` cues are a forecast until it airs), and 409s ' +
           'anything else. `cueInMs`/`cueOutMs` give the span of the file this play ' +
@@ -205,6 +207,10 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
             name: 'n',
             description: 'How many bars, 1-2000 (default 200).',
             example: '120',
+          },
+          {
+            name: 'detail',
+            description: '`fine` for the 25 ms levels; omit for the loudness curve.',
           },
         ],
         responseExample: {

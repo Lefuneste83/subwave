@@ -1,4 +1,4 @@
-// `GET /now-playing/peaks?n=120&songId=…` (public, station-gated on a private
+// `GET /now-playing/peaks?n=120&songId=…&detail=fine` (public, station-gated on a private
 // station, #2585): the bars a listener's player draws under its seek bar for
 // the track it is playing, so it shows the track's real shape rather than one
 // invented from its id.
@@ -7,6 +7,11 @@
 // routes/library/peaks.ts), from the same rule (music/track-peaks.ts): one
 // indexed row and a parse, no decode. A track the whole-file pass has not read
 // answers 200 `{ peaks: null, reason }`, so the player keeps its stand-in.
+//
+// `detail=fine` asks for the stored 25 ms levels instead (`scale: 'rms'`), for a
+// player that draws the song large. It is opt-in, and without it the answer is
+// byte for byte what it was: players that draw the curve read no `scale`. A
+// track with no levels answers the curve either way.
 //
 // What differs from the admin read:
 //   - Scope. It answers only for a play a listener can be hearing or is about
@@ -29,7 +34,7 @@ import { queue } from '../broadcast/queue.js';
 import * as library from '../music/library.js';
 import * as db from '../music/library-db.js';
 import { resolveSilenceTrim } from '../music/silence-trim.js';
-import { barCount, trackPeaks } from '../music/track-peaks.js';
+import { barCount, fineTrackPeaks, trackPeaks } from '../music/track-peaks.js';
 import { requireStationAuth } from '../middleware/station-auth.js';
 import { cueInFor, cueOutFor, listenerPlay } from '../broadcast/heard-play-policy.js';
 import { nowPlayingPeaksQuerySchema } from '../schemas/peaks.js';
@@ -64,7 +69,10 @@ router.get('/now-playing/peaks', requireStationAuth, async (req, res) => {
       return res.status(404).json({ error: 'this track is not in the library' });
     }
 
-    const answer = trackPeaks(src, barCount(req.query.n));
+    const bars = barCount(req.query.n);
+    const answer = query.data.detail === 'fine'
+      ? fineTrackPeaks(src, bars, () => db.getFineLevels(songId))
+      : trackPeaks(src, bars);
     res.setHeader('Cache-Control', 'private, no-cache');
     if (answer.peaks === null) return res.json({ id: songId, play: found.when, ...answer });
 

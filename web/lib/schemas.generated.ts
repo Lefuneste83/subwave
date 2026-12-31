@@ -2286,6 +2286,9 @@ export const PEAKS_SONG_ID_MAX = 200;
 // number as the default, as the admin read does: never an error.
 export const nowPlayingPeaksQuerySchema = z.object({
   songId: z.string().trim().min(1).max(PEAKS_SONG_ID_MAX).optional(),
+  // `fine` asks for the 25 ms levels over the whole file instead of the curve.
+  // Any other value reads as absent, as the route did before it knew the name.
+  detail: z.enum(['fine']).optional().catch(undefined),
 });
 
 // Whole milliseconds into the file, as a query string carries them; an empty
@@ -2326,7 +2329,8 @@ export const nowPlayingPeaksSchema = z.object({
   peaks: z.array(z.number()).nullable(),
   reason: z.enum(PEAKS_UNAVAILABLE_REASONS).optional().catch(undefined),
   durationMs: z.number().optional(),
-  // What a bar measures. Draw only the scales you know.
+  // What a bar measures: `loudness`, or `rms` for `detail=fine` on a track that
+  // has the 25 ms levels. Draw only the scales you know.
   scale: z.string().optional(),
   // The span of the file this play airs, in file time. The listener's clock
   // (elapsed since now-playing's start) is file time less cueInMs; null means

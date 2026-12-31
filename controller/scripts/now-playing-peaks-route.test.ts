@@ -156,6 +156,51 @@ test('an unmeasured track answers null with the reason; nothing on air is a 409'
   assert.equal(none.body.songId, null);
 });
 
+// ---- detail=fine: the 25 ms levels ------------------------------------------
+
+const FINE_FRAMES = Uint8Array.from({ length: 9620 }, (_, i) => (i < 800 ? 100 : i % 20 === 0 ? 240 : 176));
+const FINE_EDGES = { leadMs: 0, tailMs: 900, durationMs: 240_480 };
+const storeFine = (id: string) => db.writeFacetResults(id, {
+  source: 'url',
+  loudness: { ...WHOLE, version: 3, curve: { whole: series(body) }, fineLevels: { frameMs: 25, floorDb: -80, levels: FINE_FRAMES } },
+  edges: FINE_EDGES,
+} as never);
+const rawPeaks = async (q: string) => (await fetch(`${base}/now-playing/peaks${q}`)).text();
+
+test('without detail=fine the answer is byte for byte the same once the levels are stored', async () => {
+  const asks = ['', '?n=120', '?n=1024&songId=prev', '?n=2000', '?n=2000&detail=', '?n=2000&detail=coarse', '?n=2000&from=0'];
+  const before = await Promise.all(asks.map(rawPeaks));
+  storeFine('live');
+  storeFine('prev');
+  assert.deepEqual(await Promise.all(asks.map(rawPeaks)), before);
+  assert.ok(before.every(b => JSON.parse(b).scale === 'loudness'));
+});
+
+test('detail=fine is the 25 ms levels over the whole file, with the play\'s span, at any n', async () => {
+  storeFine('live');
+  const { status, body: fine } = await get('/now-playing/peaks?n=9999&detail=fine');
+  assert.equal(status, 200);
+  assert.deepEqual([fine.scale, fine.peaks.length, fine.durationMs, fine.frameMs], ['rms', 2000, 240_480, 25]);
+  assert.deepEqual([fine.play, fine.cueInMs, fine.cueOutMs], ['on-air', 5750, 230_200]);
+  assert.ok(!('fromMs' in fine), 'no range asked, none said');
+  // 120 ms bars against a hit every 500 ms: hits and the bed between them.
+  assert.ok(fine.peaks.includes(1) && fine.peaks.slice(200).some((p: number) => p < 0.5));
+  // Fewer bars than the curve has points: still the levels.
+  assert.equal((await get('/now-playing/peaks?n=50&detail=fine')).body.scale, 'rms');
+  assert.equal(nowPlayingPeaksSchema.parse(fine).scale, 'rms');
+});
+
+test('detail=fine falls back to the curve, and opens no other track', async () => {
+  // older-1 has a curve and no levels.
+  assert.deepEqual((await get('/now-playing/peaks?n=300&songId=older-1&detail=fine')).body, (await get('/now-playing/peaks?n=300&songId=older-1')).body);
+  assert.equal((await get('/now-playing/peaks?n=300&songId=older-1&detail=fine')).body.scale, 'loudness');
+  storeFine('library-only');
+  assert.equal((await get('/now-playing/peaks?songId=library-only&detail=fine')).status, 409);
+  onAir = 'unmeasured';
+  queue.current = play('unmeasured', { source: 'dj' }) as never;
+  assert.equal((await get('/now-playing/peaks?detail=fine')).body.reason, 'not-measured');
+});
+
 test('an auto-playlist play takes its span from the trim policy its playlist line carried', async () => {
   db.upsertTrackAnalysis('auto-song', { leadSilenceMs: 6000, tailSilenceMs: 0, tailStartMs: 240_000 } as never);
   await settings.update({ silenceTrim: { enabled: true, minGapMs: 1500 } } as never);

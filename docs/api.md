@@ -269,12 +269,17 @@ needs the station password.
 ```
 
 - The bars are the same ones the admin's `GET /library/track/:id/peaks` gives
-  when it names no range (its close view, `scale: "rms"`, is never answered here):
+  when it names no range:
   `n` bars (default 200, 1–2000) from 0 to 1 across the **whole file**, 0 to
   `durationMs`. `scale: "loudness"` means a bar is short-term loudness as an
   amplitude against the track's own loudest point, so it shows the track's
   shape (intro, breakdown, drop, fade) rather than its transients. Draw only a
   scale you know.
+- `detail=fine` asks for the station's 25 ms levels instead, still over the whole
+  file and at most 2000 bars: each bar is its loudest 25 ms, as an amplitude
+  against the track's own loudest (`scale: "rms"`, with `frameMs`), so it shows
+  the hits. A track without those levels answers with the loudness curve, and
+  `scale` says so.
 - `songId` is the track the player is showing (now-playing's `subsonic_id`).
   The station answers for the on-air track, one of the three plays before it,
   or the first row up next on `GET /state`, and `play` says which (`on-air`,

@@ -4,6 +4,8 @@ import { memo, useCallback, useEffect, useRef, useState, type RefObject } from '
 import { cn } from '@/lib/cn';
 import { useAnalyser } from '@/lib/hooks';
 import { pollWhileVisible } from '@/lib/poll';
+import { FADE_MS, bandFace, barGrid, heardShare, waveBars, type BarGrid, type Face, type SongWave } from './songWave';
+import { useSongWave } from './useSongWave';
 
 const BARS = 120;
 
@@ -91,6 +93,41 @@ function paintUnderglow(canvas: HTMLCanvasElement, levels: Float32Array, past: n
   hang(split, GLOW_COLS);
 }
 
+// The song's own waveform (songWave.ts), which takes the strip's place where the
+// station has measured the song. Its band is not dimmed as the strip's is, so the
+// parts carry their own strength: the played part is the accent, the rest is ink
+// kept faint enough for the words set over it.
+const WAVE_PLAYED_ALPHA = 0.62;
+const WAVE_AHEAD_ALPHA = 0.32;
+
+function paintSongWave(ctx: CanvasRenderingContext2D, height: number, dpr: number, bars: Float32Array, grid: BarGrid, headX: number, palette: Palette): void {
+  const { pitch, bar } = grid;
+  ctx.globalAlpha = 1;
+  ctx.clearRect(0, 0, ctx.canvas.width, height);
+  const side = (from: number, to: number) => {
+    for (let k = Math.floor(from / pitch); k < bars.length && k * pitch < to; k++) {
+      const x = Math.max(from, k * pitch);
+      const w = Math.min(to, k * pitch + bar) - x;
+      if (w <= 0) continue;
+      const top = Math.round((height * (1 - (bars[k] ?? 0))) / 2);
+      const y = Math.min(top, Math.floor((height - dpr) / 2));
+      ctx.fillRect(x, y, w, height - 2 * y);
+    }
+  };
+  // The playhead stands clear of the bars either side of it.
+  const line = Math.max(1, Math.round(1.5 * dpr));
+  const clear = Math.max(1, Math.round(dpr));
+  const headAt = Math.min(headX, grid.width - line);
+  ctx.fillStyle = palette.past;
+  ctx.globalAlpha = WAVE_PLAYED_ALPHA;
+  side(0, headAt - clear);
+  ctx.fillStyle = palette.bar;
+  ctx.globalAlpha = WAVE_AHEAD_ALPHA;
+  side(headAt + line + clear, grid.width);
+  ctx.globalAlpha = 1;
+  ctx.fillRect(headAt, 0, line, height);
+}
+
 interface Palette {
   bar: string;
   past: string;
@@ -123,6 +160,12 @@ function buildBinRanges(binCount: number, sampleRate: number): Array<[number, nu
   return ranges;
 }
 
+// The band's place, which both of its faces fill. Its vertical shape is gated on
+// viewport HEIGHT as well as width (#576). The two wide variants use mutually
+// exclusive height queries so neither depends on class order to win.
+const BAND =
+  'pointer-events-none absolute inset-x-3 bottom-24 h-[110px] px-1 transition-[opacity,visibility] duration-300 sm:right-24 sm:left-0 sm:px-8 [@media(min-width:640px)_and_(max-height:759px)]:bottom-32 [@media(min-width:640px)_and_(max-height:759px)]:h-20 [@media(min-width:640px)_and_(min-height:760px)]:bottom-[128px] [@media(min-width:640px)_and_(min-height:760px)]:h-40';
+
 export interface WaveformProps {
   audioRef: RefObject<HTMLAudioElement | null>;
   tunedIn: boolean;
@@ -130,6 +173,8 @@ export interface WaveformProps {
   trackStartedAt: number | null;
   /** Track length in seconds — 0/undefined parks the progress split at 0. */
   duration: number;
+  /** The song this listener hears, for its waveform; null keeps the strip. */
+  songId: string | null;
   /** The small canvas inside the deck, painted with the same bars. */
   underglowRef?: RefObject<HTMLCanvasElement | null>;
   /** Focus mode: the band goes, and the glow in the deck plays on. */
@@ -138,13 +183,24 @@ export interface WaveformProps {
 
 // One canvas paint per frame rather than 120 styled spans: ~0.25 ms/frame
 // against ~2.8 ms, which is what lets the strip run on Pi-class devices.
-export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, duration, underglowRef, hidden = false }: WaveformProps) {
+export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, duration, songId, underglowRef, hidden = false }: WaveformProps) {
   const { ready, read, sampleRate } = useAnalyser(audioRef, tunedIn);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const levelsRef = useRef<Float32Array>(new Float32Array(BARS));
   const pastBarsRef = useRef(0);
   const paletteRef = useRef<Palette | null>(null);
   const rangesRef = useRef<{ key: string; ranges: Array<[number, number]> } | null>(null);
+
+  // The song's waveform on a canvas of its own, so CSS fades one face into the
+  // other. `wave` is what that canvas shows, which through a song change is the
+  // last song's: it is left as it was while it fades, never painted again.
+  const song = useSongWave(songId, tunedIn);
+  const waveCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [face, setFace] = useState<Face>('strip');
+  const bandRef = useRef({ face: 'strip' as Face, changedAt: -Infinity, leftAt: null as number | null });
+  const waveRef = useRef<{ wave: SongWave; bars: Float32Array; grid: BarGrid | null; headX: number } | null>(null);
+  const startedAtRef = useRef(trackStartedAt);
+  useEffect(() => { startedAtRef.current = trackStartedAt; }, [trackStartedAt]);
 
   // prefers-reduced-motion or html.lite. CSS can't stop a JS animation loop, so
   // the gate lives here: no rAF, no fallback interval, static strip. Lite
@@ -179,7 +235,7 @@ export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, durat
     }, 1000);
   }, [trackStartedAt, duration]);
 
-  const draw = useCallback(() => {
+  const drawStrip = useCallback(() => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
@@ -202,9 +258,69 @@ export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, durat
       const bh = Math.max(1, barHeight(levels[i] ?? 0) * H);
       ctx.fillRect(i * slot, (H - bh) / 2, barW, bh);
     }
+  }, []);
+
+  // The playhead crosses a pixel a few times a second, and nothing else in the
+  // waveform moves, so between two pixels there is nothing to paint.
+  const drawWave = useCallback((afresh = false) => {
+    const canvas = waveCanvasRef.current;
+    const shown = waveRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx || !shown || bandRef.current.face !== 'wave' || !canvas.width || !canvas.height) return;
+    const dpr = Math.min(MAX_DPR, window.devicePixelRatio || 1);
+    if (afresh || !shown.grid) {
+      shown.grid = barGrid(canvas.width, dpr);
+      shown.bars = waveBars(shown.wave, shown.grid.count);
+      shown.headX = -1;
+    }
+    const headX = Math.round(heardShare(shown.wave, startedAtRef.current, Date.now()) * shown.grid.width);
+    if (headX === shown.headX) return;
+    shown.headX = headX;
+    if (!paletteRef.current) paletteRef.current = resolvePalette(canvas);
+    paintSongWave(ctx, canvas.height, dpr, shown.bars, shown.grid, headX, paletteRef.current);
+  }, []);
+
+  // The band's face, and the glow in the deck, which moves with the music
+  // whichever face the band shows.
+  const draw = useCallback(() => {
+    const band = bandRef.current;
+    if (band.face === 'strip' || performance.now() - band.changedAt < FADE_MS) drawStrip();
+    drawWave();
     const under = underglowRef?.current;
-    if (under) paintUnderglow(under, levels, past, paletteRef.current);
-  }, [underglowRef]);
+    if (!under) return;
+    if (!paletteRef.current) paletteRef.current = resolvePalette(under);
+    const wave = band.face === 'wave' ? waveRef.current?.wave : null;
+    const past = wave ? Math.floor(heardShare(wave, startedAtRef.current, Date.now()) * BARS) : pastBarsRef.current;
+    paintUnderglow(under, levelsRef.current, past, paletteRef.current);
+  }, [underglowRef, drawStrip, drawWave]);
+
+  // Which face the band shows (songWave.ts bandFace): a song change takes the
+  // old waveform off, and the new one lands on an empty band.
+  useEffect(() => {
+    let timer: number | undefined;
+    const settle = () => {
+      const band = bandRef.current;
+      const now = performance.now();
+      if (band.face === 'wave' && waveRef.current?.wave.id !== songId) band.leftAt = now;
+      const next = bandFace({ tunedIn, status: song.status, sinceLeftMs: band.leftAt == null ? null : now - band.leftAt });
+      if (next.face !== 'gap') band.leftAt = null;
+      if (next.face !== band.face) {
+        band.face = next.face;
+        band.changedAt = now;
+        setFace(next.face);
+      }
+      if (next.face === 'wave' && song.wave && waveRef.current?.wave !== song.wave) {
+        waveRef.current = { wave: song.wave, bars: new Float32Array(0), grid: null, headX: -1 };
+      }
+      draw();
+      if (next.againMs != null) timer = window.setTimeout(settle, next.againMs);
+    };
+    settle();
+    return () => window.clearTimeout(timer);
+  }, [songId, song, tunedIn, draw]);
+
+  // Once a second is all the playhead gets where no loop runs (calm).
+  useEffect(() => (face === 'wave' ? pollWhileVisible(drawWave, 1000) : undefined), [face, drawWave]);
 
   // Repaint on progress flips; the live loops also read the ref every frame.
   useEffect(() => {
@@ -216,29 +332,34 @@ export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, durat
   // at capped DPR.
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const waveCanvas = waveCanvasRef.current;
+    if (!canvas || !waveCanvas) return;
     const ro = new ResizeObserver(() => {
       const dpr = Math.min(MAX_DPR, window.devicePixelRatio || 1);
       const r = canvas.getBoundingClientRect();
       const w = Math.max(1, Math.round(r.width * dpr));
       const h = Math.max(1, Math.round(r.height * dpr));
-      if (canvas.width !== w) canvas.width = w;
-      if (canvas.height !== h) canvas.height = h;
+      for (const c of [canvas, waveCanvas]) {
+        if (c.width !== w) c.width = w;
+        if (c.height !== h) c.height = h;
+      }
+      drawWave(true);
       draw();
     });
     ro.observe(canvas);
     return () => ro.disconnect();
-  }, [draw]);
+  }, [draw, drawWave]);
 
   // Theme swaps write custom properties onto <html>, so drop the cached palette.
   useEffect(() => {
     const mo = new MutationObserver(() => {
       paletteRef.current = null;
+      drawWave(true);
       draw();
     });
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] });
     return () => mo.disconnect();
-  }, [draw]);
+  }, [draw, drawWave]);
 
   // Three modes: calm / not tuned in paints the resting strip once; a real
   // analyser drives rAF; and where the analyser can't attach, a rAF loop walks
@@ -324,14 +445,13 @@ export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, durat
   }, [calm, tunedIn, ready, read, sampleRate, draw]);
 
   return (
-    <div
-      // The band's vertical shape is gated on viewport HEIGHT as well as width
-      // (#576). The two wide variants use mutually exclusive height queries so
-      // neither depends on class order to win.
-      className={cn("pointer-events-none absolute inset-x-3 bottom-24 h-[110px] px-1 opacity-[0.34] sm:right-24 sm:left-0 sm:px-8 dark:opacity-[0.45] [@media(min-width:640px)_and_(max-height:759px)]:bottom-32 [@media(min-width:640px)_and_(max-height:759px)]:h-20 [@media(min-width:640px)_and_(min-height:760px)]:bottom-[128px] [@media(min-width:640px)_and_(min-height:760px)]:h-40", "transition-[opacity,visibility] duration-300", hidden && "invisible opacity-0 dark:opacity-0")}
-      aria-hidden="true"
-    >
-      <canvas ref={canvasRef} className="h-full w-full" />
-    </div>
+    <>
+      <div className={cn(BAND, 'opacity-[0.34] dark:opacity-[0.45]', (hidden || face !== 'strip') && 'invisible opacity-0 dark:opacity-0')} aria-hidden="true">
+        <canvas ref={canvasRef} className="h-full w-full" />
+      </div>
+      <div className={cn(BAND, (hidden || face !== 'wave') && 'invisible opacity-0')} aria-hidden="true">
+        <canvas ref={waveCanvasRef} className="h-full w-full" />
+      </div>
+    </>
   );
 });
