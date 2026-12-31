@@ -111,17 +111,25 @@ export function capStreamBitrates<T extends StreamBitrates>(stream: T, max = hos
   return out;
 }
 
-export interface AdvertisedMounts { opusEnabled: boolean; flacEnabled: boolean; aacEnabled: boolean }
+export interface AdvertisedMounts { opusEnabled: boolean; flacEnabled: boolean; flacTitles: boolean; aacEnabled: boolean }
 
 // Which optional mounts the mixer runs, for every surface that lists them
 // (/now-playing, the tune-in files, the admin Connect page, /debug, the
 // Doctor): the saved flags through the same ceiling the mixer files get, so a
 // mount the ceiling switched off is never offered. No ceiling: the saved flags.
+// `flacTitles` is not a mount: it says whether /stream.flac starts a new Ogg
+// section at each song, which a browser's player needs to know before it offers
+// the mount. On unless saved off, as the mixer reads it.
 export function advertisedMounts(stream: unknown): AdvertisedMounts {
-  const m: Partial<StreamBitrates> = stream && typeof stream === 'object'
+  const m: Partial<StreamBitrates & { flacTitles: boolean }> = stream && typeof stream === 'object'
     ? capStreamBitrates(stream as StreamBitrates)
     : {};
-  return { opusEnabled: m.opusEnabled === true, flacEnabled: m.flacEnabled === true, aacEnabled: m.aacEnabled === true };
+  return {
+    opusEnabled: m.opusEnabled === true,
+    flacEnabled: m.flacEnabled === true,
+    flacTitles: m.flacTitles !== false,
+    aacEnabled: m.aacEnabled === true,
+  };
 }
 
 // LLM, voice and embedding provider keys; LLM ones come from the provider table.

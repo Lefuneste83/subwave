@@ -140,6 +140,9 @@ export interface StreamInfo {
   channels?: number | null;
   opusEnabled?: boolean;
   flacEnabled?: boolean;
+  /** Song titles inside `/stream.flac`: each starts a new Ogg section, so the
+   *  player offers that mount only on an explicit false (lib/streamMount.ts). */
+  flacTitles?: boolean;
   aacEnabled?: boolean;
   /** Seconds of audio Icecast bursts on connect — i.e. how far behind the live
    *  edge this listener is for the whole connection. Every timestamp on the

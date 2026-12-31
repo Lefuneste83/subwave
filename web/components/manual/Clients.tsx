@@ -233,6 +233,13 @@ export default function Clients() {
             to MP3 if the player refuses it. MP3 stays the universal recommendation for
             Sonos, hardware internet radios, car receivers, and older mobile devices.
           </p>
+          <p>
+            Where the station also serves a FLAC stream without song titles in it, the
+            Classic player shows a sound quality key in its header (beside the heart on a
+            phone), in browsers that can play it (not Firefox, and nothing on an iPhone or iPad). Lossless uses about
+            400&nbsp;MB an hour, so it is off until you choose it, and the choice stays in
+            that browser.
+          </p>
         </div>
       </section>
 

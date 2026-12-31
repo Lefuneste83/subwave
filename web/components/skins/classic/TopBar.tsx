@@ -5,6 +5,9 @@ import { Disc3, Play } from 'lucide-react';
 import ThemeSwitcher from '@/components/ThemeSwitcher';
 import { cn } from '@/lib/cn';
 import type { ActiveShow } from '@/lib/types';
+import type { SoundQuality as Choice } from '@/lib/streamMount';
+import type { PlayerQuality } from '@/hooks/usePlayer';
+import SoundQuality from './SoundQuality';
 
 export interface TopBarProps {
   tunedIn: boolean;
@@ -18,6 +21,8 @@ export interface TopBarProps {
    *  replaces, so it turns off where it was turned on. */
   focus: boolean;
   onToggleFocus: () => void;
+  quality: PlayerQuality;
+  onPickQuality: (choice: Choice) => void;
 }
 
 export default memo(function TopBar({
@@ -28,6 +33,8 @@ export default memo(function TopBar({
   onOpenSchedule,
   focus,
   onToggleFocus,
+  quality,
+  onPickQuality,
 }: TopBarProps) {
   const showName = activeShow?.name || null;
   const onAirName = activeShow?.persona?.name || djName;
@@ -86,6 +93,7 @@ export default memo(function TopBar({
           )}
         </div>
         <div className="flex shrink-0 items-center">
+          {quality.offered && <SoundQuality quality={quality} onPick={onPickQuality} />}
           <button
             type="button"
             onClick={onToggleFocus}

@@ -130,7 +130,7 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           activeShow: null,
           listeners: 3,
           streamOnline: true,
-          stream: { mount: '/stream.mp3', format: 'mp3', bitrate: 128, opusEnabled: false, flacEnabled: false, aacEnabled: false },
+          stream: { mount: '/stream.mp3', format: 'mp3', bitrate: 128, opusEnabled: false, flacEnabled: false, flacTitles: true, aacEnabled: false },
           llmTokens: 184213,
           timezone: 'Europe/London',
         },

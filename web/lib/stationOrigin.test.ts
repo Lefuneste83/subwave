@@ -15,6 +15,14 @@ test('a showcased station is its own site, not the page showing it', () => {
   assert.equal(stationAddress(originForStation('https://example.net/radio'), PAGE), 'https://example.net/radio');
 });
 
+test('a station\'s three streams sit on its own site', () => {
+  assert.deepEqual(originForStation('https://example.net/radio/').streams, {
+    mp3: 'https://example.net/radio/stream.mp3',
+    opus: 'https://example.net/radio/stream.opus',
+    flac: 'https://example.net/radio/stream.flac',
+  });
+});
+
 test('a controller on a bare host of its own falls back to the page', () => {
   assert.equal(stationAddress(at('http://localhost:7701'), 'http://localhost:7700'), 'http://localhost:7700');
 });

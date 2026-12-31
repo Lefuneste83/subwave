@@ -15,13 +15,14 @@ import {
   type SetStateAction,
 } from 'react';
 import { onAirTrack, useStationFeed } from '@/hooks/useStationFeed';
-import { usePlayer, type PlayerStatus } from '@/hooks/usePlayer';
+import { usePlayer, type PlayerQuality, type PlayerStatus } from '@/hooks/usePlayer';
 import { useSignal, type Signal } from '@/hooks/useSignal';
 import { useMediaSession } from '@/hooks/useMediaSession';
 import { useClockZone } from '@/hooks/useClockZone';
 import { displayTimezone } from '@/lib/clockZone';
 import { FeedContext, useOptionalPlayerFeed, type PlayerFeed } from './feedContext';
 import { useStationClient, type LikeResult, type LikeStatus } from '@/lib/stationClient';
+import type { SoundQuality } from '@/lib/streamMount';
 import { listenerRequestSchema } from '@/lib/schemas.generated';
 import type { RequestResult } from '@/lib/types';
 
@@ -40,6 +41,10 @@ export interface PlayerAudio {
    *  first poll and only flips false after the confirm window. */
   offline: boolean;
   signal: Signal;
+  /** The choice between the station's standard stream and its lossless one. A
+   *  skin draws it only while `offered`; what it draws calls
+   *  PlayerActions.setQuality. */
+  quality: PlayerQuality;
 }
 
 export interface PlayerActions {
@@ -54,6 +59,9 @@ export interface PlayerActions {
   gateHoldRef: RefObject<boolean>;
   toggleMute: () => void;
   setVolume: Dispatch<SetStateAction<number>>;
+  /** Keep the listener's stream choice in this browser; a playing stream
+   *  switches to it at once (PlayerAudio.quality). */
+  setQuality: (choice: SoundQuality) => void;
   /** Submit a listener request. Rejects on network error. */
   submitRequest: (text: string, name: string) => Promise<RequestResult>;
   /** Poll a submitted request's outcome (null on network error, so drawers
@@ -95,8 +103,8 @@ export function PlayerCoreProvider({ children }: { children: ReactNode }) {
   // How much of the buffer the player skipped on its current connection
   // (#2072). Held here because the feed, which needs it, renders first.
   const [leadTrimMs, setLeadTrimMs] = useState(0);
-  // Feed first: usePlayer's Opus upgrade is gated on the mount the station says
-  // it actually serves (#1300).
+  // Feed first: usePlayer tunes Opus or FLAC only on the station's word that it
+  // serves them (#1300).
   const feed = useStationFeed({ leadTrimMs });
   const {
     audioRef,
@@ -113,7 +121,15 @@ export function PlayerCoreProvider({ children }: { children: ReactNode }) {
     toggleMute,
     muted,
     idleStopped,
-  } = usePlayer({ opusEnabled: feed.opusEnabled, bufferSeconds: feed.bufferMs / 1000, onLeadTrim: setLeadTrimMs });
+    quality: soundQuality,
+    setQuality,
+  } = usePlayer({
+    opusEnabled: feed.opusEnabled,
+    flacEnabled: feed.flacEnabled,
+    flacTitles: feed.flacTitles,
+    bufferSeconds: feed.bufferMs / 1000,
+    onLeadTrim: setLeadTrimMs,
+  });
 
   // Only an explicit false is offline — see PlayerAudio.offline.
   const offline = feed.streamOnline === false;
@@ -148,6 +164,7 @@ export function PlayerCoreProvider({ children }: { children: ReactNode }) {
       gateHoldRef,
       toggleMute: () => muteRef.current(),
       setVolume,
+      setQuality,
       // Pre-flight against the shared request schema, the same rule the
       // controller's validateBody enforces, run once here for every skin. A
       // refusal comes back as an ordinary failed RequestResult and never touches
@@ -166,7 +183,7 @@ export function PlayerCoreProvider({ children }: { children: ReactNode }) {
       likeCurrent: songId => client.likeCurrent(songId),
       likeStatus: songId => client.likeStatus(songId),
     }),
-    [setVolume, client],
+    [setVolume, setQuality, client],
   );
 
   // Persona avatar for the OS lock screen while the DJ is talking. Prefer the
@@ -204,18 +221,18 @@ export function PlayerCoreProvider({ children }: { children: ReactNode }) {
   // into every feed consumer.
   const {
     context, dj, activeShow, listeners, streamOnline,
-    llmTokens, state, session, trackStartedAt, opusEnabled, timezone, locale, leadMs, bufferMs,
+    llmTokens, state, session, trackStartedAt, opusEnabled, flacEnabled, flacTitles, timezone, locale, leadMs, bufferMs,
   } = feed;
   const { zone: clockZone } = useClockZone();
   const shownTimezone = displayTimezone(timezone, clockZone);
   const feedValue = useMemo<PlayerFeed>(
     () => ({
       nowPlaying, context, dj, activeShow, listeners, streamOnline,
-      llmTokens, state, session, trackStartedAt, opusEnabled, timezone: shownTimezone, locale, leadMs, bufferMs,
+      llmTokens, state, session, trackStartedAt, opusEnabled, flacEnabled, flacTitles, timezone: shownTimezone, locale, leadMs, bufferMs,
       stationTimezone: timezone, clockZone,
     }),
     [nowPlaying, context, dj, activeShow, listeners, streamOnline,
-     llmTokens, state, session, trackStartedAt, opusEnabled, shownTimezone, locale, leadMs, bufferMs,
+     llmTokens, state, session, trackStartedAt, opusEnabled, flacEnabled, flacTitles, shownTimezone, locale, leadMs, bufferMs,
      timezone, clockZone],
   );
 
@@ -224,8 +241,9 @@ export function PlayerCoreProvider({ children }: { children: ReactNode }) {
     () => ({
       audioRef, attachAudio, tunedIn, status, volume, muted, idleStopped, offline,
       signal: { latencyMs, quality },
+      quality: soundQuality,
     }),
-    [audioRef, attachAudio, tunedIn, status, volume, muted, idleStopped, offline, latencyMs, quality],
+    [audioRef, attachAudio, tunedIn, status, volume, muted, idleStopped, offline, latencyMs, quality, soundQuality],
   );
 
   return (

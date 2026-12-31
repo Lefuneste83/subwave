@@ -332,12 +332,13 @@ test('the advertised mounts follow the ceiling the mixer files get', () => {
   const stream = { bitrate: 320, aacEnabled: true, aacBitrate: 256, opusEnabled: true, opusBitrate: 320, flacEnabled: true };
   process.env.SUBWAVE_MAX_BITRATE = '96';
   try {
-    assert.deepEqual(advertisedMounts(stream), { opusEnabled: true, flacEnabled: false, aacEnabled: false });
+    assert.deepEqual(advertisedMounts(stream), { opusEnabled: true, flacEnabled: false, flacTitles: true, aacEnabled: false });
   } finally {
     delete process.env.SUBWAVE_MAX_BITRATE;
   }
-  assert.deepEqual(advertisedMounts(stream), { opusEnabled: true, flacEnabled: true, aacEnabled: true });
-  assert.deepEqual(advertisedMounts(undefined), { opusEnabled: false, flacEnabled: false, aacEnabled: false });
+  assert.deepEqual(advertisedMounts(stream), { opusEnabled: true, flacEnabled: true, flacTitles: true, aacEnabled: true });
+  assert.equal(advertisedMounts({ ...stream, flacTitles: false }).flacTitles, false);
+  assert.deepEqual(advertisedMounts(undefined), { opusEnabled: false, flacEnabled: false, flacTitles: true, aacEnabled: false });
 });
 
 // A persona's rescue voice (persona.fallbackVoice, #2029) is a voice field too,

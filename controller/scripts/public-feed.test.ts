@@ -118,7 +118,9 @@ test('GET /now-playing omits the internal cue-out stamp', async () => {
   try {
     const res = await fetch(`${base}/now-playing`);
     assert.equal(res.status, 200);
-    const body = await res.json() as { nowPlaying: Record<string, unknown> };
+    const body = await res.json() as { nowPlaying: Record<string, unknown>; stream: Record<string, unknown> };
+    // The web player offers FLAC only on both of these (web/lib/streamMount.ts).
+    assert.deepEqual([body.stream.flacEnabled, body.stream.flacTitles], [false, true]);
     assert.equal(body.nowPlaying.title, 'Fixture');
     assert.ok(!('cueOutSec' in body.nowPlaying));
     assert.ok(!('gridCrossSec' in body.nowPlaying));

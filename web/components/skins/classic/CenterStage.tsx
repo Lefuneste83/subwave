@@ -11,6 +11,9 @@ import { useElapsed } from '@/hooks/useElapsed';
 import DjThinkingLine from './DjThinkingLine';
 import { Ripple } from '@/components/ui/ripple';
 import { isDjTurn } from '@/lib/sessionFeed';
+import type { PlayerQuality } from '@/hooks/usePlayer';
+import type { SoundQuality as QualityChoice } from '@/lib/streamMount';
+import SoundQuality from './SoundQuality';
 import type { TrackLyrics } from '@/components/skins/lyrics';
 import LyricsSettings, { usePopoverDismiss } from '@/components/skins/LyricsSettings';
 import type { NowPlayingTrack, QueueEntry, SessionTurn } from '@/lib/types';
@@ -146,6 +149,9 @@ export interface CenterStageProps {
   lyricsShown?: boolean;
   /** This listener's lyrics; absent while the station has lyrics off. */
   lyrics?: StageLyrics | null;
+  /** The stream choice, whose key sits here on a phone (SoundQuality). */
+  quality: PlayerQuality;
+  onPickQuality: (choice: QualityChoice) => void;
   onOpenBooth: () => void;
   onOpenTimeline: () => void;
   /** Enlarge the cover (ClassicSkin's CoverZoom); handed the thumbnail it
@@ -153,7 +159,7 @@ export interface CenterStageProps {
   onOpenCover?: (thumbnail: HTMLElement) => void;
 }
 
-export default memo(function CenterStage({ nowPlaying, trackStartedAt, moment, feed, djLineOn, boothBuddyOn, offline, upNext, lyricsShown = false, lyrics = null, onOpenBooth, onOpenTimeline, onOpenCover }: CenterStageProps) {
+export default memo(function CenterStage({ nowPlaying, trackStartedAt, moment, feed, djLineOn, boothBuddyOn, offline, upNext, lyricsShown = false, lyrics = null, quality, onPickQuality, onOpenBooth, onOpenTimeline, onOpenCover }: CenterStageProps) {
   // The 1s elapsed tick lives here, in the component that displays it, so it
   // only re-renders this subtree — not the whole player (see useElapsed).
   const elapsed = useElapsed(trackStartedAt);
@@ -438,6 +444,9 @@ export default memo(function CenterStage({ nowPlaying, trackStartedAt, moment, f
                 buttonRef={lyricsButtonRef}
                 className={keyClass}
               />
+            )}
+            {quality.offered && (
+              <SoundQuality quality={quality} onPick={onPickQuality} stageKey={cn(STAGE_KEY, STAGE_KEY_IDLE, keyClass)} />
             )}
           </div>
           {moment && (

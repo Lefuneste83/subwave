@@ -1,9 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { gaEvent } from '@/lib/gaEvents';
 import { isIOSDevice } from '@/lib/platform';
 import { useStationOrigin } from '@/lib/stationOrigin';
+import {
+  NO_OGG, loadSoundQuality, losslessOffered, mountFor, oggSupport, saveSoundQuality,
+  type MountFacts, type OggSupport, type SoundQuality, type StationMounts, type StreamMount,
+} from '@/lib/streamMount';
 import { withStreamAuth } from '@/lib/stationAuth';
 import { loadVolumePref, saveVolumePref } from '@/lib/volume';
 import { createPausedMediaUrl } from '@/lib/pausedMedia';
@@ -26,6 +30,19 @@ function freshStreamUrl(streamUrl: string, generation: number): string {
 
 export type PlayerStatus = 'idle' | 'connecting' | 'playing';
 
+/** The listener's choice of stream, as a skin offers it. */
+export interface PlayerQuality {
+  /** Whether to show the choice at all: the station serves a FLAC stream a
+   *  browser can hold through a song change, and this one can (lib/streamMount.ts). */
+  offered: boolean;
+  /** What the listener asked for, kept in this browser. */
+  choice: SoundQuality;
+  /** The stream that is playing, or the one the next tune-in takes. */
+  mount: StreamMount;
+  /** FLAC was tuned and failed, so MP3 plays for the rest of the session. */
+  losslessFailed: boolean;
+}
+
 export interface Player {
   audioRef: RefObject<HTMLAudioElement | null>;
   /** Ref callback the consumer MUST put on its <audio> element instead of audioRef:
@@ -45,13 +62,16 @@ export interface Player {
   muted: boolean;
   // True when the idle cutoff, not the listener, tore playback down. Cleared on the next tune().
   idleStopped: boolean;
+  quality: PlayerQuality;
+  /** Saves the choice. A playing stream switches to it at once. Stable identity. */
+  setQuality: (choice: SoundQuality) => void;
 }
 
-export interface UsePlayerOptions {
+/** The mounts are the station's settings, not live probes: a setting needs a mixer
+ *  restart, so a mount can read true and still 404. null/undefined = not known
+ *  yet, and nothing is upgraded to. */
+export interface UsePlayerOptions extends Partial<StationMounts> {
   initialVolume?: number;
-  /** Whether the station is configured to serve `/stream.opus` (the setting, not a
-   *  live mount probe). null/undefined = not known yet; the upgrade waits. */
-  opusEnabled?: boolean | null;
   /** The station's advertised stream.bufferSeconds (useStationFeed.bufferMs).
    *  0/undefined = not known yet, and nothing is skipped. */
   bufferSeconds?: number;
@@ -62,7 +82,9 @@ export interface UsePlayerOptions {
 }
 
 // Owns the <audio> element + tune-in state. The consumer renders the <audio> tag, so skins can tap it.
-export function usePlayer({ initialVolume = 1, opusEnabled = null, bufferSeconds = 0, onLeadTrim }: UsePlayerOptions = {}): Player {
+export function usePlayer({
+  initialVolume = 1, opusEnabled = null, flacEnabled = null, flacTitles = null, bufferSeconds = 0, onLeadTrim,
+}: UsePlayerOptions = {}): Player {
   const { streams } = useStationOrigin();
   const client = useStationClient();
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -124,15 +146,33 @@ export function usePlayer({ initialVolume = 1, opusEnabled = null, bufferSeconds
     audioRef.current = el;
     setAudioEl(el);
   }, [clearWatchdog, endIdleSkip, unloadAudio]);
-  // SSR + first render use the MP3 URL so markup agrees; the effect below upgrades to Opus.
-  const [streamUrl, setStreamUrl] = useState<string>(streams.mp3);
+  // Which stream to tune (lib/streamMount.ts). The browser and the stored choice
+  // are read in an effect, so the server and the first render agree on MP3. A new
+  // answer lands on the next tune or reconnect, never on a playing element (#1232,
+  // #1234): only the listener's own setQuality switches one.
+  const [browser, setBrowser] = useState<OggSupport>(NO_OGG);
+  const [choice, setChoice] = useState<SoundQuality>('standard');
+  // Set when an Ogg mount fails to load; pins to MP3 so the watchdog stops retrying.
+  const [failed, setFailed] = useState({ opus: false, flac: false });
+  const facts = useMemo<MountFacts>(
+    () => ({ streams, opusEnabled, flacEnabled, flacTitles, browser, failed, quality: choice }),
+    [streams, opusEnabled, flacEnabled, flacTitles, browser, failed, choice],
+  );
+  const factsRef = useRef(facts);
+  useEffect(() => { factsRef.current = facts; }, [facts]);
+  useEffect(() => {
+    const tester = document.createElement('audio');
+    setBrowser(oggSupport(type => tester.canPlayType(type), navigator.userAgent, isIOSDevice()));
+    setChoice(loadSoundQuality());
+  }, []);
+  // The stream the element was last pointed at, which can lag the answer above.
+  const [tuned, setTuned] = useState<StreamMount>('mp3');
+  const tunedRef = useRef<StreamMount>('mp3');
   const [volume, setVolume] = useState(initialVolume);
   const [idleStopped, setIdleStopped] = useState(false);
   const preMuteVolume = useRef(initialVolume || 1);
 
   // Refs mirror the latest state the stall watchdog reads, so its listeners register once.
-  const streamUrlRef = useRef(streamUrl);
-  const streamsRef = useRef(streams);
   const volumeRef = useRef(volume);
   // Media clock at arm time — the baseline the fire compares against.
   const watchdogArmedAt = useRef(0);
@@ -143,14 +183,10 @@ export function usePlayer({ initialVolume = 1, opusEnabled = null, bufferSeconds
   const lastActivityAt = useRef(0);
   // The idle sweep mounts once but must call the latest stop() — bridge with a ref.
   const stopRef = useRef<() => void>(() => {});
-  // Set if the optional Opus mount fails to load; pins to MP3 so the watchdog stops retrying.
-  const opusFailedRef = useRef(false);
-  useEffect(() => { streamUrlRef.current = streamUrl; }, [streamUrl]);
-  useEffect(() => { streamsRef.current = streams; }, [streams]);
   useEffect(() => { volumeRef.current = volume; }, [volume]);
 
   // Call right after setting a fresh src. Only the MP3 mount is sized: it is
-  // CBR, so its burst is bufferSeconds long. Opus is CBR too since #2138, but on
+  // CBR, so its burst is bufferSeconds long. FLAC's size follows the music. Opus is CBR too since #2138, but on
   // an older broadcast image it is VBR, and idle silence costs it so few bytes
   // that its burst reaches back past the pause into the music before it
   // (measured). The player can't tell which it is tuned to, so an Opus listener
@@ -158,13 +194,56 @@ export function usePlayer({ initialVolume = 1, opusEnabled = null, bufferSeconds
   const startIdleSkip = useCallback((el: HTMLAudioElement) => {
     endIdleSkip();
     const buffer = bufferSecondsRef.current;
-    if (streamUrlRef.current !== streamsRef.current.mp3 || !(buffer > SKIP_CUSHION_SECONDS)) return;
+    if (tunedRef.current !== 'mp3' || !(buffer > SKIP_CUSHION_SECONDS)) return;
     idleSkipCancel.current = skipIdleSilence(el, {
       bufferSeconds: buffer,
       readState: signal => clientRef.current.state({ signal }),
       onTrim: ms => onLeadTrimRef.current?.(ms),
     });
   }, [endIdleSkip]);
+
+  // Points the element at the stream it should be on now. The caller plays it.
+  const pointAtStream = useCallback((el: HTMLAudioElement, generation: number) => {
+    const { streams: urls } = factsRef.current;
+    const mount = mountFor(factsRef.current);
+    tunedRef.current = mount;
+    setTuned(mount);
+    el.src = freshStreamUrl(urls[mount] ?? urls.mp3, generation);
+  }, []);
+
+  // A new connection for a listener who is already tuned in.
+  const reconnectNow = useCallback((el: HTMLAudioElement) => {
+    clearWatchdog();
+    const myGen = ++gen.current;
+    backoff.current = connectionStarted(backoff.current);
+    pointAtStream(el, myGen);
+    startIdleSkip(el);
+    el.volume = volumeRef.current;
+    setStatus('connecting');
+    const p = el.play();
+    Promise.resolve(p).catch((err: unknown) => {
+      const name = err && typeof err === 'object' && 'name' in err ? (err as { name?: string }).name : undefined;
+      if (gen.current === myGen && name !== 'AbortError') {
+        if (name === 'NotAllowedError') stopRef.current();
+        console.error('Reconnect failed:', err);
+      }
+    });
+  }, [clearWatchdog, pointAtStream, startIdleSkip]);
+
+  const setQuality = useCallback((next: SoundQuality) => {
+    saveSoundQuality(next);
+    setChoice(next);
+    // Read by the connection made on the next line, and by a second press before
+    // React has rendered this one.
+    factsRef.current = { ...factsRef.current, quality: next };
+    const el = audioRef.current;
+    // Stopped, or held by the OS: the next play takes it. One waiting to
+    // reconnect has ended or failed, and its timer takes it too.
+    if (!tunedInRef.current || !el || el.paused || el.error) return;
+    if (mountFor(factsRef.current) === tunedRef.current) return;
+    backoff.current = NO_BACKOFF;
+    reconnectNow(el);
+  }, [reconnectNow]);
 
   useEffect(() => {
     if (audioRef.current) audioRef.current.volume = volume;
@@ -189,25 +268,6 @@ export function usePlayer({ initialVolume = 1, opusEnabled = null, bufferSeconds
     const id = setTimeout(() => saveVolumePref(volume), 300);
     return () => clearTimeout(id);
   }, [volume]);
-
-  // Upgrade only when Opus is enabled and canPlayType returns probably. Exclude iOS and Firefox
-  // because chained Ogg fails at crossfades (#212). The setting needs a mixer restart, so errors
-  // fall back to MP3. Apply upgrades on the next tune/reconnect, never to playing audio (#1232,
-  // #1234).
-  useEffect(() => {
-    if (opusEnabled !== true) return;
-    if (!streams.opus || opusFailedRef.current) return;
-    const ua = navigator.userAgent;
-    // Desktop/Android Firefox + Gecko forks carry "Firefox" in the UA; Firefox-for-iOS
-    // reports "FxiOS" and is already caught by isIOSDevice() below.
-    const isFirefox = /firefox/i.test(ua);
-    if (isIOSDevice() || isFirefox) return;
-    const tester = document.createElement('audio');
-    const opusOk = tester.canPlayType('audio/ogg; codecs=opus');
-    if (opusOk === 'probably') {
-      setStreamUrl(streams.opus);
-    }
-  }, [streams.opus, opusEnabled]);
 
   // Drive `status` from the <audio> element's own events and reconnect when it
   // wedges. 'playing' clears the watchdog; 'waiting'/'stalled' arm a 5s timer
@@ -235,20 +295,7 @@ export function usePlayer({ initialVolume = 1, opusEnabled = null, bufferSeconds
         armWatchdog(WATCHDOG_MS, true);
         return;
       }
-      const myGen = ++gen.current;
-      backoff.current = connectionStarted(backoff.current);
-      audio.src = freshStreamUrl(streamUrlRef.current, myGen);
-      startIdleSkip(audio);
-      audio.volume = volumeRef.current;
-      setStatus('connecting');
-      const p = audio.play();
-      Promise.resolve(p).catch((err: unknown) => {
-        const name = err && typeof err === 'object' && 'name' in err ? (err as { name?: string }).name : undefined;
-        if (gen.current === myGen && name !== 'AbortError') {
-          if (name === 'NotAllowedError') stopRef.current();
-          console.error('Reconnect failed:', err);
-        }
-      });
+      reconnectNow(audio);
     };
 
     const armWatchdog = (delay: number, rewatch = false) => {
@@ -296,13 +343,13 @@ export function usePlayer({ initialVolume = 1, opusEnabled = null, bufferSeconds
         return;
       }
       setStatus('connecting');
-      // A failing Opus mount (commonly a 404 when Opus is off server-side) falls back
-      // permanently to MP3 rather than reconnecting to the dead URL on every retry.
-      const { mp3, opus } = streamsRef.current;
-      if (opus && streamUrlRef.current === opus) {
-        opusFailedRef.current = true;
-        streamUrlRef.current = mp3;
-        setStreamUrl(mp3);
+      // A failing Opus or FLAC mount (commonly a 404 when it is off server-side) falls
+      // back permanently to MP3 rather than reconnecting to the dead URL on every retry.
+      const mount = tunedRef.current;
+      if (mount !== 'mp3') {
+        const next = { ...factsRef.current.failed, [mount]: true };
+        factsRef.current = { ...factsRef.current, failed: next };
+        setFailed(next);
       }
       reconnectWithBackoff();
     };
@@ -329,7 +376,7 @@ export function usePlayer({ initialVolume = 1, opusEnabled = null, bufferSeconds
       el.removeEventListener('error', onError);
       el.removeEventListener('ended', onEnded);
     };
-  }, [audioEl, clearWatchdog, startIdleSkip, unloadAudio]);
+  }, [audioEl, clearWatchdog, reconnectNow, unloadAudio]);
 
   // Idle cutoff (#343): a tab with no activity for IDLE_TUNE_OUT_MS is tuned out
   // so it doesn't sit on the mount as a phantom listener. Sweeps once a minute.
@@ -406,7 +453,7 @@ export function usePlayer({ initialVolume = 1, opusEnabled = null, bufferSeconds
     setIdleStopped(false);
     backoff.current = NO_BACKOFF;
     clearWatchdog();
-    el.src = freshStreamUrl(streamUrlRef.current, myGen);
+    pointAtStream(el, myGen);
     el.load();
     startIdleSkip(el);
     releasePausedMedia();
@@ -421,7 +468,7 @@ export function usePlayer({ initialVolume = 1, opusEnabled = null, bufferSeconds
       // AbortError just means a later stop() interrupted this play — benign.
       const name = err && typeof err === 'object' && 'name' in err ? (err as { name?: string }).name : undefined;
       if (gen.current === myGen && name !== 'AbortError') {
-        // Decoder/network errors belong to onError's retry/Opus fallback path.
+        // Decoder/network errors belong to onError's retry/MP3 fallback path.
         // A gesture refusal cannot recover unattended, so release the stream.
         if (name === 'NotAllowedError') stop();
         console.error('Play failed:', err);
@@ -445,5 +492,12 @@ export function usePlayer({ initialVolume = 1, opusEnabled = null, bufferSeconds
     }
   };
 
-  return { audioRef, attachAudio, tunedIn, playbackState, status, volume, setVolume, tune, play, pause, stop, toggleMute, muted: volume === 0, idleStopped };
+  const offered = losslessOffered(facts);
+  const mount = tunedIn ? tuned : mountFor(facts);
+  const quality = useMemo<PlayerQuality>(
+    () => ({ offered, choice, mount, losslessFailed: failed.flac }),
+    [offered, choice, mount, failed.flac],
+  );
+
+  return { audioRef, attachAudio, tunedIn, playbackState, status, volume, setVolume, tune, play, pause, stop, toggleMute, muted: volume === 0, idleStopped, quality, setQuality };
 }

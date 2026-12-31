@@ -71,9 +71,15 @@ function targetInsideShell(e: KeyboardEvent, root: HTMLElement | null): boolean 
 }
 
 function ShellChrome({ skin, contained }: { skin?: SkinComponent; contained: boolean }) {
-  const { attachAudio } = usePlayerAudio();
+  const { attachAudio, quality } = usePlayerAudio();
   const { state } = usePlayerFeed();
   const stationSkinRaw = typeof state.ui?.skin === 'string' && state.ui.skin ? state.ui.skin : null;
+
+  // Said here, once, so a listener hears of it on every skin.
+  const losslessLost = quality.losslessFailed && quality.choice === 'lossless';
+  useEffect(() => {
+    if (losslessLost) toast('Lossless didn\u2019t play here, so you\u2019re hearing MP3 for now');
+  }, [losslessLost]);
 
   // Hide the shell with SKIN_INIT_SCRIPT until hydration resolves browser skin preferences,
   // avoiding a flash of the default skin.

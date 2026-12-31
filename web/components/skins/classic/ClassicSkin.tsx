@@ -64,8 +64,8 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
     state, session, trackStartedAt, timezone, locale,
   } = usePlayerFeed();
   const boothFeed = session.messages;
-  const { audioRef, tunedIn, status, volume, muted, offline, signal } = usePlayerAudio();
-  const { tune, toggleMute, setVolume, submitRequest: coreSubmitRequest, pollRequest } =
+  const { audioRef, tunedIn, status, volume, muted, offline, signal, quality } = usePlayerAudio();
+  const { tune, toggleMute, setVolume, setQuality, submitRequest: coreSubmitRequest, pollRequest } =
     usePlayerActions();
   const { showOverlay, tuneInFromOverlay, handleTune } = useTuneInGate();
 
@@ -247,6 +247,8 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
         onOpenSchedule={openSchedule}
         focus={focus}
         onToggleFocus={toggleFocus}
+        quality={quality}
+        onPickQuality={setQuality}
       />
 
       {/* Bare wrappers, so the stages keep the skin as their containing block:
@@ -277,6 +279,8 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
               upNext={upNext}
               lyricsShown={showLyrics && lyricsPresent}
               lyrics={stageLyrics}
+              quality={quality}
+              onPickQuality={setQuality}
               onOpenBooth={openBooth}
               onOpenTimeline={openTimeline}
               onOpenCover={openCover}

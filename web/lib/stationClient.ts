@@ -239,10 +239,10 @@ export const defaultStationClient: StationClient =
 export function useStationClient(): StationClient {
   const {
     apiUrl,
-    streams: { mp3, opus },
+    streams: { mp3, opus, flac },
   } = useStationOrigin();
   return useMemo(
-    () => createStationClient({ apiUrl, streams: { mp3, opus } }),
-    [apiUrl, mp3, opus],
+    () => createStationClient({ apiUrl, streams: { mp3, opus, flac } }),
+    [apiUrl, mp3, opus, flac],
   );
 }
