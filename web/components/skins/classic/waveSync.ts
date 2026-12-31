@@ -36,6 +36,10 @@ const LAGS = (MOST_MS - LEAST_MS) / SLOT_MS + 1;
 /** Within this of each other, two offsets are one place: under a beat, over the
  *  usual spread between songs. */
 const NEAR_MS = 300;
+/** How far one connection may lie from what the last one to the stream taught:
+ *  0.5 s was seen on FLAC. Under half a bar of any club tempo, so a match this
+ *  close needs no lead over the same bar elsewhere. */
+const VISIT_MS = 800;
 
 /** A window is judged as it grows, from the first of these to the last, seconds. */
 const CONFIRM_SEC = 8;
@@ -255,6 +259,9 @@ export class LearntOffset {
   hear(m: Match, seconds: number): 'settled' | 'doubt' | 'open' {
     const known = this.offset;
     if (known != null && seconds >= CONFIRM_SEC && m.score >= LEAST_MATCH && Math.abs(m.offset - known) <= NEAR_MS) {
+      return this.keep(m.offset);
+    }
+    if (known != null && !this.songs.length && seconds >= CONFIRM_SEC && m.score >= SURE_MATCH && m.agreed && Math.abs(m.offset - known) <= VISIT_MS) {
       return this.keep(m.offset);
     }
     if (!isSure(m, seconds)) return 'open';

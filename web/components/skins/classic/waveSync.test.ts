@@ -199,6 +199,19 @@ test('a stream starts from what it last learnt, and one sure window corrects it'
   l.song('a');
   assert.equal(l.offset, 6200);
   assert.equal(l.hear(at(6150, { lead: 0, agreed: false }), 8), 'settled');
+  const near = (over: Partial<Match>, sec = 8, by = 500) => {
+    const visit = new LearntOffset(6200);
+    visit.song('a');
+    return visit.hear(at(6200 + by, { lead: 0, ...over }), sec);
+  };
+  assert.equal(near({}), 'settled', 'half a second off, with no lead over the next bar');
+  assert.equal(near({}, 7), 'open');
+  assert.equal(near({}, 8, 900), 'open');
+  assert.equal(near({ score: 0.94 }), 'open');
+  assert.equal(near({ agreed: false }), 'open');
+  const heard = learnt(6200);
+  heard.song('next');
+  assert.equal(heard.hear(at(6700, { lead: 0 }), 24), 'open', 'heard on this connection: it takes more');
   const moved = new LearntOffset(6200);
   moved.song('a');
   assert.equal(moved.hear(at(3900), 24), 'settled');
