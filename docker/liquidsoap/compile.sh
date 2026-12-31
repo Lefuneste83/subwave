@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-# Match the v2.4.6 release build, including its static FFmpeg libraries.
+# Match the release build, including its static FFmpeg libraries.
 eval "$(opam env)"
 export LIQUIDSOAP_BUILD_TARGET=posix
 export PKG_CONFIG_PATH=/usr/local/lib/pkgconfig:/usr/share/pkgconfig/pkgconfig
@@ -21,7 +21,7 @@ dune build --profile=release -j 2 -p ogg,vorbis,opus,flac @install
 export OCAMLPATH="$PWD/_build/install/default/lib"
 
 cd /tmp
-checkout liquidsoap f46fec438704476364db20e9fdff00553eb06e81
+checkout liquidsoap 5fa2045673b759a0aaf6b3eafcb9799e100b909f
 git apply /patch/cross.patch
 dune build --profile=release -j 2 src/bin/liquidsoap.exe
 cp _build/default/src/bin/liquidsoap.exe /tmp/liquidsoap-bin

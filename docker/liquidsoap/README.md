@@ -1,16 +1,25 @@
-# Liquidsoap 2.4.7
+# Liquidsoap 2.4.7, with two seam fixes
 
-Both the broadcast and AIO images run the stock upstream
-`savonet/liquidsoap:v2.4.7` release, pinned by its multi-platform manifest
-digest (`sha256:df13c9fd…`, linux/amd64 and linux/arm64). Keep the
-`liquidsoap` stage identical in both Dockerfiles; CI compares the two
-executables.
+Both the broadcast and AIO images are the stock `savonet/liquidsoap:v2.4.7`,
+pinned by its multi-platform manifest digest (`sha256:df13c9fd…`), with the
+executable replaced: `compile.sh` rebuilds it from the 2.4.x branch at `5fa2045`
+(2.4.7 plus three commits) with `cross.patch` (The cross patch, below). The
+stdlib is the same in both, file for file. Never take the Docker Hub tag
+`5fa2045` for it: that is the minimal build, without the MP3 encoder or
+`soundtouch`. Keep the `liquidsoap-build` and `liquidsoap` stages identical in
+both Dockerfiles; CI compares the two executables.
 
-Upstream's images instead rebuild 2.4.6 from source with `cross.patch` (The
-cross patch, below; `compile.sh` and the patch stay in this directory as
-upstream ships them). The fork keeps stock 2.4.7: production runs it, and the
-patch's one fix (savonet/liquidsoap#5717) is not in 2.4.7 either, so a fork
-image still has that defect (`subframe` expects it present on stock 2.4.7).
+Stock 2.4.7 has two faults at a seam, and each fix removes one:
+
+- **`cross.patch`** (savonet/liquidsoap#5717): after a seam that delayed its
+  incoming side, the next seam's outgoing track loses up to 20 ms as that seam
+  begins. No 2.4.x release fixes it.
+- **savonet/liquidsoap#5821** (in `5fa2045`, for #5815): `soundtouch` put the
+  track mark up to about 17 ms before the end of the track's audio, so `cross`
+  handed the next track over with the previous one's tail.
+
+Go back to a stock pin when a release carries both; `subframe` tells
+(`SUBFRAME_EXPECT=absent`).
 
 Two things travel with the base-image swap, both under the encoders:
 
@@ -62,7 +71,7 @@ verdicts, at the same live-mixer CPU. The stdlib differs only in
   on 2.4.6, and stays 49 dB down on 2.4.7.
 - savonet/liquidsoap#5717 (`cross` drops the outgoing track's sub-frame
   remainder after a delayed incoming side) is unchanged: 144 samples on the
-  issue's repro on both, so Hot Mix still waits for 2.5 for that one.
+  issue's repro on both, so the images are built with the patch.
 
 2.4.6 is the minimum, for two upstream fixes:
 
@@ -105,8 +114,7 @@ sweep 14.7 vs 15.2, run-to-run noise); built, one to one and a half points more
 (no seam 8.4 to 9.2, plain seams 11.6 to 13.2, sweeps 15.2 to 16.4); every seam
 a Hot Mix seam with its bass build (8 s overlap) 20 to 28 at x1.0 or stretched
 x0.97, by how many seams a minute holds. One stock 2.4.6 and 2.4.7 defect
-touches it, which `cross.patch` removes in upstream's images (next section) and
-which the fork's stock 2.4.7 still has. On every upgrade, run the `hotmix`,
+touches it, which `cross.patch` removes (next section). On every upgrade, run the `hotmix`,
 `hmbypass`, `hmpots`, `hmoff`, `safelate` and `subframe` checks too.
 
 ## The cross patch
