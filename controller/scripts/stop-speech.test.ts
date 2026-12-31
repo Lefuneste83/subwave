@@ -343,10 +343,10 @@ test('nothing being said, an older mixer and an idle pause refuse and change not
 
 test('radio.liq: one gain on both speech layers, and a stop that always lets it back up', () => {
   const liq = readFileSync(new URL('../../liquidsoap/radio.liq', import.meta.url), 'utf8');
-  for (const layer of ['voice', 'intro']) {
-    assert.ok(liq.includes(`special_gain=speech_stop_gain,\n  special=${layer}\n`), `${layer} rides the stop gain on its own duck`);
-  }
-  assert.equal(liq.match(/special_gain=speech_stop_gain/g)!.length, 2, 'and nothing else does');
+  assert.ok(liq.includes('special_gain=speech_stop_gain,\n  special=voice\n'), 'voice rides the stop gain on its own duck');
+  // The intro layer's gain is the stop's times the over-music jingle volume.
+  assert.ok(liq.includes('special_gain=fun () -> speech_stop_gain() * intro_jingle_level(),\n  special=intro\n'), 'and so does intro');
+  assert.equal(liq.match(/special_gain=.*speech_stop_gain/g)!.length, 2, 'and nothing else does');
   const finish = liq.slice(liq.indexOf('def finish_speech_stop('), liq.indexOf('"speech_stop",'));
   for (const queueName of ['voice_queue', 'intro_queue']) {
     assert.ok(finish.includes(`${queueName}.set_queue([]) ${queueName}.skip()`));

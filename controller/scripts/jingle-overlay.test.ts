@@ -222,6 +222,7 @@ queue._airVoice = (async (_file, path, _text, _gain, opts) => {
   assert.equal(opts?.skipIfBusy, true);
   assert.equal(opts?.jingleOverlay, true);
   assert.ok(opts?.jingleOverlayTrackAt);
+  assert.equal(opts?.jingleOverlayGainDb, settings.get().jingleGainDb);
   handed.push(path);
   return { voiceId: 'test', clipMs: 10, aired: Promise.resolve(Date.now()) };
 }) as typeof airVoice;

@@ -8,6 +8,7 @@ In **Admin → Imaging → Jingles**, choose an automatic placement, save, then
 | `jinglePlacement` | `between` | `between`: full-level IDs between songs; `over`: light-ducked IDs over song openings; `both`: both placements |
 | `jingleRatio` | `30` | Offer one automatic ID every N music tracks; `0` disables automatic IDs |
 | `jingleRotate` | `mixer` | Who counts between-song IDs in `between` mode; `controller` lets the talk planner place them |
+| `jingleGainDb` | `0` | Jingle volume in dB, −12 to +6, for every jingle: automatic, over music and on demand. Applies from the next jingle, without a mixer restart |
 
 `over` and `both` always use the controller, sharing the existing library and
 no-immediate-repeat draw. The saved `jingleRotate` preference is retained for

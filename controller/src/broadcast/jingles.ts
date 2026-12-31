@@ -16,6 +16,7 @@ import { speak } from '../audio/tts.js';
 import type { TtsVoiceSlot } from '../schemas/persona.js';
 import { STATE_DIR, SOUNDS_DIR } from '../config.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
+import * as settings from '../settings.js';
 import { refreshBundled } from './bundled-refresh.js';
 import { offeredField, offeredList, starterStep } from './starter-offer-policy.js';
 import { reloadJinglesPlaylist } from './liquidsoap-control.js';
@@ -48,6 +49,12 @@ const STARTER_JINGLES = [
   { filename: 'jingle_three_note.wav', text: 'Three-note logo (no voice)' },
   { filename: 'jingle_signal_lock.wav', text: 'Radio dial locking onto a chord (no voice)' },
 ];
+
+// The operator's jingle volume (dB). Every route a jingle takes to air reads it
+// here: the two on this page and the over-music ID in queue.ts.
+export function jingleGainDb(): number {
+  return settings.get().jingleGainDb ?? 0;
+}
 
 async function loadMeta(): Promise<any> {
   try {
@@ -88,7 +95,7 @@ function serialWrite<T>(fn: () => Promise<T>): Promise<T> {
 // that is down or has no rotate changes nothing here.
 async function rewritePlaylist(filenames: string[]) {
   await serialWrite(async () => {
-    await writeFileAtomic(PLAYLIST, rotatePlaylistText(DIR, rotatePlaylistFilenames(filenames, showList)));
+    await writeFileAtomic(PLAYLIST, rotatePlaylistText(DIR, rotatePlaylistFilenames(filenames, showList), jingleGainDb()));
     scheduleReload();
   });
 }
@@ -131,7 +138,7 @@ export async function applyShowList(list: readonly string[] | null | undefined):
   setShowList(list);
   return serialWrite(async () => {
     const library = Object.keys((await loadMeta()).items);
-    const text = rotatePlaylistText(DIR, rotatePlaylistFilenames(library, showList));
+    const text = rotatePlaylistText(DIR, rotatePlaylistFilenames(library, showList), jingleGainDb());
     const onDisk = await readFile(PLAYLIST, 'utf8').catch(() => null);
     if (onDisk === text) return false;
     await writeFileAtomic(PLAYLIST, text);
@@ -185,8 +192,9 @@ export async function getPath(filename: string): Promise<string | null> {
 // (queue.playJingle), not the automatic rotate. That queue sits outside
 // music_meta, so retained ID3 tags never reach now-playing or ICY. No
 // cue_out/cross overrides unlike beds.bedUri: a jingle plays in full.
-export function jingleUri(path: string): string {
-  return `annotate:subwave_kind="jingle":${path}`;
+export function jingleUri(path: string, gainDb = jingleGainDb()): string {
+  const gain = gainDb ? `,liq_amplify="${gainDb} dB"` : '';
+  return `annotate:subwave_kind="jingle"${gain}:${path}`;
 }
 
 export async function create(text: string, { builtin = false, tts }: { builtin?: boolean; tts?: TtsVoiceSlot } = {}) {

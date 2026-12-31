@@ -561,7 +561,7 @@ test('the converted keys are exactly the ones with schemas', () => {
     'activeDjPromptId', 'alexa', 'archive', 'audio', 'autoReturn', 'backups', 'beds', 'crossfadeDuration',
     'djBehaviour', 'djHouseRules', 'djPrompt', 'djPrompts', 'djSpeakClock',
     'djTalkOnlyBetweenTracks', 'ducking', 'fadeAtShowEnd', 'festivals',
-    'handover', 'jinglePlacement', 'jingleRatio', 'jingleRotate', 'likes',
+    'handover', 'jingleGainDb', 'jinglePlacement', 'jingleRatio', 'jingleRotate', 'likes',
     'locale', 'loudness', 'lyrics', 'maxTrackLengthMode', 'maxTrackSeconds', 'mic', 'moodSchedule', 'moods',
     'musicSource',
     'pauseTalkMinSeconds', 'personas',

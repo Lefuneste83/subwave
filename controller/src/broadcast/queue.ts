@@ -6494,6 +6494,7 @@ class Queue {
       const seg: SegmentDesc = { kind: 'jingle', channel: 'intro', text, meta: { ...VERBATIM_META } };
       const handoff = await this._airVoice(config.liquidsoap.introFile, path, text, 0, {
         skipIfBusy: true, beforeWrite: stillSafe, jingleOverlay: true, jingleOverlayTrackAt: boundary.at,
+        jingleOverlayGainDb: jingles.jingleGainDb(),
       });
       if (!handoff) return;
       this._lastRotateJingle = filename;

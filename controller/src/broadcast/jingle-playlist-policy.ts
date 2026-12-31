@@ -24,9 +24,11 @@ export function rotatePlaylistFilenames(
 }
 
 // The exact bytes of jingles.m3u: one absolute path per line, a trailing
-// newline only when there is a line.
-export function rotatePlaylistText(dir: string, filenames: readonly string[]): string {
-  const lines = filenames.map(f => `${dir}/${f}`);
+// newline only when there is a line. A jingle volume other than 0 rides each
+// line as `liq_amplify`, which the mixer applies on the music bus.
+export function rotatePlaylistText(dir: string, filenames: readonly string[], gainDb = 0): string {
+  const gain = gainDb ? `annotate:liq_amplify="${gainDb} dB":` : '';
+  const lines = filenames.map(f => `${gain}${dir}/${f}`);
   return lines.join('\n') + (lines.length ? '\n' : '');
 }
 

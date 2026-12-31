@@ -15,6 +15,7 @@ import type { JingleImportFailure, JingleImportResult, ImagingSubmitResult } fro
 import { notify } from '../../../lib/notify';
 import {
   IMAGING_DESCRIPTION_MAX,
+  JINGLE_GAIN_DB_BOUNDS,
   JINGLE_RATIO_BOUNDS,
   JINGLE_ROTATE_OWNERS,
   JINGLE_PLACEMENTS,
@@ -303,6 +304,8 @@ const ROW = 'grid items-center gap-x-5 gap-y-2 px-[18px] py-3.5 sm:grid-cols-[92
 const ROW_LABEL = 'text-[10px] font-bold tracking-[0.18em] text-ink uppercase';
 const ROW_HINT = 'm-0 text-[12px] leading-snug text-muted';
 
+const fmtDb = (db: number) => `${db > 0 ? '+' : db < 0 ? '−' : ''}${Math.abs(db)} dB`;
+
 export function JinglesSection({
   data, busy, jingleRatio, setJingleRatio,
   createJingle, uploadJingle, saveSettings, onDelete, adminFetch,
@@ -316,6 +319,10 @@ export function JinglesSection({
   // also what an older controller (no key in /settings) answers.
   const rotateOwner = data.values?.jingleRotate === 'controller' ? 'controller' : 'mixer';
   const placement = data.values?.jinglePlacement ?? 'between';
+  const savedGain = data.values?.jingleGainDb;
+  // What the slider shows while it differs from the saved volume; null follows it.
+  const [gainDraft, setGainDraft] = useState<number | null>(null);
+  const gain = gainDraft ?? savedGain ?? 0;
   const jingles = data.jingles || [];
   const [modal, setModal] = useState<null | 'create' | 'import'>(null);
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
@@ -396,6 +403,42 @@ export function JinglesSection({
           </div>
         )}
       </PanelBox>
+
+      {/* Absent on an older controller, which would refuse the save. */}
+      {savedGain != null && (
+        <PanelBox>
+          <PanelHead label="jingle volume" />
+          <div className="grid gap-2 px-[18px] py-3.5">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <input
+                type="range"
+                min={JINGLE_GAIN_DB_BOUNDS.min}
+                max={JINGLE_GAIN_DB_BOUNDS.max}
+                step={0.5}
+                value={gain}
+                aria-label="Jingle volume"
+                aria-valuetext={fmtDb(gain)}
+                className="min-w-[180px] flex-1 accent-[var(--accent)] sm:max-w-[420px]"
+                onChange={e => setGainDraft(Number(e.target.value))}
+              />
+              <span className="mono-num w-[72px] text-right text-[15px] font-extrabold text-[var(--accent)]">{fmtDb(gain)}</span>
+              <Btn
+                sm
+                tone="accent"
+                className="min-h-9 sm:min-h-0"
+                disabled={busy || gain === savedGain}
+                onClick={async () => { if (await saveSettings({ jingleGainDb: gain })) setGainDraft(null); }}
+              >
+                Save
+              </Btn>
+            </div>
+            <p className={ROW_HINT}>
+              Sets every jingle: automatic, over music and the ones you play by hand. 0 dB plays
+              them as they are. It applies from the next jingle, with no restart.
+            </p>
+          </div>
+        </PanelBox>
+      )}
 
       <PanelBox>
         <PanelHead label="automatic jingles" right={<Badge variant="accent">restart required</Badge>} />

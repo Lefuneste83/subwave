@@ -2719,6 +2719,17 @@ end
 
 intro_queue.on_metadata(synchronous=true, fun(m) -> intro_overlay_metadata := m)
 
+# JINGLE VOLUME, over music: the station's jingle volume, in dB on the ID's
+# `subwave_jingle_gain`. It rides the intro layer's own duck gain (DUCKING below)
+# and not `liq_amplify`, because that one goes in ahead of mic_chain: the
+# compressor bends it, and mic_chain's makeup, which has amplify's default
+# override, is replaced by it. Any clip without the stamp plays at 1.
+intro_jingle_level = ref(1.)
+intro_queue.on_metadata(synchronous=true, fun(m) -> begin
+  db = if m["subwave_jingle_overlay"] == "true" then float_of_string(default=0., m["subwave_jingle_gain"]) else 0. end
+  intro_jingle_level := if db == 0. then 1. else pow(10., max(-12., min(6., db)) / 20.) end
+end)
+
 def intro_overlay_gain() =
   m = intro_overlay_metadata()
   if m["subwave_jingle_overlay"] != "true" then
@@ -3222,7 +3233,7 @@ radio = smooth_add_track(
   p={duck_intro()},   # 0.30 default, ~-10 dB
   clock=music_bus,
   normal=ducked,
-  special_gain=speech_stop_gain,
+  special_gain=fun () -> speech_stop_gain() * intro_jingle_level(),
   special=intro
 )
 

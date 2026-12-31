@@ -664,6 +664,15 @@ export const jingleRatioSchema = settingsIntLike(
   `jingleRatio must be int in [${JINGLE_RATIO_BOUNDS.min}, ${JINGLE_RATIO_BOUNDS.max}]`,
 );
 
+/** The jingle volume, in dB on top of each clip's own level. 0 is the clip as it
+ *  is stored; the range matches a persona's voice dial downwards and stops at +6
+ *  upwards, because clips are levelled near the music and only the limiter is above. */
+export const JINGLE_GAIN_DB_BOUNDS: SettingsNumericBound = { min: -12, max: 6 };
+export const jingleGainDbSchema = settingsFloatLike(
+  JINGLE_GAIN_DB_BOUNDS,
+  `jingleGainDb must be number in [${JINGLE_GAIN_DB_BOUNDS.min}, ${JINGLE_GAIN_DB_BOUNDS.max}]`,
+).transform((v) => Math.round(v * 10) / 10 || 0);
+
 export const JINGLE_PLACEMENTS = ['between', 'over', 'both'] as const;
 export type JinglePlacement = (typeof JINGLE_PLACEMENTS)[number];
 export const jinglePlacementSchema = z.enum(JINGLE_PLACEMENTS, {

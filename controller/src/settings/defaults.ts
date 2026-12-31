@@ -24,6 +24,7 @@ import {
   AUTO_RETURN_MINUTES_DEFAULT,
   MIC_MAX_SECONDS_BOUNDS,
   MIC_MAX_SECONDS_DEFAULT,
+  JINGLE_GAIN_DB_BOUNDS,
   JINGLE_RATIO_BOUNDS,
   LOUDNESS_MAX_BOOST_DB_BOUNDS,
   LOUDNESS_TARGET_LUFS_BOUNDS,
@@ -51,6 +52,9 @@ import {
 
 export const DEFAULTS = {
   jinglePlacement: 'between' as JinglePlacement,
+  // Jingle volume in dB, read as each jingle is sent (no mixer restart). 0 stamps
+  // nothing, so every handoff stays the bytes it was.
+  jingleGainDb: 0,
   jingleRatio: 30, // 1 jingle per N music tracks
   // WHO counts those tracks (#1619). 'mixer' is the pre-existing station —
   // radio.liq's own rotate draws the stinger and the controller finds out
@@ -1047,6 +1051,7 @@ export const BOUNDS = {
   // schemas/settings.ts and re-export here: a mirrored module may not import a
   // non-mirrored one, so the schema has to own the constant.
   jingleRatio: { ...JINGLE_RATIO_BOUNDS, type: 'int' },
+  jingleGainDb: { ...JINGLE_GAIN_DB_BOUNDS, type: 'float' },
   crossfadeDuration: { ...CROSSFADE_DURATION_BOUNDS, type: 'float' },
   duckingVoice: { ...DUCK_DEPTH_BOUNDS, type: 'float' },
   duckingIntro: { ...DUCK_DEPTH_BOUNDS, type: 'float' },

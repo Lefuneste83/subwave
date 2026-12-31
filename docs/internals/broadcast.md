@@ -38,6 +38,13 @@ TTS engine routing, personas, guests, programmes and the policy switches
   `both` also keeps the controller's between-song talk-table row. Both opt-ins
   force effective controller ownership and write mixer ratio `0`, preserving
   the operator's stored `jingleRotate` preference for a return to `between`.
+- **Jingle volume** (`jingleGainDb`, default 0, −12 to +6 dB) reaches a jingle by
+  two stamps, both absent at 0. Between songs it is `liq_amplify`, on
+  `jingleUri` and on each `jingles.m3u` line. Over music it is
+  `subwave_jingle_gain`, which `radio.liq` multiplies into the intro layer's duck
+  gain (`intro_jingle_level`), after `mic_chain`: stamped as `liq_amplify` it
+  would go in ahead of the compressor and also replace the chain's 1.4 makeup, so
+  −3 dB took about 7.5 dB off real jingles. A mixer older than the stamp ignores it.
   One offer per song is spent even when unsafe, never delayed into the middle
   of the song. `broadcast/jingle-overlay.ts` owns frequency (`overlayDue`, the
   only due check), the opening window (`overlayOpening`, the only lower bound)

@@ -123,6 +123,7 @@ import { GEMINI_PRONUNCIATION_MAX } from './audio/gemini.js';
 import { isLibraryVoice, looksLikeLibraryId } from './audio/gemini-library.js';
 import { parseSettingsPatchKey } from './settings/patch-registry.js';
 import {
+  jingleGainDbSchema,
   DJ_RECAP_CHARS_BOUNDS,
   DJ_RECAP_LIMIT_BOUNDS,
   DJ_RECAP_MINUTES_BOUNDS,
@@ -526,6 +527,7 @@ export async function load() {
     // Anything but the explicit opt-in reads as the mixer (#1619).
     jingleRotate: jingleRotateOwner({ jingleRotate: stored.jingleRotate }),
     jinglePlacement: jinglePlacement(stored),
+    jingleGainDb: jingleGainDbSchema.safeParse(stored.jingleGainDb).data ?? DEFAULTS.jingleGainDb,
     crossfadeDuration: stored.crossfadeDuration ?? DEFAULTS.crossfadeDuration,
     // Bounded here as well as at the save path: a hand-edited settings.json is
     // load()'s input, so it repairs rather than throws — and an out-of-range `p`
@@ -1614,6 +1616,11 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
       next.jinglePlacement = v;
       restart = true;
     }
+  }
+  // No restart: the queue and jingles.m3u carry it with each jingle, and
+  // jingle-show-sync.ts rewrites that file on every settings change.
+  if ('jingleGainDb' in patch) {
+    next.jingleGainDb = parseSettingsPatchKey<number>('jingleGainDb', patch.jingleGainDb);
   }
   if ('crossfadeDuration' in patch) {
     const v = parseSettingsPatchKey<number>('crossfadeDuration', patch.crossfadeDuration);

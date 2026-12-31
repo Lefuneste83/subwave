@@ -494,6 +494,8 @@ export interface SettingsData {
   values?: {
     jingleRatio?: number;
     jinglePlacement?: JinglePlacement;
+    /** Jingle volume in dB. Absent on an older controller. */
+    jingleGainDb?: number;
     /** Who counts the tracks between jingles (#1619). Absent on an older
      *  controller, which is the same thing as 'mixer'. The union comes from the
      *  mirrored schema rather than being respelled here, so a value added to it

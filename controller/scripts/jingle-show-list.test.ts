@@ -82,6 +82,9 @@ test('an empty or absent list is every jingle, in library order, as the file has
   const before = LIBRARY.map(f => `/d/${f}`).join('\n') + '\n';
   assert.equal(policy.rotatePlaylistText('/d', policy.rotatePlaylistFilenames(LIBRARY, undefined)), before);
   assert.equal(policy.rotatePlaylistText('/d', []), '', 'no lines, no trailing newline');
+  assert.equal(policy.rotatePlaylistText('/d', ['a.wav', 'b.wav'], -6),
+    'annotate:liq_amplify="-6 dB":/d/a.wav\nannotate:liq_amplify="-6 dB":/d/b.wav\n');
+  assert.equal(policy.rotatePlaylistText('/d', [], -6), '');
 });
 
 test('a list is strict, and one that matches nothing leaves the file empty', () => {

@@ -284,6 +284,7 @@ interface AirVoiceOptions {
   beforeWrite?: () => boolean;
   jingleOverlay?: boolean;
   jingleOverlayTrackAt?: number;
+  jingleOverlayGainDb?: number;
   // The exchange this line belongs to (SpeechSegment). A null answer with it
   // stopped is the operator's stop, not `beforeWrite`'s refusal.
   segment?: SpeechSegment;
@@ -300,7 +301,7 @@ export async function airVoice(
   path: string, wavPath: string, text: string, gainDb = 0,
   { onQueued, voiceId: stableVoiceId, pauseDeliveryId = null, airMarkerPromise,
     skipIfBusy = false, beforeWrite = () => true, jingleOverlay = false, jingleOverlayTrackAt,
-    segment = speechSegment() }: AirVoiceOptions = {},
+    jingleOverlayGainDb, segment = speechSegment() }: AirVoiceOptions = {},
 ): Promise<VoiceHandoff | null> {
   if (skipIfBusy && (voiceBusy() || jingleWindow().clearAtMs > Date.now())) return null;
   // Duration is read from the bare WAV path (header parse), so compute it BEFORE
@@ -310,7 +311,7 @@ export async function airVoice(
   const holdMs = Math.min(VOICE_HOLD_MAX_MS, clipMs + VOICE_LEADIN_MS + VOICE_TAIL_MS);
   const voiceId = stableVoiceId || mintVoiceId();
   const gain = annotatedGainDb(wavPath, gainDb);
-  const uri = voiceUri(wavPath, gain, voiceId, pauseDeliveryId, { jingleOverlay, jingleOverlayTrackAt });
+  const uri = voiceUri(wavPath, gain, voiceId, pauseDeliveryId, { jingleOverlay, jingleOverlayTrackAt, jingleOverlayGainDb });
   const now = Date.now();
   const jingle = jingleWindow();
   const { waitMs, estimatedAirInMs } = airInEstimate({
@@ -723,6 +724,7 @@ function annotatedGainDb(wavPath: string, gainDb: number): number {
 interface VoiceUriFlags {
   jingleOverlay?: boolean;
   jingleOverlayTrackAt?: number;
+  jingleOverlayGainDb?: number;
   noLeadin?: boolean;
 }
 
@@ -735,12 +737,15 @@ export function voiceUri(
   gainDb: number,
   voiceId: string,
   pauseDeliveryId: string | null = null,
-  { jingleOverlay = false, jingleOverlayTrackAt, noLeadin = false }: VoiceUriFlags = {},
+  { jingleOverlay = false, jingleOverlayTrackAt, jingleOverlayGainDb = 0, noLeadin = false }: VoiceUriFlags = {},
 ): string {
   const meta = [`subwave_voice="${voiceId}"`];
   if (noLeadin) meta.push('subwave_no_leadin="true"');
   if (jingleOverlay) meta.push('subwave_jingle_overlay="true"');
   if (jingleOverlayTrackAt != null) meta.push(`subwave_overlay_track_at="${Math.floor(jingleOverlayTrackAt / 1000)}"`);
+  // Its own key, not liq_amplify: that one is applied before the voice
+  // compressor, which would bend a jingle volume; the mixer applies this after it.
+  if (jingleOverlayGainDb) meta.push(`subwave_jingle_gain="${jingleOverlayGainDb}"`);
   if (pauseDeliveryId) meta.push(`subwave_pause_delivery="${pauseDeliveryId}"`);
   if (gainDb !== 0) meta.unshift(`liq_amplify="${gainDb} dB"`);
   return `annotate:${meta.join(',')}:${wavPath}`;

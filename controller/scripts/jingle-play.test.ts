@@ -25,6 +25,7 @@ const RADIO_LIQ = join(here, '..', '..', 'liquidsoap', 'radio.liq');
 
 const URI = jingleUri('/var/sub-wave/jingles/jingle_a1b2c3d4.wav');
 assert.equal(URI, 'annotate:subwave_kind="jingle":/var/sub-wave/jingles/jingle_a1b2c3d4.wav');
+assert.equal(jingleUri('/j.wav', -4.5), 'annotate:subwave_kind="jingle",liq_amplify="-4.5 dB":/j.wav');
 assert.ok(URI.endsWith(':/var/sub-wave/jingles/jingle_a1b2c3d4.wav'));
 assert.ok(!URI.includes('liq_cue_out'), 'a jingle is never cut short');
 assert.ok(!URI.includes('liq_cross_duration'), 'a jingle takes the station crossfade');
