@@ -188,12 +188,19 @@ test('detail=fine is the 25 ms levels over the whole file, with the play\'s span
   // Fewer bars than the curve has points: still the levels.
   assert.equal((await get('/now-playing/peaks?n=50&detail=fine')).body.scale, 'rms');
   assert.equal(nowPlayingPeaksSchema.parse(fine).scale, 'rms');
+  // Each bar's mean beside its peak, under it where the bar holds a hit.
+  assert.equal(fine.means.length, 2000);
+  assert.ok(fine.means.every((m: number, i: number) => m <= fine.peaks[i]));
+  const hit = fine.peaks.lastIndexOf(1);
+  assert.ok(fine.means[hit] > 0 && fine.means[hit] < 0.7);
+  assert.deepEqual(nowPlayingPeaksSchema.parse(fine).means, fine.means);
 });
 
 test('detail=fine falls back to the curve, and opens no other track', async () => {
   // older-1 has a curve and no levels.
   assert.deepEqual((await get('/now-playing/peaks?n=300&songId=older-1&detail=fine')).body, (await get('/now-playing/peaks?n=300&songId=older-1')).body);
   assert.equal((await get('/now-playing/peaks?n=300&songId=older-1&detail=fine')).body.scale, 'loudness');
+  assert.ok(!('means' in (await get('/now-playing/peaks?n=300&songId=older-1&detail=fine')).body), 'the curve has none');
   storeFine('library-only');
   assert.equal((await get('/now-playing/peaks?songId=library-only&detail=fine')).status, 409);
   onAir = 'unmeasured';

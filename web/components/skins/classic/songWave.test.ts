@@ -12,7 +12,7 @@ const answer = (over: Partial<NowPlayingPeaks> = {}): NowPlayingPeaks => ({
   id: 'a', play: 'on-air', peaks: [0.1, 0.2, 0.9, 0.4, 0.5, 0.3, 0.8, 0.6, 0.7, 0.05],
   durationMs: 10_000, scale: 'rms', cueInMs: null, cueOutMs: null, ...over,
 });
-const list = (bars: Float32Array) => [...bars].map(v => Math.round(v * 100) / 100);
+const list = (bars: ArrayLike<number>) => Array.from(bars, v => Math.round(v * 100) / 100);
 
 test('the span is the one this play airs; a null cue is the file\'s own end', () => {
   const span = (over: Partial<NowPlayingPeaks>) => { const w = songWave(answer(over))!; return [w.fromMs, w.toMs]; };
@@ -34,13 +34,35 @@ test('no waveform without levels, without a length, or on a scale it does not kn
 });
 
 test('a bar is the loudest level it covers, and only the aired span is drawn', () => {
-  assert.deepEqual(list(waveBars(songWave(answer())!, 10)), [0.1, 0.2, 0.9, 0.4, 0.5, 0.3, 0.8, 0.6, 0.7, 0.05]);
-  assert.deepEqual(list(waveBars(songWave(answer())!, 5)), [0.2, 0.9, 0.5, 0.8, 0.7]);
-  assert.deepEqual(list(waveBars(songWave(answer())!, 2)), [0.9, 0.8]);
+  assert.deepEqual(list(waveBars(songWave(answer())!, 10).top), [0.1, 0.2, 0.9, 0.4, 0.5, 0.3, 0.8, 0.6, 0.7, 0.05]);
+  assert.deepEqual(list(waveBars(songWave(answer())!, 5).top), [0.2, 0.9, 0.5, 0.8, 0.7]);
+  assert.deepEqual(list(waveBars(songWave(answer())!, 2).top), [0.9, 0.8]);
   const cut = songWave(answer({ cueInMs: 3000, cueOutMs: 6000 }))!;
-  assert.deepEqual(list(waveBars(cut, 3)), [0.4, 0.5, 0.3], 'the 0.9 before the cue-in is never heard');
-  assert.deepEqual(list(waveBars(cut, 6)), [0.4, 0.4, 0.5, 0.5, 0.3, 0.3], 'narrower than a level');
-  assert.deepEqual(list(waveBars(cut, 1)), [0.5]);
+  assert.deepEqual(list(waveBars(cut, 3).top), [0.4, 0.5, 0.3], 'the 0.9 before the cue-in is never heard');
+  assert.deepEqual(list(waveBars(cut, 6).top), [0.4, 0.4, 0.5, 0.5, 0.3, 0.3], 'narrower than a level');
+  assert.deepEqual(list(waveBars(cut, 1).top), [0.5]);
+});
+
+test('with means, a bar has a body inside its top, both drawn with more contrast', () => {
+  const peaks = [0.9, 0.9, 1, 1, 0.5, 0.5];
+  const wave = songWave(answer({ peaks, means: [0.2, 0.2, 0.6, 0.6, 0.45, 0.45], durationMs: 6000 }))!;
+  const { top, body } = waveBars(wave, 3);
+  const drawn = (v: number) => v ** 1.5;
+  assert.deepEqual(list(top), list([0.9, 1, 0.5].map(drawn)));
+  // The fullest bar, 0.6, is lifted by the most allowed, 1.5; the last one stops at its top.
+  assert.deepEqual(list(body!), list([0.3, 0.9, 0.5].map(drawn)));
+  // Means are powers averaged, not levels.
+  assert.deepEqual(list(waveBars(songWave(answer({ peaks: [1, 1], means: [0.92, 0], durationMs: 2000 }))!, 1).body!), list([0.92].map(drawn)));
+  // A song already full is not lifted past its own level.
+  assert.deepEqual(list(waveBars(songWave(answer({ peaks: [1, 1], means: [0.95, 0.4], durationMs: 2000 }))!, 2).body!), list([0.95, 0.4].map(drawn)));
+});
+
+test('without means, or with a count that does not match, the top is drawn alone, as measured', () => {
+  for (const means of [undefined, [0.1, 0.2]]) {
+    const bars = waveBars(songWave(answer({ means }))!, 10);
+    assert.equal(bars.body, null);
+    assert.equal(list(bars.top)[2], 0.9);
+  }
 });
 
 test('bars are whole device pixels with a gap, two to three CSS pixels apart, and never past the ceiling', () => {

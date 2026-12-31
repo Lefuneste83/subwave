@@ -23,6 +23,9 @@ export interface SongWave {
   id: string;
   /** 0 to 1 across the whole file, 0 to `durationMs`. */
   peaks: readonly number[];
+  /** The mean level of the same bars; null where the station has only the curve,
+   *  or is too old to say. */
+  means: readonly number[] | null;
   durationMs: number;
   /** The span this play airs, in file time. */
   fromMs: number;
@@ -38,7 +41,8 @@ export function songWave(answer: NowPlayingPeaks): SongWave | null {
   if (!peaks.some(p => p > 0)) return null;
   const fromMs = clamp(answer.cueInMs ?? 0, 0, durationMs);
   const toMs = clamp(answer.cueOutMs ?? durationMs, 0, durationMs);
-  return toMs - fromMs < LEAST_SPAN_MS ? null : { id, peaks, durationMs, fromMs, toMs };
+  const means = answer.means?.length === peaks.length ? answer.means : null;
+  return toMs - fromMs < LEAST_SPAN_MS ? null : { id, peaks, means, durationMs, fromMs, toMs };
 }
 
 /** A station that didn't answer is asked again, further apart each time, and so
@@ -73,22 +77,56 @@ export function barGrid(widthPx: number, dpr: number): BarGrid {
   return { count, pitch, bar: pitch - Math.max(1, Math.round(pitch * 0.3)), width: count * pitch };
 }
 
-/** The aired span in `count` bars, each the loudest level it covers, so a hit
- *  keeps its height however narrow the band is. */
-export function waveBars(wave: SongWave, count: number): Float32Array {
-  const { peaks, durationMs, fromMs, toMs } = wave;
+/** The bars as drawn, 0 to 1 of the band's height. */
+export interface WaveBars {
+  /** The loudest level each bar covers. */
+  top: Float32Array;
+  /** The bar's mean level, drawn as a stronger body inside the top; null draws
+   *  the top alone. */
+  body: Float32Array | null;
+}
+
+/** Drawn heights are the levels to this power, which spreads out loud music:
+ *  its parts differ by a few dB, and a straight scale draws them all alike. */
+const CONTRAST = 1.5;
+/** The body is lifted until the song's fullest bar reaches this level, by this
+ *  much at the most: a mean sits well under its peak even where nothing is left out. */
+const BODY_TOP = 0.92;
+const BODY_LIFT = 1.5;
+
+/** The aired span in `count` bars. A bar's top is the loudest level it covers, so
+ *  a hit keeps its height however narrow the band is. */
+export function waveBars(wave: SongWave, count: number): WaveBars {
+  const { peaks, means, durationMs, fromMs, toMs } = wave;
   const perMs = peaks.length / durationMs;
   const step = ((toMs - fromMs) * perMs) / count;
-  const bars = new Float32Array(count);
+  const top = new Float32Array(count);
+  const body = means && new Float32Array(count);
+  let fullest = 0;
   for (let k = 0; k < count; k++) {
     const at = fromMs * perMs + k * step;
     const first = Math.min(peaks.length - 1, Math.floor(at + 1e-6));
     const last = Math.max(first, Math.min(peaks.length, Math.ceil(at + step - 1e-6)) - 1);
-    let top = 0;
-    for (let i = first; i <= last; i++) top = Math.max(top, peaks[i] ?? 0);
-    bars[k] = top;
+    let loudest = 0;
+    let power = 0;
+    for (let i = first; i <= last; i++) {
+      loudest = Math.max(loudest, peaks[i] ?? 0);
+      power += (means?.[i] ?? 0) ** 2;
+    }
+    top[k] = loudest;
+    if (!body) continue;
+    body[k] = Math.sqrt(power / (last - first + 1));
+    fullest = Math.max(fullest, body[k] ?? 0);
   }
-  return bars;
+  if (!body) return { top, body: null };
+  const lift = fullest > 0 ? clamp(BODY_TOP / fullest, 1, BODY_LIFT) : 1;
+  for (let k = 0; k < count; k++) {
+    const loudest = top[k] ?? 0;
+    // Never past its own top, which the lift alone could do.
+    body[k] = Math.min(loudest, (body[k] ?? 0) * lift) ** CONTRAST;
+    top[k] = loudest ** CONTRAST;
+  }
+  return { top, body };
 }
 
 /* ── The playhead ──────────────────────────────────────────────────── */

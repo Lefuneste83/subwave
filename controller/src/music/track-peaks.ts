@@ -94,6 +94,10 @@ export interface TrackPeaks {
   toMs?: number;
   // The finest detail there is, on the `rms` scale: bars narrower repeat it.
   frameMs?: number;
+  // Beside `peaks` on the listener's `detail=fine`: the RMS of each bar's frames,
+  // on the same scale. A bar's loudest frame is a kick nearly everywhere in loud
+  // music, so the peaks alone draw a block; the mean is what fills in around it.
+  means?: number[];
 }
 
 export type TrackPeaksAnswer = TrackPeaks | { peaks: null; reason: PeaksUnavailable };
@@ -190,6 +194,7 @@ export function peaksFromFine(
   bars: number,
   decodedDurationMs?: number | null,
   range?: PeaksRange | null,
+  withMeans = false,
 ): TrackPeaks | null {
   const { levels, frameMs } = fine;
   const count = levels.length;
@@ -211,7 +216,10 @@ export function peaksFromFine(
 
   // The first frame whose middle is at or after `ms`.
   const frameFrom = (ms: number) => Math.max(0, Math.ceil(ms / frameMs - 0.5));
+  const round = (v: number) => Math.round(v * 1000) / 1000;
+  const power = withMeans ? Array.from({ length: 256 }, (_, q) => height(q) ** 2) : null;
   const peaks: number[] = [];
+  const means: number[] = [];
   for (let k = 0; k < n; k++) {
     const from = start + (k * span) / n;
     const to = start + ((k + 1) * span) / n;
@@ -221,9 +229,13 @@ export function peaksFromFine(
     let top = 0;
     if (a < b) for (let i = a; i < b; i++) top = Math.max(top, levels[i]!);
     else top = levels[Math.min(count - 1, Math.floor((from + to) / 2 / frameMs))]!;
-    peaks.push(Math.round(height(top) * 1000) / 1000);
+    peaks.push(round(height(top)));
+    if (!power) continue;
+    let sum = 0;
+    for (let i = a; i < b; i++) sum += power[levels[i]!]!;
+    means.push(round(a < b ? Math.sqrt(sum / (b - a)) : height(top)));
   }
-  return { peaks, durationMs, scale: FINE_PEAKS_SCALE, frameMs, ...rangeFields(range, start, end) };
+  return { peaks, ...(power ? { means } : {}), durationMs, scale: FINE_PEAKS_SCALE, frameMs, ...rangeFields(range, start, end) };
 }
 
 /** The answer for one library row's stored curve (`loudness_curve_json`). */
@@ -239,7 +251,8 @@ export function trackPeaks(
 }
 
 /** The listener read's `detail=fine`: the 25 ms levels over the whole file
- *  whatever `bars` is, else trackPeaks; `scale` says which. Not
+ *  whatever `bars` is, with each bar's mean beside its peak, else trackPeaks;
+ *  `scale` says which. Not
  *  detailedTrackPeaks with a from=0 range, which stays on the curve while the
  *  curve has points enough: a client that asked for the levels crops the play's
  *  span out of them, and a long set has more points than MAX_BARS. */
@@ -250,7 +263,7 @@ export function fineTrackPeaks(
 ): TrackPeaksAnswer {
   // No whole-file figure, so no levels either: they are written together.
   const fine = src.curveJson ? readFineLevels(readFine()) : null;
-  return (fine && peaksFromFine(fine, bars, src.decodedDurationMs)) ?? trackPeaks(src, bars);
+  return (fine && peaksFromFine(fine, bars, src.decodedDurationMs, null, true)) ?? trackPeaks(src, bars);
 }
 
 /** The admin read's answer: the 25 ms levels when the request names a range

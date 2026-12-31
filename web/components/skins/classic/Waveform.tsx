@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useRef, useState, type RefObject } from '
 import { cn } from '@/lib/cn';
 import { useAnalyser } from '@/lib/hooks';
 import { pollWhileVisible } from '@/lib/poll';
-import { FADE_MS, bandFace, barGrid, heardShare, waveBars, type BarGrid, type Face, type SongWave } from './songWave';
+import { FADE_MS, bandFace, barGrid, heardShare, waveBars, type BarGrid, type Face, type SongWave, type WaveBars } from './songWave';
 import { useSongWave } from './useSongWave';
 
 const BARS = 120;
@@ -99,17 +99,22 @@ function paintUnderglow(canvas: HTMLCanvasElement, levels: Float32Array, past: n
 // kept faint enough for the words set over it.
 const WAVE_PLAYED_ALPHA = 0.62;
 const WAVE_AHEAD_ALPHA = 0.32;
+// With a mean to draw, the peaks are a faint outline and the mean the body in it.
+const PEAK_PLAYED_ALPHA = 0.32;
+const PEAK_AHEAD_ALPHA = 0.16;
+const BODY_PLAYED_ALPHA = 0.6;
+const BODY_AHEAD_ALPHA = 0.3;
 
-function paintSongWave(ctx: CanvasRenderingContext2D, height: number, dpr: number, bars: Float32Array, grid: BarGrid, headX: number, palette: Palette): void {
+function paintSongWave(ctx: CanvasRenderingContext2D, height: number, dpr: number, bars: WaveBars, grid: BarGrid, headX: number, palette: Palette): void {
   const { pitch, bar } = grid;
   ctx.globalAlpha = 1;
   ctx.clearRect(0, 0, ctx.canvas.width, height);
-  const side = (from: number, to: number) => {
-    for (let k = Math.floor(from / pitch); k < bars.length && k * pitch < to; k++) {
+  const side = (levels: Float32Array, from: number, to: number) => {
+    for (let k = Math.floor(from / pitch); k < levels.length && k * pitch < to; k++) {
       const x = Math.max(from, k * pitch);
       const w = Math.min(to, k * pitch + bar) - x;
       if (w <= 0) continue;
-      const top = Math.round((height * (1 - (bars[k] ?? 0))) / 2);
+      const top = Math.round((height * (1 - (levels[k] ?? 0))) / 2);
       const y = Math.min(top, Math.floor((height - dpr) / 2));
       ctx.fillRect(x, y, w, height - 2 * y);
     }
@@ -118,12 +123,21 @@ function paintSongWave(ctx: CanvasRenderingContext2D, height: number, dpr: numbe
   const line = Math.max(1, Math.round(1.5 * dpr));
   const clear = Math.max(1, Math.round(dpr));
   const headAt = Math.min(headX, grid.width - line);
-  ctx.fillStyle = palette.past;
-  ctx.globalAlpha = WAVE_PLAYED_ALPHA;
-  side(0, headAt - clear);
+  const layer = (levels: Float32Array, played: number, ahead: number) => {
+    ctx.fillStyle = palette.past;
+    ctx.globalAlpha = played;
+    side(levels, 0, headAt - clear);
+    ctx.fillStyle = palette.bar;
+    ctx.globalAlpha = ahead;
+    side(levels, headAt + line + clear, grid.width);
+  };
+  if (bars.body) {
+    layer(bars.top, PEAK_PLAYED_ALPHA, PEAK_AHEAD_ALPHA);
+    layer(bars.body, BODY_PLAYED_ALPHA, BODY_AHEAD_ALPHA);
+  } else {
+    layer(bars.top, WAVE_PLAYED_ALPHA, WAVE_AHEAD_ALPHA);
+  }
   ctx.fillStyle = palette.bar;
-  ctx.globalAlpha = WAVE_AHEAD_ALPHA;
-  side(headAt + line + clear, grid.width);
   ctx.globalAlpha = 1;
   ctx.fillRect(headAt, 0, line, height);
 }
@@ -198,7 +212,7 @@ export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, durat
   const waveCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [face, setFace] = useState<Face>('strip');
   const bandRef = useRef({ face: 'strip' as Face, changedAt: -Infinity, leftAt: null as number | null });
-  const waveRef = useRef<{ wave: SongWave; bars: Float32Array; grid: BarGrid | null; headX: number } | null>(null);
+  const waveRef = useRef<{ wave: SongWave; bars: WaveBars; grid: BarGrid | null; headX: number } | null>(null);
   const startedAtRef = useRef(trackStartedAt);
   useEffect(() => { startedAtRef.current = trackStartedAt; }, [trackStartedAt]);
 
@@ -310,7 +324,7 @@ export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, durat
         setFace(next.face);
       }
       if (next.face === 'wave' && song.wave && waveRef.current?.wave !== song.wave) {
-        waveRef.current = { wave: song.wave, bars: new Float32Array(0), grid: null, headX: -1 };
+        waveRef.current = { wave: song.wave, bars: { top: new Float32Array(0), body: null }, grid: null, headX: -1 };
       }
       draw();
       if (next.againMs != null) timer = window.setTimeout(settle, next.againMs);

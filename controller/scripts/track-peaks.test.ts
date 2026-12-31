@@ -226,6 +226,12 @@ test('a fine bar is the loudest of its frames, against the whole track', () => {
   assert.deepEqual(peaksFromFine({ ...fine, levels: Uint8Array.from([10, 10, 255]) }, 1, 52, { fromMs: 40, toMs: null })!.peaks, [1]);
   assert.deepEqual(peaksFromFine({ ...fine, levels: new Uint8Array(4) }, 2, 100)!.peaks, [0, 0]);
   // A decoded length from another file is not believed.
+  assert.ok(!('means' in all), 'only when asked');
+  // 2 frames to a bar: [0, 1], [.099, .099], [0, 0], [.099, 0], as the root of the mean power.
+  assert.deepEqual(peaksFromFine(fine, 4, 200, null, true)!.means, [0.707, 0.099, 0, 0.07]);
+  assert.deepEqual(peaksFromFine(fine, 4, 200, null, true)!.peaks, peaksFromFine(fine, 4, 200)!.peaks);
+  // A bar narrower than a frame repeats it.
+  assert.deepEqual(peaksFromFine(fine, 4, 200, { fromMs: 25, toMs: 75 }, true)!.means, [1, 1, 0.099, 0.099]);
   assert.equal(peaksFromFine(fine, 8, 150)!.durationMs, 200);
   assert.equal(peaksFromFine(fine, 8, 9_000)!.durationMs, 200);
   assert.equal(peaksFromFine(fine, 8, 181)!.durationMs, 181);

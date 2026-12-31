@@ -278,7 +278,7 @@ needs the station password.
 - `detail=fine` asks for the station's 25 ms levels instead, still over the whole
   file and at most 2000 bars: each bar is its loudest 25 ms, as an amplitude
   against the track's own loudest (`scale: "rms"`, with `frameMs`), so it shows
-  the hits. A track without those levels answers with the loudness curve, and
+  the hits. `means` holds the mean level of the same bars, on the same scale. A track without those levels answers with the loudness curve, and
   `scale` says so.
 - `songId` is the track the player is showing (now-playing's `subsonic_id`).
   The station answers for the on-air track, one of the three plays before it,

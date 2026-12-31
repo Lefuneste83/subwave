@@ -185,7 +185,7 @@ export const ENDPOINT_GROUPS: EndpointGroup[] = [
           'whole-file analysis pass stored (`scale: \'loudness\'`: short-term loudness ' +
           'as amplitude against the track\'s own loudest point; draw only scales you ' +
           'know). `detail=fine` answers from the 25 ms levels instead (`scale: ' +
-          '\'rms\'`), or the curve when the track has none. ' +
+          '\'rms\'`, with each bar\'s mean in `means`), or the curve when the track has none. ' +
           'Pass the `songId` the player is showing: the station answers for the ' +
           'on-air track, one of the three before it, or the first row up next ' +
           '(`play` says which; `next` cues are a forecast until it airs), and 409s ' +

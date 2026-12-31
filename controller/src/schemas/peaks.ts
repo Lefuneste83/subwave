@@ -54,6 +54,8 @@ export const nowPlayingPeaksSchema = z.object({
   // n bars from 0 to 1 across the WHOLE file, 0 to durationMs; null when the
   // track has none (`reason` says why), so the player keeps its stand-in.
   peaks: z.array(z.number()).nullable(),
+  // `detail=fine` on the `rms` scale: the mean level of each of those bars.
+  means: z.array(z.number()).optional().catch(undefined),
   reason: z.enum(PEAKS_UNAVAILABLE_REASONS).optional().catch(undefined),
   durationMs: z.number().optional(),
   // What a bar measures: `loudness`, or `rms` for `detail=fine` on a track that
