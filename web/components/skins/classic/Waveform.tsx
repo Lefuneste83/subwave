@@ -6,6 +6,7 @@ import { useAnalyser } from '@/lib/hooks';
 import { pollWhileVisible } from '@/lib/poll';
 import { FADE_MS, bandFace, barGrid, heardShare, waveBars, type BarGrid, type Face, type SongWave, type WaveBars } from './songWave';
 import { useSongWave } from './useSongWave';
+import { useWaveSync } from './useWaveSync';
 
 const BARS = 120;
 
@@ -198,7 +199,7 @@ export interface WaveformProps {
 // One canvas paint per frame rather than 120 styled spans: ~0.25 ms/frame
 // against ~2.8 ms, which is what lets the strip run on Pi-class devices.
 export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, duration, songId, underglowRef, hidden = false }: WaveformProps) {
-  const { ready, read, sampleRate } = useAnalyser(audioRef, tunedIn);
+  const { ready, read, readSignal, sampleRate } = useAnalyser(audioRef, tunedIn);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const levelsRef = useRef<Float32Array>(new Float32Array(BARS));
   const pastBarsRef = useRef(0);
@@ -233,6 +234,13 @@ export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, durat
       mo.disconnect();
     };
   }, []);
+
+  // Only the waveform's line takes this off the station's clock: the strip and
+  // the deck's glow are too coarse to show it.
+  const aheadMs = useWaveSync({
+    audioRef, tunedIn, songId, wave: song.wave, trackStartedAt, readSignal, calm,
+    on: tunedIn && ready && face === 'wave' && !hidden,
+  });
 
   // Quantised to whole bars, so state changes every few seconds.
   const [pastBars, setPastBars] = useState(0);
@@ -287,12 +295,13 @@ export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, durat
       shown.bars = waveBars(shown.wave, shown.grid.count);
       shown.headX = -1;
     }
-    const headX = Math.round(heardShare(shown.wave, startedAtRef.current, Date.now()) * shown.grid.width);
+    const now = Date.now();
+    const headX = Math.round(heardShare(shown.wave, startedAtRef.current, now - aheadMs(now)) * shown.grid.width);
     if (headX === shown.headX) return;
     shown.headX = headX;
     if (!paletteRef.current) paletteRef.current = resolvePalette(canvas);
     paintSongWave(ctx, canvas.height, dpr, shown.bars, shown.grid, headX, paletteRef.current);
-  }, []);
+  }, [aheadMs]);
 
   // The band's face, and the glow in the deck, which moves with the music
   // whichever face the band shows.
