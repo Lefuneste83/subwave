@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SongWave } from './songWave';
 import { BAR_MS, HEARD, HEARD_FROM_MS, MEANS } from './waveSync.fixture';
-import { DrawnOffset, FULL_SEC, HeardLevels, LearntOffset, REST_MS, RETRY_MS, WaveSync, isSure, listenIn, matchHeard, type Match } from './waveSync';
+import { DrawnOffset, FULL_SEC, HeardLevels, LearntOffset, REST_MS, RETRY_MS, WaveSync, isSure, listenIn, matchHeard, type Match, rememberOffset, rememberedOffset } from './waveSync';
 
 const RATE = 8000;
 const FRAME = RATE / 40;
@@ -117,6 +117,10 @@ test('sure asks for length, likeness, both halves, and a lead that a longer wind
   assert.ok(!isSure({ ...good, agreed: false }, 24));
   assert.ok(!isSure({ ...good, lead: 0.03 }, 12) && isSure({ ...good, lead: 0.03 }, 24));
   assert.ok(!isSure({ ...good, lead: 0.02 }, 24));
+  // Far clear of every other place, a likeness of 0.86 and 8 s are enough.
+  const clear: Match = { offset: 0, score: 0.86, lead: 0.16, agreed: true };
+  assert.ok(isSure(clear, 8));
+  assert.ok(!isSure(clear, 7) && !isSure({ ...clear, score: 0.84 }, 24) && !isSure({ ...clear, lead: 0.14 }, 24) && !isSure({ ...clear, agreed: false }, 24));
 });
 
 const at = (offset: number, over: Partial<Match> = {}): Match => ({ offset, score: 0.98, lead: 0.1, agreed: true, ...over });
@@ -190,6 +194,45 @@ test('a start the station corrects moves the offset heard in this song, not one 
   assert.equal(l.offset, 3300);
 });
 
+test('a stream starts from what it last learnt, and one sure window corrects it', () => {
+  const l = new LearntOffset(6200);
+  l.song('a');
+  assert.equal(l.offset, 6200);
+  assert.equal(l.hear(at(6150, { lead: 0, agreed: false }), 8), 'settled');
+  const near = (over: Partial<Match>, sec = 8, by = 500) => {
+    const visit = new LearntOffset(6200);
+    visit.song('a');
+    return visit.hear(at(6200 + by, { lead: 0, ...over }), sec);
+  };
+  assert.equal(near({}), 'settled', 'half a second off, with no lead over the next bar');
+  assert.equal(near({}, 7), 'open');
+  assert.equal(near({}, 8, 900), 'open');
+  assert.equal(near({ score: 0.94 }), 'open');
+  assert.equal(near({ agreed: false }), 'open');
+  const heard = learnt(6200);
+  heard.song('next');
+  assert.equal(heard.hear(at(6700, { lead: 0 }), 24), 'open', 'heard on this connection: it takes more');
+  const moved = new LearntOffset(6200);
+  moved.song('a');
+  assert.equal(moved.hear(at(3900), 24), 'settled');
+  moved.song('b');
+  assert.equal(moved.offset, 3900, 'and what was remembered is out of it');
+});
+
+test('each stream format is remembered on its own, and a value that makes no sense is not', () => {
+  const kept = new Map<string, string>();
+  const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
+  rememberOffset(store, 'https://radio.example/stream.mp3?t=1-2', 3950.4);
+  rememberOffset(store, 'https://radio.example/stream.flac?t=1-3', 6200);
+  assert.equal(rememberedOffset(store, 'https://radio.example/stream.mp3?t=9-9'), 3950);
+  assert.equal(rememberedOffset(store, 'https://radio.example/stream.flac'), 6200);
+  assert.equal(rememberedOffset(store, 'https://radio.example/stream.opus'), null);
+  for (const bad of ['', 'x', '-9000', '99999']) {
+    for (const k of kept.keys()) kept.set(k, bad);
+    assert.equal(rememberedOffset(store, 'https://radio.example/stream.mp3'), null, bad);
+  }
+});
+
 test('after the sound ran dry, one sure window is enough', () => {
   const l = learnt(3700);
   for (let i = 0; i < 4; i++) l.hear(at(3700), 8);
@@ -226,12 +269,12 @@ test('a listening settles, then rests; one that can not backs off; a silent one 
 
 test('no window near either end of the song, on the listener\'s own clock', () => {
   const song = { ...wave(Array.from({ length: 2000 }, () => 0.5), 150), fromMs: 10_000, toMs: 280_000 };
-  assert.equal(listenIn(song, T0, null, T0), 60_000);
-  assert.equal(listenIn(song, T0, 4000, T0 + 60_000), 4000, 'the clock is ahead: that much later');
-  assert.equal(listenIn(song, T0, null, T0 + 60_000), 0);
-  assert.equal(listenIn(song, T0, null, T0 + 211_000), 0, 'its last moment: 24 s, then 35 clear');
-  assert.equal(listenIn(song, T0, null, T0 + 211_001), null);
-  assert.equal(listenIn({ ...song, toMs: 120_000 }, T0, null, T0), null, 'too short a song');
+  assert.equal(listenIn(song, T0, null, T0), 8000);
+  assert.equal(listenIn(song, T0, 4000, T0 + 8000), 4000, 'the clock is ahead: that much later');
+  assert.equal(listenIn(song, T0, null, T0 + 8000), 0);
+  assert.equal(listenIn(song, T0, null, T0 + 252_000), 0, 'its last moment: 8 s, then 10 clear');
+  assert.equal(listenIn(song, T0, null, T0 + 252_001), null);
+  assert.equal(listenIn({ ...song, toMs: 35_000 }, T0, null, T0), null, 'too short a song');
   assert.equal(listenIn({ ...song, means: null }, T0, null, T0 + 90_000), null);
   assert.equal(listenIn({ ...song, durationMs: 3_600_000, toMs: 3_600_000 }, T0, null, T0 + 90_000), null, 'an hour: bars too long to tell');
 });

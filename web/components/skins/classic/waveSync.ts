@@ -19,10 +19,11 @@
 //     clear of its best rival, whose two halves say the same;
 //   - with an offset known, a window either lands on it, which refines it, or it
 //     has to be contradicted by such windows in a row, all naming one other place;
-//   - anything less changes nothing. No answer is a normal answer.
-// Nothing is learnt near a song's ends (`listenIn`): two songs overlap there,
-// the DJ talks, and a beat-matched song runs off its own speed for its first
-// 50 s or so. The offset known from the songs before is used there.
+//   - anything less changes nothing, and the next window begins within seconds.
+// Most songs are not that hard: where one place is far clear of every other, 8 s
+// settle it. A song's very ends are left out (`listenIn`), where two overlap; talk
+// or a transition further in only lowers the score. What a browser last learnt on
+// a stream is where its next connection starts (`rememberOffset`).
 
 import type { SongWave } from './songWave';
 
@@ -35,13 +36,17 @@ const LAGS = (MOST_MS - LEAST_MS) / SLOT_MS + 1;
 /** Within this of each other, two offsets are one place: under a beat, over the
  *  usual spread between songs. */
 const NEAR_MS = 300;
+/** How far one connection may lie from what the last one to the stream taught:
+ *  0.5 s was seen on FLAC. Under half a bar of any club tempo, so a match this
+ *  close needs no lead over the same bar elsewhere. */
+const VISIT_MS = 800;
 
 /** A window is judged as it grows, from the first of these to the last, seconds. */
 const CONFIRM_SEC = 8;
 const SURE_SEC = 12;
 export const FULL_SEC = 24;
 /** The least a window must look like the song at its best place. */
-const LEAST_MATCH = 0.9;
+const LEAST_MATCH = 0.85;
 /** And to name a place nobody expected. Most songs alone score 0.95 to 0.99 on a
  *  real stream; every wrong place seen, all with a voice over part of the window,
  *  scored between 0.9 and this. */
@@ -52,6 +57,10 @@ const LEAD_SHORT = 0.06;
 const LEAD_FULL = 0.025;
 /** How far under its own best each half of the window may put that place. */
 const HALF_SLACK = 0.02;
+/** Most songs don't repeat closely enough for any of that to matter: a place
+ *  this far clear of every other is the right one at a lower score, and soon. */
+const CLEAR_MATCH = 0.85;
+const CLEAR_LEAD = 0.15;
 /** Fewer bars than this under a window match anything. */
 const LEAST_BARS = 16;
 
@@ -176,7 +185,7 @@ export function matchHeard(heard: HeardLevels, wave: SongWave, startedAt: number
   const near = NEAR_MS / SLOT_MS;
   const lead = score - Math.max(0, all[topOf(all, best - near, best + near)]!);
   const half = n >> 1;
-  const agreed = score >= SURE_MATCH && [over(0, half), over(half, n)].every(part => {
+  const agreed = score >= CLEAR_MATCH && [over(0, half), over(half, n)].every(part => {
     const here = Math.max(part[best - 1] ?? -1, part[best]!, part[best + 1] ?? -1);
     return here > 0 && here >= part[topOf(part)]! - HALF_SLACK;
   });
@@ -185,9 +194,11 @@ export function matchHeard(heard: HeardLevels, wave: SongWave, startedAt: number
 
 /** Whether this window, alone, could name a place nobody expected. */
 export function isSure(m: Match, seconds: number): boolean {
+  if (seconds < CONFIRM_SEC || !m.agreed) return false;
+  if (m.score >= CLEAR_MATCH && m.lead >= CLEAR_LEAD) return true;
   if (seconds < SURE_SEC) return false;
   const grown = Math.min(1, (seconds - SURE_SEC) / (FULL_SEC - SURE_SEC));
-  return m.score >= SURE_MATCH && m.agreed && m.lead >= LEAD_SHORT + (LEAD_FULL - LEAD_SHORT) * grown;
+  return m.score >= SURE_MATCH && m.lead >= LEAD_SHORT + (LEAD_FULL - LEAD_SHORT) * grown;
 }
 
 /* ── What is known ─────────────────────────────────────────────────── */
@@ -205,6 +216,10 @@ export class LearntOffset {
   private doubts: number[] = [];
   private id: string | null = null;
 
+  /** `before`: what an earlier connection to this stream learnt. Drawn from the
+   *  start, and given up for the first window that is sure of another place. */
+  constructor(private readonly before: number | null = null) {}
+
   /** The song now drawn. What is still in doubt belongs to the last one. */
   song(id: string | null): void {
     if (id === this.id) return;
@@ -220,7 +235,7 @@ export class LearntOffset {
     if (this.own) return this.own.offset;
     const sorted = this.songs.map(s => s.offset).sort((a, b) => a - b);
     const mid = sorted.length >> 1;
-    if (!sorted.length) return null;
+    if (!sorted.length) return this.before;
     return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
   }
 
@@ -246,12 +261,15 @@ export class LearntOffset {
     if (known != null && seconds >= CONFIRM_SEC && m.score >= LEAST_MATCH && Math.abs(m.offset - known) <= NEAR_MS) {
       return this.keep(m.offset);
     }
+    if (known != null && !this.songs.length && seconds >= CONFIRM_SEC && m.score >= SURE_MATCH && m.agreed && Math.abs(m.offset - known) <= VISIT_MS) {
+      return this.keep(m.offset);
+    }
     if (!isSure(m, seconds)) return 'open';
     if (known == null) return this.keep(m.offset);
     // In a row, and all of one place: any other starts the count again.
     if (this.doubts.some(d => Math.abs(d - m.offset) > NEAR_MS / 2)) this.doubts = [];
     this.doubts.push(m.offset);
-    const needed = this.own ? Math.min(MOST_DOUBTS, this.confirmed + 1) : 2;
+    const needed = this.own ? Math.min(MOST_DOUBTS, this.confirmed + 1) : Math.min(2, this.songs.length + 1);
     return this.doubts.length < needed ? 'doubt' : this.keep(m.offset);
   }
 
@@ -268,22 +286,22 @@ export class LearntOffset {
 
 /* ── When to listen ────────────────────────────────────────────────── */
 
-const HEAD_MS = 60_000;
-const TAIL_MS = 35_000;
+const HEAD_MS = 8_000;
+const TAIL_MS = 10_000;
 
 /** How long until a window may begin that stays clear of both ends of the song,
  *  or null when none can any more, or its bars are too long for one to decide. */
 export function listenIn(wave: SongWave, startedAt: number, offset: number | null, now: number): number | null {
   if (!wave.means || (wave.durationMs / wave.means.length) * LEAST_BARS * 2 > FULL_SEC * 1000) return null;
   const heard = now - startedAt - (offset ?? 0);
-  const last = wave.toMs - wave.fromMs - TAIL_MS - FULL_SEC * 1000;
+  const last = wave.toMs - wave.fromMs - TAIL_MS - CONFIRM_SEC * 1000;
   return Math.max(heard, HEAD_MS) > last ? null : Math.max(0, HEAD_MS - heard);
 }
 
 /** Until the next window: after one that settled something, and after each in a
  *  row that ran its whole length and did not. */
 export const REST_MS = 45_000;
-export const RETRY_MS = [15_000, 30_000, 60_000] as const;
+export const RETRY_MS = [2_000, 5_000, 15_000] as const;
 /** A growing window is judged again after this much more, seconds. */
 const JUDGE_EVERY_SEC = 2;
 /** Nothing but zeros for this long is a muted player or a dead analyser (Safari). */
@@ -291,10 +309,12 @@ const SILENT_SEC = 2;
 
 /** One connection's listening: windows of what is heard, and what they taught. */
 export class WaveSync {
-  readonly learnt = new LearntOffset();
+  readonly learnt: LearntOffset;
   private readonly heard = new HeardLevels();
   private judged = 0;
   private failed = 0;
+
+  constructor(before: number | null = null) { this.learnt = new LearntOffset(before); }
 
   /** A window is under way. */
   get listening(): boolean { return this.heard.seconds > 0; }
@@ -324,6 +344,23 @@ export class WaveSync {
     if (verdict === 'doubt') return 0;
     return RETRY_MS[Math.min(this.failed++, RETRY_MS.length - 1)]!;
   }
+}
+
+/* ── Between visits ────────────────────────────────────────────────── */
+
+/** One entry per stream format: they sit seconds apart, and each by about the
+ *  same amount from one connection to the next. */
+const KEPT_KEY = 'subwave-wave-offset:';
+const formatOf = (src: string) => /\.([a-z0-9]+)(?:[?#]|$)/i.exec(src)?.[1]?.toLowerCase() ?? '';
+
+export function rememberedOffset(store: Pick<Storage, 'getItem'>, src: string): number | null {
+  const kept = store.getItem(KEPT_KEY + formatOf(src));
+  const ms = kept ? Number(kept) : NaN;
+  return ms >= LEAST_MS && ms <= MOST_MS ? ms : null;
+}
+
+export function rememberOffset(store: Pick<Storage, 'setItem'>, src: string, offset: number): void {
+  store.setItem(KEPT_KEY + formatOf(src), String(Math.round(offset)));
 }
 
 /* ── What is drawn ─────────────────────────────────────────────────── */
