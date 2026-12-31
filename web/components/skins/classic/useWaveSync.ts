@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import type { HeardSignal } from '@/lib/hooks';
 import type { SongWave } from './songWave';
-import { DrawnOffset, WaveSync, listenIn } from './waveSync';
+import { DrawnOffset, REST_MS, WaveSync, listenIn, rememberOffset, rememberedOffset } from './waveSync';
 
 /** The analyser holds 85 ms at 48 kHz, so a read this often overlaps the last. */
 const READ_MS = 40;
@@ -15,6 +15,10 @@ const READ_MS = 40;
 const QUIET_MS = 10_000;
 /** HTMLMediaElement.HAVE_FUTURE_DATA. */
 const HAVE_FUTURE_DATA = 3;
+
+// Storage can be blocked, and the line then starts from the station's clock.
+const recall = (src: string) => { try { return rememberedOffset(window.localStorage, src); } catch { return null; } };
+const keep = (src: string, offset: number) => { try { rememberOffset(window.localStorage, src, offset); } catch { /* blocked */ } };
 
 export interface WaveSyncOptions {
   audioRef: RefObject<HTMLAudioElement | null>;
@@ -46,9 +50,9 @@ export function useWaveSync({ audioRef, tunedIn, on, songId, wave, trackStartedA
     const el = audioRef.current;
     if (!tunedIn || !el) return;
     const forget = () => {
-      syncRef.current = new WaveSync();
+      syncRef.current = new WaveSync(recall(el.currentSrc || el.src));
       syncRef.current.learnt.song(songRef.current.id);
-      drawn().set(0, Date.now(), true);
+      drawn().set(syncRef.current.learnt.offset ?? 0, Date.now(), true);
       wakeRef.current?.();
     };
     let ranDry = false;
@@ -109,6 +113,7 @@ export function useWaveSync({ audioRef, tunedIn, on, songId, wave, trackStartedA
       if (wait == null) return READ_MS;
       const { offset } = listener.learnt;
       if (offset != null) drawn().set(offset, now, !calm);
+      if (offset != null && wait === REST_MS) keep(el.currentSrc, offset);
       return wait;
     };
     wakeRef.current = look;
