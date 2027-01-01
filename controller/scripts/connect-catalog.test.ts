@@ -33,8 +33,10 @@ import { router as lyricsRouter } from '../src/routes/lyrics.js';
 import { router as libraryCatalogueRouter } from '../src/routes/library/catalogue.js';
 import { router as libraryBrowseRouter } from '../src/routes/library/browse.js';
 import { router as libraryMixesRouter } from '../src/routes/library/mixes.js';
+import { router as libraryMatchRouter } from '../src/routes/library/match.js';
 import { router as libraryPeaksRouter } from '../src/routes/library/peaks.js';
 import { router as nowPlayingPeaksRouter } from '../src/routes/now-playing-peaks.js';
+import { router as nextTracksRouter } from '../src/routes/next-tracks.js';
 
 // Collect "GET /now-playing"-style keys from a router's stack.
 function routeKeys(router: any): Set<string> {
@@ -50,7 +52,7 @@ function routeKeys(router: any): Set<string> {
 }
 
 const real = new Set<string>();
-for (const r of [publicRouter, alexaRouter, requestRouter, djRouter, sfxRouter, jinglesRouter, statsRouter, listenersRouter, lyricsRouter, libraryCatalogueRouter, libraryBrowseRouter, libraryMixesRouter, libraryPeaksRouter, nowPlayingPeaksRouter]) {
+for (const r of [publicRouter, alexaRouter, requestRouter, djRouter, sfxRouter, jinglesRouter, statsRouter, listenersRouter, lyricsRouter, libraryCatalogueRouter, libraryBrowseRouter, libraryMixesRouter, libraryMatchRouter, libraryPeaksRouter, nowPlayingPeaksRouter, nextTracksRouter]) {
   for (const k of routeKeys(r)) real.add(k);
 }
 
