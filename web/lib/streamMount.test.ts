@@ -60,12 +60,13 @@ test('a FLAC mount that failed is MP3 for the session, on either choice, and sti
   assert.equal(mountFor(facts({ failed: { opus: true, flac: false } })), 'flac', 'a failed Opus says nothing about FLAC');
 });
 
-test('the browser has to answer probably, and iOS and Firefox are never asked', () => {
+test('the browser has to answer probably, iOS gets neither, and Firefox gets FLAC but never Opus', () => {
   const says = (answer: string) => () => answer;
   assert.deepEqual(oggSupport(says('probably'), CHROME, false), { opus: true, flac: true });
   assert.deepEqual(oggSupport(says('maybe'), CHROME, false), NO_OGG);
   assert.deepEqual(oggSupport(says(''), CHROME, false), NO_OGG);
-  assert.deepEqual(oggSupport(says('probably'), FIREFOX, false), NO_OGG);
+  assert.deepEqual(oggSupport(says('probably'), FIREFOX, false), { opus: false, flac: true });
+  assert.deepEqual(oggSupport(says(''), FIREFOX, false), NO_OGG);
   assert.deepEqual(oggSupport(says('probably'), CHROME, true), NO_OGG);
   assert.deepEqual(oggSupport(t => (t === 'audio/ogg; codecs=flac' ? 'probably' : ''), CHROME, false), { opus: false, flac: true });
 });

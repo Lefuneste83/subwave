@@ -5,11 +5,11 @@
 // hooks/usePlayer.ts owns the element and applies the answer.
 //
 // Both upgrades are Ogg, and both need a browser that answers 'probably' and is
-// neither iOS nor Firefox: those two break where one Ogg section follows another
-// (#212). Opus does that at every song, and the browsers left take it in their
-// stride. FLAC is held to more: with song titles inside the stream
-// (`stream.flacTitles`) each title starts a new section too, which other players
-// drop at, so FLAC is offered only by a station that says it leaves them out.
+// not iOS. Opus starts a new Ogg section at every song, where Firefox breaks
+// (#212), so Firefox never takes it. FLAC does so only with song titles inside
+// the stream (`stream.flacTitles`), and other players drop there too, so it is
+// offered only by a station that says it leaves them out. That stream is one
+// section from end to end, and Firefox plays it through song changes.
 
 import type { StationStreams } from './stationOrigin';
 
@@ -28,9 +28,9 @@ export const NO_OGG: OggSupport = { opus: false, flac: false };
 export function oggSupport(canPlayType: (type: string) => string, userAgent: string, ios: boolean): OggSupport {
   // Desktop/Android Firefox + Gecko forks carry "Firefox" in the UA; Firefox for
   // iOS reports "FxiOS" and is iOS.
-  if (ios || /firefox/i.test(userAgent)) return NO_OGG;
+  if (ios) return NO_OGG;
   const plays = (codec: string) => canPlayType(`audio/ogg; codecs=${codec}`) === 'probably';
-  return { opus: plays('opus'), flac: plays('flac') };
+  return { opus: !/firefox/i.test(userAgent) && plays('opus'), flac: plays('flac') };
 }
 
 /** The station's own word on its mounts, from `/now-playing`. null: not known
