@@ -109,6 +109,13 @@ export function enforceIntroBudget(
   const BASE_WORDS_PER_SEC = 2.5;
   const pace = (Number.isFinite(paceScale) && paceScale > 0) ? paceScale : 1;
   const maxWords = Math.max(3, Math.floor((runway / 1000) * BASE_WORDS_PER_SEC * pace));
+  return trimToWords(t, maxWords);
+}
+
+// The longest run of whole sentences within `maxWords`, else the longest clause
+// closed with a period, else '' (see enforceIntroBudget). Text that fits comes
+// back as it is.
+export function trimToWords(t: string, maxWords: number): string {
   const words = t.split(/\s+/);
   if (words.length <= maxWords) return t;
 

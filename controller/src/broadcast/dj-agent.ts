@@ -2077,8 +2077,13 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
       + (unnamedRule ? `.${unnamedRule}` : '');
     const messages = session.windowMessages();
     const last = messages[messages.length - 1];
-    if (last && last.role === 'user') last.content += '\n' + tail;
-    else messages.push({ role: 'user', content: tail });
+    // The intro's length, said here as well as in its field description, which
+    // the model outran every time. Above the tail: that stays the final line.
+    const asked = autoVoiceAllowed()
+      ? `Length of "intro" in your answer: ${dj.lengthPhrase('intro', requestSpeech.persona)}\n${tail}`
+      : tail;
+    if (last && last.role === 'user') last.content += '\n' + asked;
+    else messages.push({ role: 'user', content: asked });
     // The echo guards' horizon is this run's whole window, not only THIS
     // request: other listeners' request lines are in `messages` verbatim, and a
     // line that reads one of them out is the same failure. Captured with the
@@ -2464,7 +2469,9 @@ async function runRequestViaAgent(queue: any, { requester, text, alexa, signal, 
     throwIfAborted();
     const guarded = await guardIntro(rawIntro || null, echoTexts, regenerateIntro);
     if (guarded.guard) queue.log('request-guard', `agent intro echoed request text — ${guarded.guard}`);
-    const currentSpeech = session.finalizeAutomaticHostSpeech(guarded.script, requestSpeech);
+    const capped = guarded.script && dj.capIntroLength(guarded.script, requestSpeech.persona);
+    if (capped !== guarded.script) queue.log('request-guard', 'request intro cut to the persona\'s length');
+    const currentSpeech = session.finalizeAutomaticHostSpeech(capped, requestSpeech);
     const intro = currentSpeech.text || '';
     // The personalised line is screenAck's FALLBACK rather than a `||` on the
     // return below: screenAck already substitutes for an empty ack, so `ack`

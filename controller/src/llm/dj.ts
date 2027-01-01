@@ -2,7 +2,7 @@
 // internal/prompts/** by concern (system, context, intro-budget, request,
 // scripts, picker). Barrel so call sites keep importing from `llm/dj.js` unchanged.
 
-export { djSystem, lengthMode, lengthPhrase } from './internal/prompts/system.js';
+export { capIntroLength, djSystem, lengthMode, lengthPhrase } from './internal/prompts/system.js';
 export { onAirLocationGrounding } from './internal/prompts/grounding.js';
 export {
   NO_REQUEST_BRIEF_CLAUSE, NO_REQUEST_CLAUSE, NO_INVENTED_REQUESTER_CLAUSE, UNNAMED_REQUESTER_CLAUSE,

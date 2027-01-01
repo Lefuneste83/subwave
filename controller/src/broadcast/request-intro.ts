@@ -68,7 +68,9 @@ export async function generateQueuedRequestIntro(
     const { missedArtist: _missedArtist, ...withoutListenerText } = promptArgs;
     const guarded = await guardIntro(script, requestText, () =>
       runGenerate({ ...withoutListenerText, persona: owner.persona }));
-    const current = session.finalizeAutomaticHostSpeech(guarded.script, owner);
+    const capped = guarded.script && dj.capIntroLength(guarded.script, owner.persona);
+    if (capped !== guarded.script) queue.log('request-guard', 'request intro cut to the persona\'s length');
+    const current = session.finalizeAutomaticHostSpeech(capped, owner);
     const introScript = dedication?.target
       ? [dedicationSpeech(dedication.target, dedication.locale), current.text].filter(Boolean).join(' ')
       : current.text;

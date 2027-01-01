@@ -7,6 +7,7 @@ import { resolvePersonaVoiceSlot } from '../../../audio/persona-engine.js';
 import { resolveCloudModelForPersona, resolveCloudProviderForPersona } from '../speech/cloud-speech.js';
 import { cloudExpressionCueFamily } from '../core/pure.js';
 import { onAirLocationGrounding } from './grounding.js';
+import { trimToWords } from './intro-budget.js';
 
 // Paralinguistic tags Chatterbox renders as actual non-verbal sounds. Every
 // other engine (piper, kokoro, cloud) reads `[laugh]` aloud as the word
@@ -79,6 +80,12 @@ export function djSystem(
   return base;
 }
 
+// The most words a track intro may run to, per rung: said in the phrase, and held
+// to by capIntroLength, because a talkative persona outruns a sentence count (a
+// 'concise' one aired 166 words). It plays over the song the listener asked for,
+// so it stays near a link's length: 8, 14, 24 and 40 s at 2.5 words a second.
+const INTRO_MAX_WORDS = { 'one-liner': 20, concise: 35, extended: 60, storyteller: 100 };
+
 // Persona-driven verbosity, one entry per SCRIPT_LENGTHS rung. 'concise'
 // reproduces the historical one-liner segment lengths; 'one-liner' cuts every
 // segment to a single quick line; 'extended' roughly doubles; 'storyteller'
@@ -90,7 +97,7 @@ export function djSystem(
 // "set this to …" prose.
 const LENGTH_PHRASES = {
   'one-liner': {
-    intro:     'One punchy sentence — name it and get out of the way.',
+    intro:     `One punchy sentence, ${INTRO_MAX_WORDS['one-liner']} words at most — name it and get out of the way.`,
     link:      'one short sentence',
     stationId: 'a station ident of just a few words',
     hourly:    'a few words',
@@ -98,7 +105,7 @@ const LENGTH_PHRASES = {
     segment:   'one short sentence, no more',
   },
   concise: {
-    intro:     'Keep it brief — 2 to 4 sentences.',
+    intro:     `Keep it brief — 1 to 3 short sentences, ${INTRO_MAX_WORDS.concise} words at most in all.`,
     link:      '1-2 sentences',
     stationId: 'a 1-sentence station ident',
     hourly:    '1 sentence',
@@ -106,7 +113,7 @@ const LENGTH_PHRASES = {
     segment:   'typically one short sentence, never more than three',
   },
   extended: {
-    intro:     'Take your time — 5 to 8 sentences. Set a scene, tell a small story around the track.',
+    intro:     `Give it some room — 3 to 5 short sentences, ${INTRO_MAX_WORDS.extended} words at most in all. One small story or image around the track, then let it play.`,
     link:      '4-6 sentences',
     stationId: 'a 2-3 sentence station ident',
     hourly:    '2-3 sentences',
@@ -114,7 +121,7 @@ const LENGTH_PHRASES = {
     segment:   'three to five sentences — room to tell it properly',
   },
   storyteller: {
-    intro:     'Really stretch out — 8 to 12 sentences. Build a scene, digress if it earns its place, and land it back on the track.',
+    intro:     `Stretch out a little — 5 to 8 sentences, ${INTRO_MAX_WORDS.storyteller} words at most in all. Build a scene and land it back on the track.`,
     link:      '6-9 sentences',
     stationId: 'a 3-4 sentence station ident with some character',
     hourly:    '3-4 sentences',
@@ -132,4 +139,12 @@ export function lengthMode(persona: any = settings.getEffectivePersona()) {
 export function lengthPhrase(kind: string, persona?: any) {
   const m = (LENGTH_PHRASES as any)[lengthMode(persona)];
   return m[kind] || m.link;
+}
+
+// A listener request's spoken intro, cut to whole sentences within the persona's
+// ceiling. Every request path runs its line through here. One with no place to
+// cut keeps its length: the listener asked, so an intro is never dropped for it.
+export function capIntroLength(text: string, persona?: any): string {
+  const t = text.trim();
+  return trimToWords(t, INTRO_MAX_WORDS[lengthMode(persona) as keyof typeof INTRO_MAX_WORDS]) || t;
 }
