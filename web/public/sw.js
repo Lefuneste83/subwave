@@ -8,7 +8,11 @@
 //     audio chunks or stale "now playing" state — both worse than failing.
 //
 // Cache strategy:
-//   • /stream.mp3, /stream.opus, /api/*  → bypass entirely (do not even respondWith).
+//   • /stream.*, /api/*    → bypass entirely (do not even respondWith). Every
+//                            mount, by pattern and never by list: a stream never
+//                            ends, so the cached copy of one goes on downloading
+//                            after the player has let go of it, and the station
+//                            counts a listener who left.
 //   • POST / non-GET       → bypass.
 //   • Cross-origin         → bypass (Next image/font CDNs can self-cache).
 //   • /_next/static/*      → cache-first. These URLs are content-hashed and
@@ -29,7 +33,7 @@
 // handler deletes every cache whose key isn't the current CACHE, which is what
 // evicts a previous version's (now-poisoned) HTML.
 
-const CACHE = 'subwave-shell-v2';
+const CACHE = 'subwave-shell-v3';
 
 self.addEventListener('install', (event) => {
   // Take over straight away so a freshly-deployed shell isn't stuck behind
@@ -54,7 +58,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname === '/stream.mp3' || url.pathname === '/stream.opus') return;
+  if (url.pathname.startsWith('/stream.')) return;
   if (url.pathname.startsWith('/api/')) return;
 
   // Content-hashed, immutable build assets — a cache hit is always correct.
