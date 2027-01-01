@@ -404,48 +404,46 @@ export function JinglesSection({
         )}
       </PanelBox>
 
-      {/* Absent on an older controller, which would refuse the save. */}
-      {savedGain != null && (
-        <PanelBox>
-          <PanelHead label="jingle volume" />
-          <div className="grid gap-2 px-[18px] py-3.5">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <input
-                type="range"
-                min={JINGLE_GAIN_DB_BOUNDS.min}
-                max={JINGLE_GAIN_DB_BOUNDS.max}
-                step={0.5}
-                value={gain}
-                aria-label="Jingle volume"
-                aria-valuetext={fmtDb(gain)}
-                className="min-w-[180px] flex-1 accent-[var(--accent)] sm:max-w-[420px]"
-                onChange={e => setGainDraft(Number(e.target.value))}
-              />
-              <span className="mono-num w-[72px] text-right text-[15px] font-extrabold text-[var(--accent)]">{fmtDb(gain)}</span>
-              <Btn
-                sm
-                tone="accent"
-                className="min-h-9 sm:min-h-0"
-                disabled={busy || gain === savedGain}
-                onClick={async () => { if (await saveSettings({ jingleGainDb: gain })) setGainDraft(null); }}
-              >
-                Save
-              </Btn>
-            </div>
-            <p className={ROW_HINT}>
-              Sets every jingle: automatic, over music and the ones you play by hand. 0 dB plays
-              them as they are. It applies from the next jingle, with no restart.
-            </p>
-          </div>
-        </PanelBox>
-      )}
-
       <PanelBox>
-        <PanelHead label="automatic jingles" right={<Badge variant="accent">restart required</Badge>} />
-        {/* Three rows, one shape: what it sets, the control, and a line on
-            what the choice does. Every row needs a mixer restart, said once
-            under them. */}
+        <PanelHead label="jingle playback" />
+        {/* Rows of one shape: what it sets, the control, and a line on what the
+            choice does. Every row but the volume needs a mixer restart, said
+            once under them. */}
         <div className="grid divide-y divide-separator-soft">
+          {/* Absent on an older controller, which would refuse the save. */}
+          {savedGain != null && (
+            <div className={ROW}>
+              <span className={ROW_LABEL}>Volume</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={JINGLE_GAIN_DB_BOUNDS.min}
+                  max={JINGLE_GAIN_DB_BOUNDS.max}
+                  step={0.5}
+                  value={gain}
+                  aria-label="Jingle volume"
+                  aria-valuetext={fmtDb(gain)}
+                  className="w-[180px] min-w-0 accent-[var(--accent)] max-sm:flex-1"
+                  onChange={e => setGainDraft(Number(e.target.value))}
+                />
+                <span className="mono-num w-[64px] flex-none text-right text-[13px] font-bold text-ink">{fmtDb(gain)}</span>
+                <Btn
+                  sm
+                  tone="accent"
+                  className="min-h-9 sm:min-h-0"
+                  disabled={busy || gain === savedGain}
+                  onClick={async () => { if (await saveSettings({ jingleGainDb: gain })) setGainDraft(null); }}
+                >
+                  Save
+                </Btn>
+              </div>
+              <p className={ROW_HINT}>
+                Every jingle, the ones you play by hand too. 0 dB plays them as they are. It applies
+                from the next jingle, with no restart.
+              </p>
+            </div>
+          )}
+
           <div className={ROW}>
             <span className={ROW_LABEL}>How often</span>
             <div className="flex flex-wrap items-center gap-2">
@@ -535,7 +533,8 @@ export function JinglesSection({
           )}
         </div>
         <p className="m-0 border-t border-separator-soft px-[18px] py-2.5 text-[11px] text-muted">
-          A change here takes effect after a mixer restart, in Settings → Broadcast &amp; mixer.
+          Changes to {placement === 'between' ? 'how often, placement and counting' : 'how often and placement'} take
+          effect after a mixer restart, in Settings → Broadcast &amp; mixer.
         </p>
       </PanelBox>
 
