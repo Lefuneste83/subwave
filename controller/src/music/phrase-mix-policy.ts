@@ -52,7 +52,7 @@
 import type { BarStructure } from '../schemas/beat-grid.js';
 import { HOT_MIX_PHRASE_BARS } from '../schemas/show.js';
 import type { BarStructureRead } from './bar-structure.js';
-import { planHotMixSeam, type SeamInput, type SeamPlan } from './hot-mix-seam.js';
+import { EXIT_MAX_BARS, planHotMixSeam, type SeamInput, type SeamPlan } from './hot-mix-seam.js';
 import { barStartMs, PHRASE_BARS, rawFullBars, structurePoints, type StructurePoints } from './structure-policy.js';
 
 type Runs = ReadonlyArray<readonly [number, number, number]>;
@@ -60,10 +60,6 @@ type Runs = ReadonlyArray<readonly [number, number, number]>;
 // The deepest an entry may lie past the incoming track's silence trim, in its
 // own bars: a 64-bar intro entered 8 bars before its first hard kick.
 export const ENTRY_MAX_BARS = 56;
-
-// The most an exit may leave unplayed after its cut, to the outgoing track's
-// effective end, in its own bars: a 64-bar outro left 8 bars after its kick.
-export const EXIT_MAX_BARS = 56;
 
 // An exit counted from the last hard kick lands in an outro, and keeps its
 // anchor, when at least this many of the 8 bars before its cut are under the

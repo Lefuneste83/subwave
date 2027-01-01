@@ -14,8 +14,12 @@
 //     that may be half a bar off is on a beat, where a cut counted back from
 //     the track's end is on none;
 //   - both trusted: the fitted segments, on a bar of three or four beats,
-//     each bar line moved by the kicks' accepted shift when they placed it
-//     (fitted-grid-policy.ts kickShiftedSegments). A fit that settles on
+//     with the bar lines the policy trusts (fitted-grid-policy.ts
+//     trustedBarSegments). Downbeats that agree over the track trust every
+//     segment's. A drop or the kicks are measured on the main segment and
+//     trust its bar line alone, moved by the kicks' accepted shift: an intro,
+//     or an outro after a break, that the fit split off keeps its beats and
+//     takes no seam. A fit that settles on
 //     two-beat bars and was not folded to 4/4 (grid-fit.ts, THE TWO-BEAT
 //     FOLD) would have half its bar lines mid-bar: its bars are held here.
 // A held part is never guessed back: a wrong bar line is worse than none (a

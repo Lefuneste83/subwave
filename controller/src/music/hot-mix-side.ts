@@ -4,7 +4,7 @@
 // without importing the stored-grid readers.
 
 import type { FittedGridResult } from './fitted-grid.js';
-import { fittedGridDecision, kickShiftedSegments, type FittedGridPolicyOptions } from './fitted-grid-policy.js';
+import { fittedGridDecision, kickShiftedSegments, trustedBarSegments, type FittedGridPolicyOptions } from './fitted-grid-policy.js';
 import type { SeamSegment, SeamSide } from './hot-mix-seam.js';
 
 // THE OFF-BEAT PIECE. Where the kick stops, mostly in an intro or an outro, Beat
@@ -50,7 +50,7 @@ export const HOT_MIX_GRID_OPTIONS: Readonly<Required<FittedGridPolicyOptions>> =
 });
 
 // `side` is what a beat match may read: no downbeat while the bars are held,
-// nor on an off-beat piece.
+// on a segment whose bar line nothing placed, nor on an off-beat piece.
 // `line` is the fitted bar line, held or not, for the safe transition alone
 // (hot-mix-grid.ts safeSideOf).
 export type HotMixGridSide =
@@ -79,7 +79,7 @@ export function hotMixSideOf(fit: FittedGridResult | null, headBpm?: number | nu
       bpm: g.bpm,
       beatsPerBar: g.beatsPerBar,
       residualMs: g.residualMs,
-      segments: placed.map((s) => (bars && !offBeatPiece(s, main) ? { ...s } : { ...s, downbeatMs: null })),
+      segments: trustedBarSegments(g.segments, { ...d, bars }).map((s, i) => (offBeatPiece(placed[i], main) ? { ...s, downbeatMs: null } : { ...s })),
     },
   };
 }
