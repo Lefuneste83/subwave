@@ -8,11 +8,12 @@ import { tagBatch, tagOne, type TagResult } from '../tagger-core.js';
 import { reportProgress } from '../tagger-progress.js';
 import * as runlog from '../run-log.js';
 import { llmWhere, modelName } from '../run-log-where.js';
-import { tagInputFor, recordTagAnswer } from './tag-input.js';
+import { tagInputFor, recordTagAnswer, answeredLabel, sharedTagLeg } from './tag-input.js';
 
 // One LLM worker the batch loop pulls through. `pin` selects the leg (undefined
-// = normal primary/fallback failover, single-LLM mode); `label` is stamped on
-// every track it tags, so provenance stays honest in dual-LLM mode.
+// = normal primary/fallback failover, single-LLM mode); `label` names the leg
+// it asks. Each answer is stored under the leg that gave it (recordTagAnswer):
+// a pinned worker's own, or the backup's when an unpinned call failed over.
 interface TagConsumer {
   pin?: 'primary' | 'fallback';
   label: string;
@@ -135,6 +136,9 @@ async function processBatch(
       continue;
     }
     tagged += 1;
+    // Credited to the model that answered, the one the row is stamped with.
+    const leg = answeredLabel(result, consumer.label);
+    state.byLeg[leg] = (state.byLeg[leg] || 0) + 1;
   }
   if (noEnergy > 0) {
     // Fork: through the run log (run-log.ts), which replaced the event logger here.
@@ -166,7 +170,6 @@ async function runConsumer(
     try {
       const n = await processBatch(batch, consumer, promptHash, source, state);
       state.tagged += n;
-      state.byLeg[consumer.label] = (state.byLeg[consumer.label] || 0) + n;
     } catch (err: any) {
       // processBatch rethrows only for an unusable leg (legUnusable). Name
       // why: logging every drop as "unreachable" misdirects an operator whose
@@ -281,15 +284,19 @@ function logUntaggable(untaggable: TagState['untaggable']): void {
   }
 }
 
-// Dual-LLM mode activates when a fallback is configured, distinct from the
-// primary, and answers a cheap probe; otherwise one failover-capable consumer.
-// `machines` names the LLMs the run uses, for its banner; `notice` says why a
-// configured fallback sits this run out, for the mood-tagging step.
+// Dual-LLM mode activates when a fallback is configured, shares tagging, is
+// distinct from the primary, and answers a cheap probe; otherwise one
+// failover-capable consumer. `machines` names the LLMs the run uses, for its
+// banner; `notice` says why a configured fallback sits this run out, for the
+// mood-tagging step.
 export async function resolveTagConsumers(): Promise<{ consumers: TagConsumer[]; machines: string[]; notice: string | null }> {
   const primary = primaryLeg(TAG_CALL_KIND);
-  const fb = fallbackLeg(TAG_CALL_KIND);
+  const fb = sharedTagLeg();
   const single = (notice: string | null) => ({ consumers: [{ label: primary.label }], machines: [llmWhere(primary)], notice });
-  if (!fb) return single(null);
+  if (!fb) {
+    return single(fallbackLeg(TAG_CALL_KIND)
+      ? 'The backup LLM is set not to share library tagging, so mood tagging uses the primary LLM alone.' : null);
+  }
 
   const sameHost =
     (primary.cfg.ollamaUrl || '') === (fb.cfg.ollamaUrl || '') &&
