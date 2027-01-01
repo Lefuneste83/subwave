@@ -61,11 +61,11 @@ const SCHEDULE_ICON = <CalendarClock size={18} strokeWidth={1.5} />;
 export default function ClassicSkin({ portalNode }: SkinProps) {
   const {
     nowPlaying, context, dj, activeShow, listeners,
-    state, session, trackStartedAt, timezone, locale,
+    state, session, trackStartedAt, soundLagMs, timezone, locale,
   } = usePlayerFeed();
   const boothFeed = session.messages;
   const { audioRef, tunedIn, status, volume, muted, offline, signal, quality } = usePlayerAudio();
-  const { tune, toggleMute, setVolume, setQuality, submitRequest: coreSubmitRequest, pollRequest } =
+  const { tune, toggleMute, setVolume, setQuality, reportSoundLag, submitRequest: coreSubmitRequest, pollRequest } =
     usePlayerActions();
   const { showOverlay, tuneInFromOverlay, handleTune } = useTuneInGate();
 
@@ -304,6 +304,8 @@ export default function ClassicSkin({ portalNode }: SkinProps) {
         audioRef={audioRef}
         tunedIn={tunedIn}
         trackStartedAt={trackStartedAt}
+        soundLagMs={soundLagMs}
+        onSoundLag={reportSoundLag}
         duration={nowPlaying?.duration ?? 0}
         songId={coverSubsonicId}
         underglowRef={underglowRef}

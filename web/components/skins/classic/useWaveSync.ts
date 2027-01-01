@@ -27,15 +27,20 @@ export interface WaveSyncOptions {
   on: boolean;
   songId: string | null;
   wave: SongWave | null;
+  /** By the station's own clock, never by one this offset already moved. */
   trackStartedAt: number | null;
   readSignal: () => HeardSignal | null;
   /** Corrections land at once instead of gliding. */
   calm: boolean;
+  /** Told the offset whenever one is taken. A connection nothing is known of says
+   *  nothing: the last one's is nearer than none, and the time shown would jump
+   *  ahead and back. Stable identity. */
+  onOffset: (ms: number) => void;
 }
 
 /** How many ms the station's clock runs ahead of the sound, as drawn at `now`; 0
  *  until this connection has been heard well enough to say. Stable identity. */
-export function useWaveSync({ audioRef, tunedIn, on, songId, wave, trackStartedAt, readSignal, calm }: WaveSyncOptions): (now: number) => number {
+export function useWaveSync({ audioRef, tunedIn, on, songId, wave, trackStartedAt, readSignal, calm, onOffset }: WaveSyncOptions): (now: number) => number {
   const syncRef = useRef<WaveSync | null>(null);
   const drawnRef = useRef<DrawnOffset | null>(null);
   const sync = useCallback(() => (syncRef.current ??= new WaveSync()), []);
@@ -53,6 +58,7 @@ export function useWaveSync({ audioRef, tunedIn, on, songId, wave, trackStartedA
       syncRef.current = new WaveSync(recall(el.currentSrc || el.src));
       syncRef.current.learnt.song(songRef.current.id);
       drawn().set(syncRef.current.learnt.offset ?? 0, Date.now(), true);
+      if (syncRef.current.learnt.offset != null) onOffset(syncRef.current.learnt.offset);
       wakeRef.current?.();
     };
     let ranDry = false;
@@ -74,7 +80,7 @@ export function useWaveSync({ audioRef, tunedIn, on, songId, wave, trackStartedA
       el.removeEventListener('waiting', onWaiting);
       el.removeEventListener('playing', onPlaying);
     };
-  }, [audioRef, tunedIn, sync, drawn]);
+  }, [audioRef, tunedIn, sync, drawn, onOffset]);
 
   useEffect(() => {
     const last = songRef.current;
@@ -112,7 +118,10 @@ export function useWaveSync({ audioRef, tunedIn, on, songId, wave, trackStartedA
       const wait = listener.read(song, startedAt, signal.samples, signal.sampleRate, signal.endSec, signal.heardAt);
       if (wait == null) return READ_MS;
       const { offset } = listener.learnt;
-      if (offset != null) drawn().set(offset, now, !calm);
+      if (offset != null) {
+        drawn().set(offset, now, !calm);
+        onOffset(offset);
+      }
       if (offset != null && wait === REST_MS) keep(el.currentSrc, offset);
       return wait;
     };
@@ -125,7 +134,7 @@ export function useWaveSync({ audioRef, tunedIn, on, songId, wave, trackStartedA
       document.removeEventListener('visibilitychange', look);
       sync().drop();
     };
-  }, [on, wave, trackStartedAt, audioRef, readSignal, calm, sync, drawn]);
+  }, [on, wave, trackStartedAt, audioRef, readSignal, calm, sync, drawn, onOffset]);
 
   return useCallback((now: number) => drawn().at(now), [drawn]);
 }

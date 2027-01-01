@@ -186,6 +186,9 @@ export interface WaveformProps {
   tunedIn: boolean;
   /** Epoch ms when the current track started (from useStationFeed). */
   trackStartedAt: number | null;
+  /** How much of that start is the lag this component heard (useStationFeed). */
+  soundLagMs: number;
+  onSoundLag: (ms: number) => void;
   /** Track length in seconds — 0/undefined parks the progress split at 0. */
   duration: number;
   /** The song this listener hears, for its waveform; null keeps the strip. */
@@ -198,7 +201,7 @@ export interface WaveformProps {
 
 // One canvas paint per frame rather than 120 styled spans: ~0.25 ms/frame
 // against ~2.8 ms, which is what lets the strip run on Pi-class devices.
-export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, duration, songId, underglowRef, hidden = false }: WaveformProps) {
+export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, soundLagMs, onSoundLag, duration, songId, underglowRef, hidden = false }: WaveformProps) {
   const { ready, read, readSignal, sampleRate } = useAnalyser(audioRef, tunedIn);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const levelsRef = useRef<Float32Array>(new Float32Array(BARS));
@@ -214,8 +217,12 @@ export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, durat
   const [face, setFace] = useState<Face>('strip');
   const bandRef = useRef({ face: 'strip' as Face, changedAt: -Infinity, leftAt: null as number | null });
   const waveRef = useRef<{ wave: SongWave; bars: WaveBars; grid: BarGrid | null; headX: number } | null>(null);
-  const startedAtRef = useRef(trackStartedAt);
-  useEffect(() => { startedAtRef.current = trackStartedAt; }, [trackStartedAt]);
+  // The line and its matching run on the station's own clock and add what they
+  // hear themselves: the feed's start has that in it already, and measuring
+  // against it would chase its own correction.
+  const stationStart = trackStartedAt == null ? null : trackStartedAt - soundLagMs;
+  const startedAtRef = useRef(stationStart);
+  useEffect(() => { startedAtRef.current = stationStart; }, [stationStart]);
 
   // prefers-reduced-motion or html.lite. CSS can't stop a JS animation loop, so
   // the gate lives here: no rAF, no fallback interval, static strip. Lite
@@ -235,10 +242,8 @@ export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, durat
     };
   }, []);
 
-  // Only the waveform's line takes this off the station's clock: the strip and
-  // the deck's glow are too coarse to show it.
   const aheadMs = useWaveSync({
-    audioRef, tunedIn, songId, wave: song.wave, trackStartedAt, readSignal, calm,
+    audioRef, tunedIn, songId, wave: song.wave, trackStartedAt: stationStart, readSignal, calm, onOffset: onSoundLag,
     on: tunedIn && ready && face === 'wave' && !hidden,
   });
 
@@ -313,9 +318,10 @@ export default memo(function Waveform({ audioRef, tunedIn, trackStartedAt, durat
     if (!under) return;
     if (!paletteRef.current) paletteRef.current = resolvePalette(under);
     const wave = band.face === 'wave' ? waveRef.current?.wave : null;
-    const past = wave ? Math.floor(heardShare(wave, startedAtRef.current, Date.now()) * BARS) : pastBarsRef.current;
+    const now = Date.now();
+    const past = wave ? Math.floor(heardShare(wave, startedAtRef.current, now - aheadMs(now)) * BARS) : pastBarsRef.current;
     paintUnderglow(under, levelsRef.current, past, paletteRef.current);
-  }, [underglowRef, drawStrip, drawWave]);
+  }, [underglowRef, drawStrip, drawWave, aheadMs]);
 
   // Which face the band shows (songWave.ts bandFace): a song change takes the
   // old waveform off, and the new one lands on an empty band.

@@ -46,8 +46,13 @@ export interface StationFeed {
   timezone: string | null;
   locale: StationLocale;
   /** How far this listener sits behind the live edge, in ms: `bufferMs`, less
-   *  whatever the player skipped of a woken station's stale silence (#2072). */
+   *  whatever the player skipped of a woken station's stale silence (#2072),
+   *  plus `soundLagMs`. */
   leadMs: number;
+  /** How much of `leadMs` was heard rather than advertised: what the sound runs
+   *  behind the station's own clock on this connection. `trackStartedAt` carries
+   *  it, so less this it is the start by that clock. 0 until it is known. */
+  soundLagMs: number;
   /** How far a fresh connection sits behind the live edge, in ms: the
    *  station's stream.bufferSeconds clamped to 0–60s, 0 before the first
    *  payload. */
@@ -58,6 +63,25 @@ export interface StationFeedOptions {
   /** Ms of the buffer the player skipped on its current connection (#2072):
    *  that listener sits this much nearer the live edge than `bufferMs`. */
   leadTrimMs?: number;
+  /** Ms the sound was heard to run behind the station's clock (PlayerActions
+   *  .reportSoundLag). Negative when it runs ahead. */
+  soundLagMs?: number;
+}
+
+/** A listener's distance behind the live edge, and how much of it is the lag
+ *  that was heard: less than reported when the lead would go below 0. */
+export function listenerLead(bufferMs: number, trimMs: number, lagMs: number): { leadMs: number; soundLagMs: number } {
+  const advertised = Math.max(0, bufferMs - trimMs);
+  const leadMs = Math.max(0, advertised + lagMs);
+  return { leadMs, soundLagMs: leadMs - advertised };
+}
+
+/** Under this a new reading changes nothing a listener could see, and each
+ *  change re-times the whole feed. */
+const LAG_STEP_MS = 250;
+
+export function nextSoundLag(prevMs: number, heardMs: number): number {
+  return Math.abs(heardMs - prevMs) < LAG_STEP_MS ? prevMs : Math.round(heardMs);
 }
 
 const EMPTY_STATE: StationState = { upcoming: [], history: [] };
@@ -125,10 +149,11 @@ export function onAirTrack(np: NowPlayingTrack | null): NowPlayingTrack | null {
 // hidden (with an immediate refetch on return).
 //
 // The listener offset is the advertised stream.bufferSeconds, less what the
-// player reports it skipped (leadTrimMs). Never measure it as
+// player reports it skipped (leadTrimMs), plus what it heard the sound run behind
+// that (soundLagMs). Never measure it as
 // `buffered.end − currentTime`: that reports only the demuxed window (2.25s
 // against a true 22.5s offset), which flips every title ~20s early.
-export function useStationFeed({ leadTrimMs = 0 }: StationFeedOptions = {}): StationFeed {
+export function useStationFeed({ leadTrimMs = 0, soundLagMs: heardLagMs = 0 }: StationFeedOptions = {}): StationFeed {
   const client = useStationClient();
   const [nowPlaying, setNowPlaying] = useState<NowPlayingTrack | null>(null);
   const [context, setContext] = useState<StationContext | null>(null);
@@ -157,6 +182,8 @@ export function useStationFeed({ leadTrimMs = 0 }: StationFeedOptions = {}): Sta
   const trimMsRef = useRef(0);
   const leadMsRef = useRef(0);
   const [leadMs, setLeadMs] = useState(0);
+  const lagMsRef = useRef(0);
+  const [soundLagMs, setSoundLagMs] = useState(0);
   // Holds a track whose metadata has arrived but whose audio hasn't reached
   // this listener yet, until it's audible.
   const promoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -166,11 +193,18 @@ export function useStationFeed({ leadTrimMs = 0 }: StationFeedOptions = {}): Sta
   const voiceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    // A trim moves this listener nearer the live edge (#2072). The track clock
+    // A trim moves this listener nearer the live edge (#2072), and a heard lag
+    // further from it. The track clock
     // shifts with it now, and the poll restarts below, so a held track switch
     // and held lines are re-derived at once rather than on the next 5s tick.
     const trimMs = Math.max(0, leadTrimMs);
-    const trimmed = trimMs !== trimMsRef.current;
+    const moved = trimMs !== trimMsRef.current || heardLagMs !== lagMsRef.current;
+    const takeLead = () => {
+      const next = listenerLead(bufferMsRef.current, trimMsRef.current, lagMsRef.current);
+      leadMsRef.current = next.leadMs;
+      setLeadMs(next.leadMs);
+      setSoundLagMs(next.soundLagMs);
+    };
     // Re-derive the visible feed and re-arm for the next line to become
     // audible. Runs on every poll and on its own timer, so a held line lands on
     // time rather than on the 5s poll grid.
@@ -183,12 +217,12 @@ export function useStationFeed({ leadTrimMs = 0 }: StationFeedOptions = {}): Sta
         ? null
         : setTimeout(applySession, Math.max(0, nextChangeMs - Date.now()));
     };
-    if (trimmed) {
+    if (moved) {
       trimMsRef.current = trimMs;
-      const next = Math.max(0, bufferMsRef.current - trimMs);
-      const delta = next - leadMsRef.current;
-      leadMsRef.current = next;
-      setLeadMs(next);
+      lagMsRef.current = heardLagMs;
+      const before = leadMsRef.current;
+      takeLead();
+      const delta = leadMsRef.current - before;
       setTrackStartedAt(prev => (prev == null ? prev : prev + delta));
       applySession();
     }
@@ -207,8 +241,7 @@ export function useStationFeed({ leadTrimMs = 0 }: StationFeedOptions = {}): Sta
         if (typeof bufSec === 'number' && Number.isFinite(bufSec)) {
           bufferMsRef.current = Math.min(Math.max(bufSec, 0), MAX_LEAD_SECONDS) * 1000;
           setBufferMs(bufferMsRef.current);
-          leadMsRef.current = Math.max(0, bufferMsRef.current - trimMsRef.current);
-          setLeadMs(leadMsRef.current);
+          takeLead();
         }
         const trackKey = np ? `${np.title}\u0000${np.artist}` : null;
         // Prefer the queue's start time over "first seen by this client": a tab
@@ -299,7 +332,7 @@ export function useStationFeed({ leadTrimMs = 0 }: StationFeedOptions = {}): Sta
         voiceTimerRef.current = null;
       }
     };
-  }, [client, leadTrimMs]);
+  }, [client, leadTrimMs, heardLagMs]);
 
-  return { nowPlaying, context, dj, activeShow, listeners, streamOnline, llmTokens, state, session, trackStartedAt, opusEnabled, flacEnabled, flacTitles, timezone, locale, leadMs, bufferMs };
+  return { nowPlaying, context, dj, activeShow, listeners, streamOnline, llmTokens, state, session, trackStartedAt, opusEnabled, flacEnabled, flacTitles, timezone, locale, leadMs, soundLagMs, bufferMs };
 }

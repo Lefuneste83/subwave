@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { StationState } from '@/lib/types';
-import { feedState, HEARD_MAX_AHEAD_MS, measuredStart, onAirTrack, serverTrackStartMs } from './useStationFeed';
+import { feedState, HEARD_MAX_AHEAD_MS, listenerLead, measuredStart, nextSoundLag, onAirTrack, serverTrackStartMs } from './useStationFeed';
 
 const poll = (startedMsAgo: number, endedMsAgo: number | null): StationState => ({
   current: { title: 'Song', startedAt: '2026-10-29T10:00:00.000Z' },
@@ -69,4 +69,21 @@ test('a stem change: the clock keeps the song\'s own start and runs to all its t
   const plain = { title: 'Song', duration: 200 };
   assert.equal(onAirTrack(plain), plain, 'the same object: no re-render');
   assert.equal(onAirTrack(null), null);
+});
+
+test('a heard lag moves the listener further from the live edge, and the part that counted is told apart', () => {
+  assert.deepEqual(listenerLead(10_000, 0, 0), { leadMs: 10_000, soundLagMs: 0 });
+  assert.deepEqual(listenerLead(10_000, 0, 4100), { leadMs: 14_100, soundLagMs: 4100 });
+  assert.deepEqual(listenerLead(10_000, 3000, 4100), { leadMs: 11_100, soundLagMs: 4100 });
+  // The start less soundLagMs must stay the station's own, also at the floor.
+  assert.deepEqual(listenerLead(2000, 0, -5000), { leadMs: 0, soundLagMs: -2000 });
+  assert.deepEqual(listenerLead(1000, 4000, 500), { leadMs: 500, soundLagMs: 500 });
+});
+
+test('a reading close to the last one changes nothing, and a new one is whole ms', () => {
+  assert.equal(nextSoundLag(4100, 4349), 4100);
+  assert.equal(nextSoundLag(4100, 3851), 4100);
+  assert.equal(nextSoundLag(4100, 4350.4), 4350);
+  assert.equal(nextSoundLag(0, 6543.2), 6543);
+  assert.equal(nextSoundLag(4100, 0), 0);
 });

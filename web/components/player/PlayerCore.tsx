@@ -14,7 +14,7 @@ import {
   type RefObject,
   type SetStateAction,
 } from 'react';
-import { onAirTrack, useStationFeed } from '@/hooks/useStationFeed';
+import { nextSoundLag, onAirTrack, useStationFeed } from '@/hooks/useStationFeed';
 import { usePlayer, type PlayerQuality, type PlayerStatus } from '@/hooks/usePlayer';
 import { useSignal, type Signal } from '@/hooks/useSignal';
 import { useMediaSession } from '@/hooks/useMediaSession';
@@ -62,6 +62,10 @@ export interface PlayerActions {
   /** Keep the listener's stream choice in this browser; a playing stream
    *  switches to it at once (PlayerAudio.quality). */
   setQuality: (choice: SoundQuality) => void;
+  /** How far the sound was heard to run behind the station's clock on this
+   *  connection, in ms. Every time a listener sees then follows the sound: the
+   *  title, the elapsed time, the lyrics and the DJ's lines. */
+  reportSoundLag: (ms: number) => void;
   /** Submit a listener request. Rejects on network error. */
   submitRequest: (text: string, name: string) => Promise<RequestResult>;
   /** Poll a submitted request's outcome (null on network error, so drawers
@@ -105,7 +109,8 @@ export function PlayerCoreProvider({ children }: { children: ReactNode }) {
   const [leadTrimMs, setLeadTrimMs] = useState(0);
   // Feed first: usePlayer tunes Opus or FLAC only on the station's word that it
   // serves them (#1300).
-  const feed = useStationFeed({ leadTrimMs });
+  const [soundLag, setSoundLag] = useState(0);
+  const feed = useStationFeed({ leadTrimMs, soundLagMs: soundLag });
   const {
     audioRef,
     attachAudio,
@@ -165,6 +170,7 @@ export function PlayerCoreProvider({ children }: { children: ReactNode }) {
       toggleMute: () => muteRef.current(),
       setVolume,
       setQuality,
+      reportSoundLag: ms => setSoundLag(prev => nextSoundLag(prev, ms)),
       // Pre-flight against the shared request schema, the same rule the
       // controller's validateBody enforces, run once here for every skin. A
       // refusal comes back as an ordinary failed RequestResult and never touches
@@ -221,18 +227,18 @@ export function PlayerCoreProvider({ children }: { children: ReactNode }) {
   // into every feed consumer.
   const {
     context, dj, activeShow, listeners, streamOnline,
-    llmTokens, state, session, trackStartedAt, opusEnabled, flacEnabled, flacTitles, timezone, locale, leadMs, bufferMs,
+    llmTokens, state, session, trackStartedAt, opusEnabled, flacEnabled, flacTitles, timezone, locale, leadMs, soundLagMs, bufferMs,
   } = feed;
   const { zone: clockZone } = useClockZone();
   const shownTimezone = displayTimezone(timezone, clockZone);
   const feedValue = useMemo<PlayerFeed>(
     () => ({
       nowPlaying, context, dj, activeShow, listeners, streamOnline,
-      llmTokens, state, session, trackStartedAt, opusEnabled, flacEnabled, flacTitles, timezone: shownTimezone, locale, leadMs, bufferMs,
+      llmTokens, state, session, trackStartedAt, opusEnabled, flacEnabled, flacTitles, timezone: shownTimezone, locale, leadMs, soundLagMs, bufferMs,
       stationTimezone: timezone, clockZone,
     }),
     [nowPlaying, context, dj, activeShow, listeners, streamOnline,
-     llmTokens, state, session, trackStartedAt, opusEnabled, flacEnabled, flacTitles, shownTimezone, locale, leadMs, bufferMs,
+     llmTokens, state, session, trackStartedAt, opusEnabled, flacEnabled, flacTitles, shownTimezone, locale, leadMs, soundLagMs, bufferMs,
      timezone, clockZone],
   );
 
