@@ -14,6 +14,7 @@ import { createPausedMediaUrl } from '@/lib/pausedMedia';
 import { useStationClient } from '@/lib/stationClient';
 import { SKIP_CUSHION_SECONDS } from '@/lib/idleSkip';
 import { skipIdleSilence } from '@/lib/idleSkipPlayback';
+import { losslessGivesWay, withTrouble } from '@/lib/losslessTrouble';
 import { HAVE_FUTURE_DATA, WATCHDOG_MS, watchdogCall } from '@/lib/streamWatchdog';
 import { NO_BACKOFF, connectionClosed, connectionStarted, reachedPlaying } from '@/lib/reconnectBackoff';
 
@@ -172,6 +173,10 @@ export function usePlayer({
   const [idleStopped, setIdleStopped] = useState(false);
   const preMuteVolume = useRef(initialVolume || 1);
 
+  // FLAC's recent interruptions (lib/losslessTrouble.ts), and whether this
+  // connection has played: the wait before its first sound is not one.
+  const troubleRef = useRef<number[]>([]);
+  const playedRef = useRef(false);
   // Refs mirror the latest state the stall watchdog reads, so its listeners register once.
   const volumeRef = useRef(volume);
   // Media clock at arm time — the baseline the fire compares against.
@@ -207,6 +212,7 @@ export function usePlayer({
     const { streams: urls } = factsRef.current;
     const mount = mountFor(factsRef.current);
     tunedRef.current = mount;
+    playedRef.current = false;
     setTuned(mount);
     el.src = freshStreamUrl(urls[mount] ?? urls.mp3, generation);
   }, []);
@@ -280,6 +286,21 @@ export function usePlayer({
 
     const isLive = () => tunedInRef.current && audioRef.current === el;
 
+    // An Ogg mount that failed is passed over for the rest of the session.
+    const passOver = (mount: 'opus' | 'flac') => {
+      const next = { ...factsRef.current.failed, [mount]: true };
+      factsRef.current = { ...factsRef.current, failed: next };
+      setFailed(next);
+    };
+    // One interruption. True when it was one too many, and MP3 is next.
+    const losslessTroubled = () => {
+      if (tunedRef.current !== 'flac') return false;
+      troubleRef.current = withTrouble(troubleRef.current, Date.now());
+      if (!losslessGivesWay(troubleRef.current)) return false;
+      passOver('flac');
+      return true;
+    };
+
     const reconnect = (rewatch: boolean) => {
       clearWatchdog();
       if (!isLive()) return;
@@ -295,6 +316,8 @@ export function usePlayer({
         armWatchdog(WATCHDOG_MS, true);
         return;
       }
+      // An element with an error is already being retried by onError.
+      if (!audio.error) losslessTroubled();
       reconnectNow(audio);
     };
 
@@ -314,6 +337,7 @@ export function usePlayer({
     const onPlaying = () => {
       if (!isLive() || el.paused) return;
       clearWatchdog();
+      playedRef.current = true;
       backoff.current = reachedPlaying(backoff.current, Date.now());
       setStatus('playing');
     };
@@ -321,6 +345,10 @@ export function usePlayer({
     const onWaiting = () => {
       if (!isLive()) return;
       setStatus(s => (s === 'playing' ? 'connecting' : s));
+      if (playedRef.current && !el.paused && losslessTroubled()) {
+        reconnectNow(el);
+        return;
+      }
       armWatchdog(WATCHDOG_MS);
     };
     // 'stalled' is a NETWORK event (no bytes for ~3s) and fires routinely on a
@@ -346,11 +374,7 @@ export function usePlayer({
       // A failing Opus or FLAC mount (commonly a 404 when it is off server-side) falls
       // back permanently to MP3 rather than reconnecting to the dead URL on every retry.
       const mount = tunedRef.current;
-      if (mount !== 'mp3') {
-        const next = { ...factsRef.current.failed, [mount]: true };
-        factsRef.current = { ...factsRef.current, failed: next };
-        setFailed(next);
-      }
+      if (mount !== 'mp3') passOver(mount);
       reconnectWithBackoff();
     };
     // A live mount has no end, so 'ended' means the server closed the connection and the

@@ -1509,8 +1509,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                   <div className="field-hint">
                     Off by default. A third encoder that carries the broadcast losslessly at about 800–900
                     kbps, roughly 4× the MP3 mount. It is lossless <strong>only if your source files are</strong>{' '}
-                    (FLAC, ALAC, WAV). For external players (VLC, foobar2000, a network streamer); the web and
-                    mobile players never pick it.
+                    (FLAC, ALAC, WAV). For external players (VLC, foobar2000, a network streamer). The web
+                    player plays MP3 unless a listener chooses FLAC.
                   </div>
                   {form.stream.flacEnabled && (
                     <div className="mt-3 grid gap-1">
@@ -1536,7 +1536,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
                       <div className="field-hint">
                         Turn this off if a player stops or cuts out at each new song (VLC does). The
                         stream then runs without a break, but players that read titles from it, such as
-                        foobar2000, show only the station name.
+                        foobar2000, show only the station name. The web player offers FLAC only while this is off.
                       </div>
                     </div>
                   )}
