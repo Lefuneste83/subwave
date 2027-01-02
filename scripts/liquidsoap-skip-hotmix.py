@@ -74,6 +74,15 @@ def heard(station, hz):
         for x in pcm[i:i + WINDOW]:
             s1, s2 = x + k * s1 - s2, s1
         out.append(2 * math.sqrt(max(0.0, s1 * s1 + s2 * s2 - k * s1 * s2)) / WINDOW > 250)
+    # A pitch is a run: one or two windows are a click, or the recording's cut end.
+    i = 0
+    while i < len(out):
+        j = i
+        while j < len(out) and out[j]:
+            j += 1
+        if 0 < j - i < 3:
+            out[i:j] = [False] * (j - i)
+        i = max(j, i + 1)
     return out
 
 
@@ -112,7 +121,8 @@ def check(station, case):
     assert any(top), "the new track's top was never heard"
     start = top.index(True)
     step = WINDOW / 8000
-    last_old = max(i for i, on in enumerate(old) if on)
+    # Up to the end of the overlap: past it the mixer is on to other songs.
+    last_old = max(i for i, on in enumerate(old[:start + int((LEAD + 4) / step)]) if on)
     under = max(0, last_old - start) * step
     gap = max(0, start - last_old - 1) * step
     full = sum(top) * step
