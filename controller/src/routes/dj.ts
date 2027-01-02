@@ -62,7 +62,6 @@ import { recentAlbumsQuery, recentAlbumsPage } from '../music/recent-albums.js';
 import { readFile, rm, stat, mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { STATE_DIR } from '../config.js';
-import { skipTrack } from '../broadcast/liquidsoap-control.js';
 import { programmePaused } from '../broadcast/listeners.js';
 import { getFullContext } from '../context.js';
 import { randomUUID } from 'node:crypto';
@@ -1269,7 +1268,7 @@ router.post('/dj/skip', requireAdmin, operatorOnAir, validateBody(skipBodySchema
     }
     // The track the skip ends, read before it does.
     const skipped = queue.current?.track ?? null;
-    if (await skipTrack() === 'paused') return refuse({ reason: 'programme-paused' }, prep);
+    if (await queue.skipOnAir() === 'paused') return refuse({ reason: 'programme-paused' }, prep);
     recordOperatorPress({ action: 'skip', track: skipped });
     if (prep.pending && !prep.committed) {
       queue.log('scheduler', `track skipped by operator — queued pick not confirmed in dj_queue after ${Math.round(prep.waitedMs / 1000)}s; the auto playlist may fill the slot first`);

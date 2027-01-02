@@ -13,6 +13,26 @@ export const SKIP_POLL_INTERVAL_MS = 500;
 // after the head is sent rather than never skipping or skipping at once.
 export const UNKNOWN_STATUS_GRACE_MS = 5_000;
 
+// ── A skip in a DJ Hot Mix show ─────────────────────────────────────────────
+// A plain skip ends the track through the mixer's own crossfade, and the mixer
+// already holds that crossfade's whole length of the track ahead. Behind a
+// planned Hot Mix seam that is the overlap, 16 to 64 s, and a skip does not land
+// on the bar line it was planned for: the skipped song plays on for all of it
+// (15.9 s measured behind a 16 s overlap), then under the next one out of step.
+// So the track is ended with a fade this short instead (radio.liq `fade_out`),
+// whose skip is a hard switch: the next one starts alone, from its top. Short
+// enough to read as a cut, long enough not to click.
+// scripts/liquidsoap-skip-hotmix.py measures it on a real mixer.
+export const HOT_MIX_CUT_SEC = 0.5;
+
+/** Does a skip cut the track on air rather than crossfade out of it? When it
+ *  carries a planned way out (`planned`), or a Hot Mix show is on air with the
+ *  mixer built for it: a coast track there has no plan, and a crossfade out of
+ *  it would be the unsynced overlap such a show never airs. */
+export function skipCuts(p: { planned: boolean; hotMixShow: boolean; mixerBuilt: boolean }): boolean {
+  return p.planned || (p.hotMixShow && p.mixerBuilt);
+}
+
 // dj_queue_status telnet answer. 'unknown' covers error text, garbled replies
 // and an older radio.liq without the command.
 export type DjQueueStatus = 'ready' | 'resolving' | 'empty' | 'unknown';

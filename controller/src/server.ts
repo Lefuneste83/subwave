@@ -24,7 +24,7 @@ import { startScheduler, flushPendingAutoPlaylist, refreshAutoPlaylist } from '.
 import { initJingleShowList, startJingleShowSync } from './broadcast/jingle-show-sync.js';
 import { showKeyAt } from './broadcast/show-boundary.js';
 import { resumeIntoAnotherShow } from './broadcast/resume-show.js';
-import { autoPlaylistReady, skipTrack, streamState } from './broadcast/liquidsoap-control.js';
+import { autoPlaylistReady, streamState } from './broadcast/liquidsoap-control.js';
 import * as geminiTts from './audio/gemini.js';
 import * as geminiLibrary from './audio/gemini-library.js';
 import { startListenerMonitor } from './broadcast/listeners.js';
@@ -474,7 +474,7 @@ const httpServer = app.listen(config.server.port, async (err?: Error) => {
       snapshot: () => queue.snapshotProgramme(showKeyAt(Date.now())),
       rebuild: () => refreshAutoPlaylist({ automatic: true }),
       ready: autoPlaylistReady,
-      drop: (stale, { skip }) => queue.dropProgrammeFromEarlierShow(stale, skip ? skipTrack : null),
+      drop: (stale, { skip }) => queue.dropProgrammeFromEarlierShow(stale, skip ? () => queue.skipOnAir() : null),
       log: line => queue.log('scheduler', line),
     });
   }, {

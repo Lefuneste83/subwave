@@ -165,9 +165,11 @@ import {
 import {
   commitSatisfied,
   skipJingleCrossSec,
+  skipCuts,
   skipPrepAction,
   songFedAtMs,
   targetedSkipRefusal,
+  HOT_MIX_CUT_SEC,
   SKIP_COMMIT_WAIT_MS,
   SKIP_ORDERED_MARKERS,
   SKIP_POLL_INTERVAL_MS,
@@ -2488,6 +2490,8 @@ class Queue {
   // the cue probe, the blend render and the hold itself. Live, like the walk.
   remainingUntilItemNeeded(item: QueueItem): number | null {
     const idx = this.upcoming.indexOf(item);
+    // A skip cuts the track on air (skipOnAir): its overlap will not play.
+    if (idx === 0 && this._skipBy != null) return this.remainingUntilItemAirs(item);
     const ahead = idx > 0 ? this.upcoming[idx - 1] : idx === 0 ? this.current : null;
     return seamWindowSec(this.remainingUntilItemAirs(item), seamOverlapSec(ahead));
   }
@@ -2864,7 +2868,8 @@ class Queue {
     let driftMs: number | null = null;
     let waitSec = 0;
     const plannedInCueSec = plan.inCueSec;
-    const budgetMs = beatPhaseBudgetMs(this.remainingUntilItemNeeded(item));
+    // Nobody waits out a measurement after pressing skip: the stored phases do.
+    const budgetMs = this.skipWaitsFor(item) ? 0 : beatPhaseBudgetMs(this.remainingUntilItemNeeded(item));
     let live: percussionPhase.PhaseVerdict | null = null;
     if (budgetMs > 0) {
       const aSrc = this._hotMixSource(item.track);
@@ -3744,7 +3749,18 @@ class Queue {
 
         // A skip pressed while this row was being prepared: before its cue-in is
         // read, or it would start past an opening nobody heard.
-        if (this.skipWaitsFor(item)) await this.takeBackClipForSkip();
+        if (this.skipWaitsFor(item)) {
+          await this.takeBackClipForSkip();
+          // Its own way out was planned from the cue-in and the stretch it loses.
+          const next = this.upcoming[1];
+          if (await this.takeBackHotMixForSkip() && (item.mixOut || item.safeOut) && next && !next.sent) {
+            await this.planHotMixSeam(item, next, {
+              trim,
+              endSecs: [itemDurSec || null, trim.cueOutSec, cappedExit ? maxDurationSec : null],
+              boundaryCueSec,
+            });
+          }
+        }
 
         if (await this.dropAboveCeiling(item)) continue;
 
@@ -4048,7 +4064,8 @@ class Queue {
   // own last bars, so a skip would land there: the song jumps ahead and plays
   // on. It is taken back first (takeBackClipForSkip). And for as long as this
   // waits, the track on air ends at the deadline (`_skipBy`), so a drain busy
-  // rendering the mix AFTER the next track gives that up and sends it.
+  // rendering the mix AFTER the next track gives that up and sends it. A Hot Mix
+  // plan into the next track is taken back the same way (takeBackHotMixForSkip).
   async commitBeforeSkip(): Promise<{ pending: boolean; committed: boolean; waitedMs: number }> {
     if (skipPrepAction(this.upcoming.length) === 'skip-now') {
       return { pending: false, committed: false, waitedMs: 0 };
@@ -4065,12 +4082,14 @@ class Queue {
 
   private async commitNextBy(deadline: number): Promise<{ pending: boolean; committed: boolean; waitedMs: number }> {
     const t0 = Date.now();
-    if (this.upcoming[0]?.stemSeam) {
+    const head = this.upcoming[0];
+    if (head && (head.stemSeam || this.liveMixIn(head) || this.liveSafeIn(head))) {
       const outcome = await this.withSenderLock(async () => {
         await this.takeBackClipForSkip();
+        await this.takeBackHotMixForSkip();
         this.pendingForceDrain = true;
       }, deadline - t0).catch((err: Error) => err);
-      if (outcome) this.log('error', `skip: the rendered blend could not be taken back (${outcome instanceof Error ? outcome.message : outcome}), so it may air`);
+      if (outcome) this.log('error', `skip: the ${head.stemSeam ? 'rendered blend' : 'planned mix'} could not be taken back (${outcome instanceof Error ? outcome.message : outcome}), so it may air`);
     }
     // One forced kick covers every held item; a busy sender re-runs it forced
     // on release (pendingForceDrain), so the loop below only observes.
@@ -4119,6 +4138,47 @@ class Queue {
     // transitions sweep: its first part may be what is playing now.
     if (this.current?.stemBlend && this.current.stemBlend.incomingTrackId === next.track?.id) delete this.current.stemBlend;
     this.persist();
+  }
+
+  // Under the sender lock: drop the Hot Mix way INTO the next track, so a skip
+  // starts it from its top at its own tempo. The plan cued it in, up to a minute
+  // deep, for a bar line the skip does not land on. Rows already sent come back
+  // last one first, and the drain sends them again, each pair planned afresh.
+  // The track on air keeps its own stamps: the mixer has them, and a skip
+  // refused after this leaves it to end through its safe transition. Answers
+  // whether the next track lost its way in.
+  private async takeBackHotMixForSkip(): Promise<boolean> {
+    const next = this.upcoming[0];
+    if (!next || !(this.liveMixIn(next) || this.liveSafeIn(next))) return false;
+    if (next.sent) {
+      for (const row of this.upcoming.filter(i => i.sent).reverse()) {
+        const result = await this.takeBackForResend(row);
+        if (result === 'ok') continue;
+        this.log('error', `skip: "${row.track?.title}" stays in the mixer (${result}), so "${next.track?.title}" starts where its planned mix would have`);
+        return false;
+      }
+    }
+    delete next.mixIn;
+    delete next.safeIn;
+    this.hotMixLog(`Hot Mix: the mix into "${next.track?.title}" was taken back: the track it leaves is being skipped`);
+    this.persist();
+    return true;
+  }
+
+  // End the track on air now: the one skip every caller asks for, after
+  // commitBeforeSkip. In a Hot Mix show the mixer cuts to the next track rather
+  // than play the old one out over its overlap (skip-policy.ts skipCuts). A fade
+  // already running, or a mixer without one, takes the plain skip, which is a
+  // hard switch under a fade anyway. 'paused' when nothing was skipped.
+  async skipOnAir(): Promise<'ok' | 'paused'> {
+    const planned = !!(this.current?.mixOut || this.current?.safeOut);
+    const hotMixShow = !planned && hotMixOf(settings.resolveActiveShow()) != null;
+    const mixerBuilt = hotMixShow && await this._hotMixSafeBuilt().catch(() => false);
+    if (skipCuts({ planned, hotMixShow, mixerBuilt })) {
+      const answer = await liquidsoapControl.fadeOutTrack(HOT_MIX_CUT_SEC);
+      if (answer === 'ok' || answer === 'paused') return answer;
+    }
+    return liquidsoapControl.skipTrack();
   }
 
   // The last text gate on every model-written spoken path: scheduled speech
@@ -7488,7 +7548,7 @@ class Queue {
   // first, or the skip lands on a track Liquidsoap prefetched from the old one.
   async dropProgrammeFromEarlierShow(
     stale: { current: QueueItem | null; upcoming: QueueItem[] },
-    skip: (() => Promise<unknown>) | null = liquidsoapControl.skipTrack,
+    skip: (() => Promise<unknown>) | null = () => this.skipOnAir(),
   ): Promise<{ dropped: number; kept: number; skipped: boolean }> {
     let dropped = 0;
     let kept = 0;
